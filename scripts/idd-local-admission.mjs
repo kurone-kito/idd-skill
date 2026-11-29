@@ -31,6 +31,7 @@ import {
 } from './helper-cli-runner.mjs';
 import {
   DEFAULT_POLICY_CONFIG_PATH,
+  isPolicyPathBlockedByAncestor,
   readRepositoryPolicyFile,
 } from './idd-config.mjs';
 import {
@@ -397,13 +398,23 @@ export function storedCapAboveOne(raw) {
 /**
  * The repository's policy object, or null for the defaults. Only the file at
  * the repository root is read, never the layered config, and the loader is
- * not called when the file is absent or there is no `.git` ancestor.
+ * not called when the file is absent or there is no `.git` ancestor. An
+ * absent file whose ancestor blocks the path (for example a regular-file
+ * `.github`, #5405) refuses instead of running with the defaults: Windows
+ * reports ENOENT and POSIX reports ENOTDIR for such a path.
  */
 function loadRawPolicy(deps) {
   const root = findRepositoryRoot(deps.cwd);
   if (root === null) return null;
   const policyPath = join(root, DEFAULT_POLICY_CONFIG_PATH);
-  if (!existsSync(policyPath)) return null;
+  if (!existsSync(policyPath)) {
+    if (isPolicyPathBlockedByAncestor(policyPath)) {
+      throw new Error(
+        `failed to load policy from ${policyPath}: a non-directory or unreadable ancestor blocks the path`,
+      );
+    }
+    return null;
+  }
   return deps.readPolicy(policyPath);
 }
 /**

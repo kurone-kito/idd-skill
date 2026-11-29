@@ -637,6 +637,55 @@ test('a caller in a repository subdirectory reads the root policy by absolute pa
   assert.deepEqual(seen, [join(repo, POLICY)]);
 });
 
+// #5405: a repository whose `.github` is a regular file has a policy path that
+// cannot be read. Admission must refuse on every platform, not run with the
+// defaults. The recording spawn counts admitted runs and delegates to the real
+// spawn, so an admitted run really starts `process.execPath`.
+test('a regular-file .github refuses admission instead of running with the defaults (#5405)', async () => {
+  const h = makeHarness();
+  const repo = makeRepo();
+  writeFileSync(join(repo, '.github'), 'not a directory\n');
+  const notes: string[] = [];
+  let spawnCalls = 0;
+  const status = await runLocalAdmission(
+    ['--', process.execPath, '-e', 'process.exit(0)'],
+    {
+      env: h.env,
+      cwd: repo,
+      stderr: (text) => notes.push(text),
+      spawn: (command, args, options) => {
+        spawnCalls += 1;
+        return spawn(command, args, options);
+      },
+    },
+  );
+  assert.equal(status, 2);
+  assert.equal(spawnCalls, 0);
+  const text = notes.join('');
+  assert.match(text, /local-admission:/);
+  assert.ok(text.includes(join('.github', 'idd', 'config.json')), text);
+});
+
+test('no .github entry runs admission with the defaults and starts the command once (#5405)', async () => {
+  const h = makeHarness();
+  const repo = makeRepo();
+  let spawnCalls = 0;
+  const status = await runLocalAdmission(
+    ['--', process.execPath, '-e', 'process.exit(0)'],
+    {
+      env: h.env,
+      cwd: repo,
+      stderr: () => undefined,
+      spawn: (command, args, options) => {
+        spawnCalls += 1;
+        return spawn(command, args, options);
+      },
+    },
+  );
+  assert.equal(status, 0);
+  assert.equal(spawnCalls, 1);
+});
+
 test('a repository without a policy file uses the defaults and never calls the loader', async () => {
   const h = makeHarness();
   const repo = makeRepo();
