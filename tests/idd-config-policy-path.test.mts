@@ -13,13 +13,35 @@ import { trackTempDirectories } from './temp-fixtures.mts';
 const makeTempDir = trackTempDirectories();
 
 // #5403: direct tests of the policy-path presence helpers. They run on every
-// platform, and a symbolic link is created with the same directory-link type
-// that the other tests of this repository use on win32.
+// platform. A directory link uses the junction type on win32, which needs no
+// privilege. A file link needs a privilege some Windows runners lack, so the
+// file-link cases skip when a live probe finds that the link cannot be made.
 const DIRECTORY_LINK = process.platform === 'win32' ? 'junction' : 'dir';
 
 function sandbox(): string {
   return makeTempDir(join(tmpdir(), 'idd-policy-path-'));
 }
+
+/**
+ * Skip only when this host cannot create a file symbolic link. Prefer a live
+ * probe over a blanket win32 skip, so a Developer Mode host still runs the
+ * file-link cases (the same policy as `symlinkSkipReason` in
+ * `tests/user-global-install.test.mts`, issue #5290).
+ */
+function fileLinkSkipReason(): string | false {
+  if (process.platform !== 'win32') return false;
+  const root = sandbox();
+  const target = join(root, 'target.txt');
+  writeFileSync(target, 'x');
+  try {
+    symlinkSync(target, join(root, 'probe-link'));
+    return false;
+  } catch {
+    return 'file symbolic link creation is denied on this Windows host';
+  }
+}
+
+const FILE_LINK_SKIP = fileLinkSkipReason();
 
 test('a path below a regular file is blocked (#5403)', () => {
   const root = sandbox();
@@ -51,7 +73,9 @@ test('a missing entry inside an existing directory is not blocked (#5403)', () =
   );
 });
 
-test('a dangling entry is present because lstat sees it (#5403)', () => {
+test('a dangling entry is present because lstat sees it (#5403)', {
+  skip: FILE_LINK_SKIP,
+}, () => {
   const root = sandbox();
   mkdirSync(join(root, '.github', 'idd'), { recursive: true });
   const link = join(root, '.github', 'idd', 'config.json');
@@ -68,7 +92,9 @@ test('a symbolic-link ancestor to a directory is followed and not blocked (#5403
   assert.equal(isPolicyPathBlockedByAncestor(join(link, 'config.json')), false);
 });
 
-test('a symbolic-link ancestor to a regular file is blocked (#5403)', () => {
+test('a symbolic-link ancestor to a regular file is blocked (#5403)', {
+  skip: FILE_LINK_SKIP,
+}, () => {
   const root = sandbox();
   const plain = join(root, 'plain.txt');
   writeFileSync(plain, 'not a directory\n');
