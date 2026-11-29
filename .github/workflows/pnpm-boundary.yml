@@ -269,6 +269,7 @@ jobs:
               tests/pr-head-freshness.test.mts
               tests/pre-merge-readiness.test.mts
               tests/pre-push-trial-merge-budget.test.mts
+              tests/pre-push-watchdog.test.mts
               tests/protocol-helpers.test.mts
               tests/provider-adapter-parity.test.mts
               tests/provider-health.test.mts

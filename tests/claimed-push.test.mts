@@ -51,6 +51,10 @@ import {
 const BRANCH = 'issue/4375-feat-push-add-helper';
 const NEXT = {
   staleClaim: 'stop and re-read the claim',
+  gateStalled:
+    'the gate printed nothing for the stall window and its process tree was ended: do not rerun blindly; report the last output line named above and stop',
+  originLocal:
+    'the origin or a push URL is a local path, so the gate did not run: set it to the GitHub remote with git remote set-url origin <github-url> (and git remote set-url --push for a push URL), in the claimed checkout, then rerun the helper; do not push by hand',
   helperInstallation: 'check the helper installation, then rerun',
   stopAndReport: 'stop and report',
   runFromWorktree: 'run the helper from the claimed worktree',
@@ -653,6 +657,44 @@ test('a gate that exits non-zero refuses without a second assert or a push', () 
   const r = run({ world: { [K.gate]: result(1) } });
   assertRefused(r, 'gate', NEXT.fixThenRerun, { exitStatus: 1 });
   assert.equal(r.count(K.assert), 1);
+  noPush(r);
+});
+
+// #5413: the stall watchdog's result reaches the gate step as a stall, with its
+// own next action and no exit status, and never as a generic no-start.
+test('a stalled gate refuses with the stall next action and no exit status (#5413)', () => {
+  const r = run({
+    world: {
+      [K.gate]: {
+        status: null,
+        signal: null,
+        stdout: '',
+        stderr: '',
+        stalled: true,
+        error:
+          'pre-push gate printed nothing within the stall window and its process tree was ended; last output at 2026-11-30T00:00:00.000Z: stuck',
+      },
+    },
+  });
+  assertRefused(r, 'gate', NEXT.gateStalled, { exitStatus: null });
+  assert.equal(r.count(K.assert), 1, 'no second assert');
+  noPush(r);
+});
+
+test('a local-path origin refuses the gate with the origin fix as its next action (#5413)', () => {
+  const r = run({
+    world: {
+      [K.gate]: {
+        status: null,
+        signal: null,
+        stdout: '',
+        stderr: '',
+        originRefused: true,
+        error: 'origin URL "/srv/repos/mirror.git" is a local path',
+      },
+    },
+  });
+  assertRefused(r, 'gate', NEXT.originLocal, { exitStatus: null });
   noPush(r);
 });
 

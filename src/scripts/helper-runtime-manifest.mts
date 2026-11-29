@@ -250,6 +250,10 @@ const EXTRA_RUNTIME_FILES = new Map<string, string[]>([
   // graph only pulls in the .mjs, so ship the .ps1 with every helper that
   // closes over windows-nofollow (issue #5290).
   ['scripts/windows-nofollow.mjs', ['src/scripts/windows-nofollow.ps1']],
+  // claimed-push runs the stall watchdog by path (issue #5413) on the direct
+  // win32 gate path. The import graph does not follow that spawn, so ship the
+  // watchdog with every installation of claimed-push, or its gate never starts.
+  ['scripts/claimed-push.mjs', ['scripts/pre-push-watchdog.mjs']],
   ['scripts/advisory-wait-policy.mjs', ['schemas/policy.schema.json']],
   // validate-schemas validates every schema/fixture pair in its CLI `cases`
   // table by reading the files directly; none of them are imported.
