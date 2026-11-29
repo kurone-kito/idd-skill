@@ -77,7 +77,9 @@ export function isLocalPathRemote(url: string): boolean {
   const value = url.trim();
   if (/^file:/i.test(value)) return true;
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) return false;
-  if (/^[A-Za-z]:[\\/]/.test(value)) return true;
+  // A drive letter, with or without a separator, is a Windows path: `C:/x`
+  // and the drive-relative `C:x` both name a local directory.
+  if (/^[A-Za-z]:/.test(value)) return true;
   if (value.startsWith('\\\\') || value.startsWith('//')) return true;
   if (/^[^\\/]*:/.test(value)) return false;
   return true;
@@ -94,8 +96,11 @@ function readOriginUrls(cwd: string): string[] {
     encoding: 'utf8',
     windowsHide: true,
   });
-  if (fetch.error !== undefined || fetch.status !== 0) return [];
-  urls.push(...String(fetch.stdout).split(/\r?\n/));
+  // The push URLs are read even when the fetch URLs cannot be read, so a
+  // local push URL is refused whatever the fetch lookup did.
+  if (fetch.error === undefined && fetch.status === 0) {
+    urls.push(...String(fetch.stdout).split(/\r?\n/));
+  }
   const push = spawnSync(
     'git',
     ['remote', 'get-url', '--all', '--push', 'origin'],
@@ -319,7 +324,18 @@ export function runWatchdog(
       for (const line of lines) {
         if (line.trim() !== '') lastLine = capped(line);
       }
-      if (entry.partial.trim() !== '') pendingLine = entry.partial;
+      // The incomplete output is the fragment this chunk left, or else the
+      // other stream's fragment; a fragment that a newline has since finished
+      // is no longer incomplete, so it is cleared here.
+      if (entry.partial.trim() !== '') {
+        pendingLine = entry.partial;
+      } else {
+        const other = streams.find((candidate) => candidate !== entry);
+        pendingLine =
+          other !== undefined && other.partial.trim() !== ''
+            ? other.partial
+            : '';
+      }
     };
     for (const entry of streams) {
       entry.stream?.on('data', (chunk: Buffer) => onChunk(entry, chunk));

@@ -114,6 +114,7 @@ test('local-path remotes are recognized and network remotes are not (#5413)', ()
     '\\\\server\\share\\mirror.git',
     '//server/share/mirror.git',
     'mirrors/repo.git',
+    'C:relative\\repo.git',
   ]) {
     assert.equal(isLocalPathRemote(local), true, local);
   }
@@ -158,6 +159,17 @@ test('output after the last newline is reported as incomplete, not as the last l
   assert.equal(result.kind, 'stalled');
   assert.equal(result.lastOutputLine, 'ready');
   assert.equal(result.pendingLine, 'partial');
+});
+
+test('a line completed after a fragment is no longer reported as incomplete output (#5413)', async () => {
+  const result = await runWatchdog({
+    command: `${NODE} -e "process.stdout.write('done\\n'); setInterval(() => {}, 1000)"`,
+    cwd: sandbox(),
+    stallWindowMs: 200,
+  });
+  assert.equal(result.kind, 'stalled');
+  assert.equal(result.lastOutputLine, 'done');
+  assert.equal(result.pendingLine, '');
 });
 
 test('a multi-byte character split across chunks is decoded whole (#5413)', async () => {
