@@ -30,6 +30,8 @@ export const DEFAULT_STALL_WINDOW_MS = 3_600_000;
 const DRAIN_MS = 2_000;
 /** How long a stalled child may take to exit after its tree is ended. */
 const KILL_GRACE_MS = 10_000;
+/** How long `taskkill` may run before the shell alone is killed instead. */
+const TASKKILL_TIMEOUT_MS = 15_000;
 /** Longest diagnostic text kept, in characters, so the envelope stays small. */
 const MAX_DIAGNOSTIC_CHARS = 4_096;
 /**
@@ -141,9 +143,12 @@ function killTree(child) {
   if (process.platform === 'win32') {
     let result;
     try {
+      // Bounded: a hung taskkill must not hold the watchdog's event loop. A
+      // timeout is an error result, so the fallback below still runs.
       result = spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
         stdio: 'ignore',
         windowsHide: true,
+        timeout: TASKKILL_TIMEOUT_MS,
       });
     } catch {
       result = undefined;
