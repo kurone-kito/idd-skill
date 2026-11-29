@@ -16,6 +16,8 @@ import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
+import { performance } from 'node:perf_hooks';
+import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
 
 /**
@@ -33,6 +35,9 @@ const DRAIN_MS = 2_000;
 /** How long a stalled child may take to exit after its tree is ended. */
 const KILL_GRACE_MS = 10_000;
 
+/** Longest diagnostic text kept, in characters, so the envelope stays small. */
+const MAX_DIAGNOSTIC_CHARS = 4_096;
+
 export interface WatchdogRequest {
   command: string;
   cwd: string;
@@ -46,8 +51,13 @@ export interface WatchdogEnvelope {
   signal: string | null;
   stalled: boolean;
   lastOutputAt: number | null;
+  /** The last complete line of output, possibly empty. */
   lastOutputLine: string;
+  /** Output after the last newline, reported separately as incomplete. */
+  pendingLine: string;
   elapsedMs: number;
+  /** Why the gate did not start, when `kind` is `refused`. */
+  refusal?: 'local-origin' | 'invalid';
   error?: string;
 }
 
@@ -57,31 +67,44 @@ export type PreflightResult =
 
 /**
  * Whether a git remote URL names a path on this machine rather than a network
- * host. Such a remote is a mirror that the repository does not publish to, and
- * a gate run from a clone of it would read the wrong origin.
+ * host. A local path is a mirror the repository does not publish to, and a gate
+ * run from a clone of it would read the wrong origin. Network forms are URLs
+ * with a scheme (`https://`, `ssh://`, `git://`) and scp-like `host:path`
+ * remotes. Drive-letter paths, UNC paths, absolute paths, and bare relative
+ * paths such as `mirrors/repo.git` are local.
  */
 export function isLocalPathRemote(url: string): boolean {
   const value = url.trim();
   if (/^file:/i.test(value)) return true;
-  if (value.startsWith('/')) return true;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) return false;
   if (/^[A-Za-z]:[\\/]/.test(value)) return true;
-  if (/^\.{1,2}[\\/]/.test(value)) return true;
-  return false;
+  if (value.startsWith('\\\\') || value.startsWith('//')) return true;
+  if (/^[^\\/]*:/.test(value)) return false;
+  return true;
 }
 
-function readOrigin(cwd: string): string | null {
-  try {
-    const result = spawnSync('git', ['remote', 'get-url', 'origin'], {
-      cwd,
-      encoding: 'utf8',
-      windowsHide: true,
-    });
-    if (result.error !== undefined || result.status !== 0) return null;
-    const url = String(result.stdout).trim();
-    return url === '' ? null : url;
-  } catch {
-    return null;
+/**
+ * The fetch and push URLs of `origin`. An empty list means there is no origin,
+ * no git, or no repository, which the preflight accepts.
+ */
+function readOriginUrls(cwd: string): string[] {
+  const urls: string[] = [];
+  const fetch = spawnSync('git', ['remote', 'get-url', '--all', 'origin'], {
+    cwd,
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  if (fetch.error !== undefined || fetch.status !== 0) return [];
+  urls.push(...String(fetch.stdout).split(/\r?\n/));
+  const push = spawnSync(
+    'git',
+    ['remote', 'get-url', '--all', '--push', 'origin'],
+    { cwd, encoding: 'utf8', windowsHide: true },
+  );
+  if (push.error === undefined && push.status === 0) {
+    urls.push(...String(push.stdout).split(/\r?\n/));
   }
+  return urls.map((url) => url.trim()).filter((url) => url !== '');
 }
 
 function longTempDirectory(): string {
@@ -95,20 +118,21 @@ function longTempDirectory(): string {
 /**
  * The environment the gate runs in, or a refusal. Both temporary-directory
  * variables are set to the long form of the temp directory. A repository with
- * no origin, with no git, or outside a repository passes. Only an origin that
- * is a local path is refused.
+ * no origin, with no git, or outside a repository passes. The fetch URL and
+ * every push URL of `origin` are checked, because `git push origin` uses the
+ * push URL when one is configured.
  */
 export function preflight(
   cwd: string,
   env: NodeJS.ProcessEnv,
 ): PreflightResult {
-  const origin = readOrigin(cwd);
-  if (origin !== null && isLocalPathRemote(origin)) {
+  const local = readOriginUrls(cwd).find((url) => isLocalPathRemote(url));
+  if (local !== undefined) {
     return {
       ok: false,
       reason:
-        `origin "${origin}" is a local path, so the gate would run against a mirror; ` +
-        'run: git remote set-url origin <github-url>',
+        `origin URL "${local}" is a local path, so the gate would run against a mirror; ` +
+        'run: git remote set-url origin <github-url> (and git remote set-url --push origin <github-url> if a push URL is set)',
     };
   }
   const temp = longTempDirectory();
@@ -119,7 +143,11 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function refused(error: string, startedAt: number): WatchdogEnvelope {
+function refused(
+  error: string,
+  startedAt: number,
+  refusal?: WatchdogEnvelope['refusal'],
+): WatchdogEnvelope {
   return {
     kind: 'refused',
     status: null,
@@ -127,14 +155,23 @@ function refused(error: string, startedAt: number): WatchdogEnvelope {
     stalled: false,
     lastOutputAt: null,
     lastOutputLine: '',
+    pendingLine: '',
     elapsedMs: Date.now() - startedAt,
+    ...(refusal === undefined ? {} : { refusal }),
     error,
   };
 }
 
+function capped(text: string): string {
+  return text.length <= MAX_DIAGNOSTIC_CHARS
+    ? text
+    : text.slice(text.length - MAX_DIAGNOSTIC_CHARS);
+}
+
 /**
  * End the child's whole process tree. On win32 `taskkill /T` reaches the
- * descendants of a shell-spawned gate. On POSIX the child is a process-group
+ * descendants of a shell-spawned gate, and a failed or unavailable `taskkill`
+ * falls back to killing the shell alone. On POSIX the child is a process-group
  * leader (`detached`), so a negative pid targets the group.
  */
 function killTree(child: ChildProcess): void {
@@ -144,16 +181,23 @@ function killTree(child: ChildProcess): void {
     return;
   }
   if (process.platform === 'win32') {
+    let result: ReturnType<typeof spawnSync> | undefined;
     try {
-      spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+      result = spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
         stdio: 'ignore',
         windowsHide: true,
       });
-      return;
     } catch {
-      safeKill(child);
-      return;
+      result = undefined;
     }
+    if (
+      result === undefined ||
+      result.error !== undefined ||
+      result.status !== 0
+    ) {
+      safeKill(child);
+    }
+    return;
   }
   try {
     process.kill(-pid, 'SIGKILL');
@@ -171,20 +215,31 @@ function safeKill(child: ChildProcess): void {
 }
 
 /**
- * Run one gate command and watch its output. The stall clock starts at spawn
- * and restarts with every byte from stdout or stderr. When the clock passes the
- * window, the tree is ended and the result is `stalled`, with the time and the
- * last complete line of output. Settles on the child's exit, after a bounded
- * drain of the output streams, so an inherited pipe cannot hold it open.
+ * Run one gate command and watch its output. The idle clock starts when the
+ * child is spawned and restarts with every chunk from stdout or stderr. It uses
+ * a monotonic clock, so a wall-clock change cannot shorten or extend it. When
+ * the clock passes the window, the tree is ended and the result is `stalled`,
+ * with the time, the last complete line, and any incomplete output. Settles on
+ * the child's exit after a bounded drain. The output pipes are then released,
+ * so a descendant that inherited them cannot hold the watchdog open.
  */
 export function runWatchdog(
   request: WatchdogRequest,
 ): Promise<WatchdogEnvelope> {
-  const stallWindowMs = request.stallWindowMs ?? DEFAULT_STALL_WINDOW_MS;
   const startedAt = Date.now();
+  const stallWindowMs = request.stallWindowMs ?? DEFAULT_STALL_WINDOW_MS;
+  if (!Number.isFinite(stallWindowMs) || stallWindowMs <= 0) {
+    return Promise.resolve(
+      refused(
+        'the stall window must be a finite, positive number of milliseconds',
+        startedAt,
+        'invalid',
+      ),
+    );
+  }
   const pre = preflight(request.cwd, request.env ?? process.env);
   if (!pre.ok) {
-    return Promise.resolve(refused(pre.reason, startedAt));
+    return Promise.resolve(refused(pre.reason, startedAt, 'local-origin'));
   }
   return new Promise<WatchdogEnvelope>((settle) => {
     let child: ChildProcess;
@@ -198,30 +253,33 @@ export function runWatchdog(
         detached: process.platform !== 'win32',
       });
     } catch (error) {
-      settle(refused(errorText(error), startedAt));
+      settle(refused(errorText(error), startedAt, 'invalid'));
       return;
     }
 
+    let lastActivity = performance.now();
     let lastOutputAt: number | null = null;
     let lastLine = '';
-    let partial = '';
+    let pendingLine = '';
     let stalled = false;
     let exited = false;
     let done = false;
     let drainTimer: NodeJS.Timeout | undefined;
     let graceTimer: NodeJS.Timeout | undefined;
-    const onSignal = (signal: NodeJS.Signals): void => {
-      killTree(child);
-      finish({
-        kind: 'refused',
-        status: null,
-        signal,
-        stalled: false,
-        lastOutputAt,
-        lastOutputLine: lastLine,
-        elapsedMs: Date.now() - startedAt,
-        error: `pre-push gate interrupted by ${signal}`,
-      });
+
+    // One decoder and one unfinished-line buffer per pipe, so a multi-byte
+    // character split across chunks decodes correctly and the two streams
+    // never join their fragments.
+    const streams = [
+      { stream: child.stdout, decoder: new StringDecoder('utf8'), partial: '' },
+      { stream: child.stderr, decoder: new StringDecoder('utf8'), partial: '' },
+    ];
+
+    const releasePipes = (): void => {
+      for (const entry of streams) {
+        entry.stream?.destroy();
+      }
+      child.unref();
     };
 
     const finish = (envelope: WatchdogEnvelope): void => {
@@ -232,33 +290,53 @@ export function runWatchdog(
       if (graceTimer !== undefined) clearTimeout(graceTimer);
       process.removeListener('SIGINT', onSignal);
       process.removeListener('SIGTERM', onSignal);
+      releasePipes();
       settle(envelope);
     };
 
-    const onData = (chunk: Buffer): void => {
+    const onSignal = (signal: NodeJS.Signals): void => {
+      killTree(child);
+      finish({
+        kind: 'refused',
+        status: null,
+        signal,
+        stalled: false,
+        lastOutputAt,
+        lastOutputLine: lastLine,
+        pendingLine,
+        elapsedMs: Date.now() - startedAt,
+        error: `pre-push gate interrupted by ${signal}`,
+      });
+    };
+
+    const onChunk = (entry: (typeof streams)[number], chunk: Buffer): void => {
+      lastActivity = performance.now();
       lastOutputAt = Date.now();
       process.stderr.write(chunk);
-      partial += chunk.toString('utf8');
-      const lines = partial.split(/\r?\n/);
-      partial = lines.pop() ?? '';
+      entry.partial += entry.decoder.write(chunk);
+      const lines = entry.partial.split(/\r?\n/);
+      entry.partial = capped(lines.pop() ?? '');
       for (const line of lines) {
-        if (line.trim() !== '') lastLine = line;
+        if (line.trim() !== '') lastLine = capped(line);
       }
-      if (partial.trim() !== '') lastLine = partial;
+      if (entry.partial.trim() !== '') pendingLine = entry.partial;
     };
-    child.stdout?.on('data', onData);
-    child.stderr?.on('data', onData);
+    for (const entry of streams) {
+      entry.stream?.on('data', (chunk: Buffer) => onChunk(entry, chunk));
+    }
 
     const poll = setInterval(
       () => {
         // After the child exits, its pid may be reused, so nothing is killed.
         if (done || stalled || exited) return;
-        const idleSince = lastOutputAt ?? startedAt;
-        if (Date.now() - idleSince < stallWindowMs) return;
+        if (performance.now() - lastActivity < stallWindowMs) return;
         stalled = true;
         killTree(child);
         graceTimer = setTimeout(
-          () => finish(stalledEnvelope(lastOutputAt, lastLine, startedAt)),
+          () =>
+            finish(
+              stalledEnvelope(lastOutputAt, lastLine, pendingLine, startedAt),
+            ),
           KILL_GRACE_MS,
         );
       },
@@ -269,14 +347,16 @@ export function runWatchdog(
     process.once('SIGTERM', onSignal);
 
     child.on('error', (error) => {
-      finish(refused(errorText(error), startedAt));
+      finish(refused(errorText(error), startedAt, 'invalid'));
     });
     child.on('exit', (code, signal) => {
       exited = true;
       if (graceTimer !== undefined) clearTimeout(graceTimer);
       drainTimer = setTimeout(() => {
         if (stalled) {
-          finish(stalledEnvelope(lastOutputAt, lastLine, startedAt));
+          finish(
+            stalledEnvelope(lastOutputAt, lastLine, pendingLine, startedAt),
+          );
           return;
         }
         finish({
@@ -286,6 +366,7 @@ export function runWatchdog(
           stalled: false,
           lastOutputAt,
           lastOutputLine: lastLine,
+          pendingLine,
           elapsedMs: Date.now() - startedAt,
         });
       }, DRAIN_MS);
@@ -296,6 +377,7 @@ export function runWatchdog(
 function stalledEnvelope(
   lastOutputAt: number | null,
   lastOutputLine: string,
+  pendingLine: string,
   startedAt: number,
 ): WatchdogEnvelope {
   return {
@@ -305,6 +387,7 @@ function stalledEnvelope(
     stalled: true,
     lastOutputAt,
     lastOutputLine,
+    pendingLine,
     elapsedMs: Date.now() - startedAt,
     error:
       'pre-push gate printed nothing within the stall window and its process tree was ended',
@@ -325,23 +408,33 @@ function parseRequest(text: string): WatchdogRequest {
     typeof parsed !== 'object' ||
     parsed === null ||
     typeof (parsed as { command?: unknown }).command !== 'string' ||
-    typeof (parsed as { cwd?: unknown }).cwd !== 'string'
+    typeof (parsed as { cwd?: unknown }).cwd !== 'string' ||
+    ((parsed as { stallWindowMs?: unknown }).stallWindowMs !== undefined &&
+      typeof (parsed as { stallWindowMs?: unknown }).stallWindowMs !== 'number')
   ) {
-    throw new Error('the request needs a string command and a string cwd');
+    throw new Error(
+      'the request needs a string command, a string cwd, and an optional numeric stallWindowMs',
+    );
   }
   return parsed as WatchdogRequest;
 }
 
-/** The command-line entry: request on stdin, one envelope on stdout. */
+/**
+ * The command-line entry: request on stdin, one envelope on stdout. The process
+ * exits only after the envelope has been flushed, so nothing it started can
+ * keep it alive.
+ */
 async function main(): Promise<void> {
   const startedAt = Date.now();
   let envelope: WatchdogEnvelope;
   try {
     envelope = await runWatchdog(parseRequest(await readStdin()));
   } catch (error) {
-    envelope = refused(errorText(error), startedAt);
+    envelope = refused(errorText(error), startedAt, 'invalid');
   }
-  process.stdout.write(`${JSON.stringify(envelope)}\n`);
+  process.stdout.write(`${JSON.stringify(envelope)}\n`, () => {
+    process.exit(0);
+  });
 }
 
 const isDirectRun =

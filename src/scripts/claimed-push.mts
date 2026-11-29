@@ -180,6 +180,8 @@ const NEXT_ACTION = {
   fixThenRerun: 'fix the failure, commit, and rerun',
   gateStalled:
     'the gate printed nothing for the stall window and its process tree was ended: do not rerun blindly; report the last output line named above and stop',
+  originLocal:
+    'the origin or a push URL is a local path, so the gate did not run: set it to the GitHub remote with git remote set-url origin <github-url> (and git remote set-url --push for a push URL), in the claimed checkout, then rerun the helper; do not push by hand',
   configureGate: 'configure the command or run the written gate by hand',
   admissionUnavailable:
     'if the stderr above has a line exactly equal to "local-admission: pueue daemon is not accepting commands", the gate did not start: report it, and do not rerun the helper or push by hand; otherwise the gate itself exited 69: fix the failure, commit, and rerun',
@@ -221,6 +223,11 @@ export interface CommandResult {
    * exit status.
    */
   stalled?: boolean;
+  /**
+   * True when the watchdog refused to start the gate because the origin or a
+   * push URL names a local path (issue #5413). The gate did not run.
+   */
+  originRefused?: boolean;
 }
 
 export type CommandRequest =
@@ -251,6 +258,11 @@ export interface GateRequest {
    * False (Windows): run the command in a shell directly, as before #4525.
    */
   admission: boolean;
+  /**
+   * Stall window for the direct (win32) watchdog, in milliseconds. Production
+   * callers omit it and get the watchdog's default; tests set a short window.
+   */
+  stallWindowMs?: number;
 }
 
 export type CommandRunner = (request: CommandRequest) => CommandResult;
@@ -1960,6 +1972,13 @@ function stepGate(ctx: Context): StepOutcome {
     cwd: ctx.worktree ?? ctx.input.cwd,
     admission,
   });
+  if (result.originRefused === true) {
+    return failed(
+      result.error ?? 'the origin is a local path',
+      NEXT_ACTION.originLocal,
+      null,
+    );
+  }
   if (result.stalled === true) {
     return failed(
       result.error ?? 'the pre-push gate stalled',
@@ -2344,6 +2363,8 @@ interface WatchdogEnvelope {
   signal: string | null;
   lastOutputAt?: number | null;
   lastOutputLine?: string;
+  pendingLine?: string;
+  refusal?: 'local-origin' | 'invalid';
   error?: string;
 }
 
@@ -2385,7 +2406,13 @@ function runWatchedGate(request: GateRequest): CommandResult {
     return missingScript(script);
   }
   const child = spawnSync(process.execPath, [script], {
-    input: JSON.stringify({ command: request.command, cwd: request.cwd }),
+    input: JSON.stringify({
+      command: request.command,
+      cwd: request.cwd,
+      ...(request.stallWindowMs === undefined
+        ? {}
+        : { stallWindowMs: request.stallWindowMs }),
+    }),
     encoding: 'utf8',
     stdio: ['pipe', 'pipe', 'inherit'],
     windowsHide: true,
@@ -2409,14 +2436,28 @@ function runWatchedGate(request: GateRequest): CommandResult {
       error: 'pre-push watchdog reported no result',
     };
   }
+  if (envelope.kind === 'refused' && envelope.refusal === 'local-origin') {
+    return {
+      status: null,
+      signal: null,
+      stdout: '',
+      stderr: '',
+      originRefused: true,
+      error: envelope.error,
+    };
+  }
   if (envelope.kind === 'stalled') {
+    const incomplete =
+      envelope.pendingLine !== undefined && envelope.pendingLine !== ''
+        ? `; incomplete output: ${envelope.pendingLine}`
+        : '';
     return {
       status: null,
       signal: null,
       stdout: '',
       stderr: '',
       stalled: true,
-      error: `${envelope.error ?? 'the pre-push gate stalled'}; last output at ${stallTime(envelope.lastOutputAt)}: ${envelope.lastOutputLine ?? ''}`,
+      error: `${envelope.error ?? 'the pre-push gate stalled'}; last output at ${stallTime(envelope.lastOutputAt)}: ${envelope.lastOutputLine ?? ''}${incomplete}`,
     };
   }
   return {

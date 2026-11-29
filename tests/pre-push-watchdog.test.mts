@@ -111,6 +111,9 @@ test('local-path remotes are recognized and network remotes are not (#5413)', ()
     'file:///srv/repos/mirror.git',
     './mirror.git',
     '..\\mirror.git',
+    '\\\\server\\share\\mirror.git',
+    '//server/share/mirror.git',
+    'mirrors/repo.git',
   ]) {
     assert.equal(isLocalPathRemote(local), true, local);
   }
@@ -121,6 +124,87 @@ test('local-path remotes are recognized and network remotes are not (#5413)', ()
   ]) {
     assert.equal(isLocalPathRemote(network), false, network);
   }
+});
+
+test('a push URL that is a local path is refused even when the fetch URL is GitHub (#5413)', () => {
+  const cwd = sandbox();
+  initRepo(cwd, 'https://github.com/kurone-kito/idd-skill.git');
+  const config = spawnSync(
+    'git',
+    ['config', 'remote.origin.pushurl', '/srv/repos/mirror.git'],
+    { cwd },
+  );
+  assert.equal(config.status, 0, String(config.stderr));
+  const result = preflight(cwd, {});
+  assert.equal(result.ok, false);
+});
+
+test('an invalid stall window is refused before the gate starts (#5413)', async () => {
+  const result = await runWatchdog({
+    command: `${NODE} -e "process.exit(0)"`,
+    cwd: sandbox(),
+    stallWindowMs: 0,
+  });
+  assert.equal(result.kind, 'refused');
+  assert.equal(result.refusal, 'invalid');
+});
+
+test('output after the last newline is reported as incomplete, not as the last line (#5413)', async () => {
+  const result = await runWatchdog({
+    command: `${NODE} -e "process.stdout.write('ready\\npartial'); setInterval(() => {}, 1000)"`,
+    cwd: sandbox(),
+    stallWindowMs: 200,
+  });
+  assert.equal(result.kind, 'stalled');
+  assert.equal(result.lastOutputLine, 'ready');
+  assert.equal(result.pendingLine, 'partial');
+});
+
+test('a multi-byte character split across chunks is decoded whole (#5413)', async () => {
+  const result = await runWatchdog({
+    command: `${NODE} -e "process.stdout.write(Buffer.from([0xe2, 0x82])); setTimeout(() => { process.stdout.write(Buffer.from([0xac, 0x0a])); setInterval(() => {}, 1000); }, 100)"`,
+    cwd: sandbox(),
+    stallWindowMs: 300,
+  });
+  assert.equal(result.kind, 'stalled');
+  assert.equal(result.lastOutputLine, '€');
+});
+
+test('a descendant that keeps the output pipe open does not hold the watchdog (#5413)', async () => {
+  const result = await runWatchdog({
+    command: `${NODE} -e "const c = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 8000)'], { stdio: ['ignore', 'inherit', 'inherit'] }); c.unref(); console.log('parent-done'); process.exit(0)"`,
+    cwd: sandbox(),
+    stallWindowMs: 5000,
+  });
+  assert.equal(result.kind, 'completed');
+  assert.equal(result.status, 0);
+  assert.ok(result.elapsedMs < 7000, `elapsed ${result.elapsedMs} ms`);
+});
+
+test('a stalled direct gate reaches the caller as a stall with no exit status (#5413)', () => {
+  const result = runGate({
+    kind: 'gate',
+    command: `${NODE} -e "console.log('stuck-here'); setInterval(() => {}, 1000)"`,
+    cwd: sandbox(),
+    admission: false,
+    stallWindowMs: 300,
+  });
+  assert.equal(result.stalled, true);
+  assert.equal(result.status, null);
+  assert.match(result.error ?? '', /last output at .*stuck-here/);
+});
+
+test('a local-path origin refuses the direct gate before it starts (#5413)', () => {
+  const cwd = sandbox();
+  initRepo(cwd, '/srv/repos/mirror.git');
+  const result = runGate({
+    kind: 'gate',
+    command: `${NODE} -e "process.exit(0)"`,
+    cwd,
+    admission: false,
+  });
+  assert.equal(result.originRefused, true);
+  assert.equal(result.status, null);
 });
 
 function initRepo(cwd: string, origin: string | null): void {
