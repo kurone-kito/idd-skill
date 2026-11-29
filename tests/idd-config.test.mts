@@ -541,6 +541,69 @@ test('a dangling canonical policy symlink fails closed and never falls back to u
   });
 });
 
+// #5403: a repository whose `.github` is a regular file has an existing policy
+// location that cannot be read. Windows reports ENOENT for the entry below it
+// and POSIX reports ENOTDIR, so both platforms must refuse and never fall back
+// to the user-global repository fields.
+test('a regular-file .github fails closed and never falls back to user-global fields (#5403)', () => {
+  withSandboxCwd((sandbox) => {
+    writeFileSync(join(sandbox, '.github'), 'not a directory\n');
+    withUserGlobal(
+      '{"threadResolutionPolicy":"fast-agent-resolve"}',
+      undefined,
+      () => {
+        const loaded = loadLayeredLocalPolicy({ cwd: sandbox });
+        assert.equal(loaded.local.exists, true);
+        assert.equal(typeof loaded.local.diagnostic, 'string');
+        assert.equal(loadIddConfig(), null);
+        assert.throws(
+          () => loadPolicyConfig(),
+          /failed to load policy from .*config\.json/,
+        );
+      },
+    );
+  });
+});
+
+test('a regular-file .github/idd fails closed and never falls back to user-global fields (#5403)', () => {
+  withSandboxCwd((sandbox) => {
+    mkdirSync(join(sandbox, '.github'));
+    writeFileSync(join(sandbox, '.github', 'idd'), 'not a directory\n');
+    withUserGlobal(
+      '{"threadResolutionPolicy":"fast-agent-resolve"}',
+      undefined,
+      () => {
+        const loaded = loadLayeredLocalPolicy({ cwd: sandbox });
+        assert.equal(loaded.local.exists, true);
+        assert.equal(typeof loaded.local.diagnostic, 'string');
+        assert.equal(loadIddConfig(), null);
+        assert.throws(
+          () => loadPolicyConfig(),
+          /failed to load policy from .*config\.json/,
+        );
+      },
+    );
+  });
+});
+
+test('a repository with no .github entry is still absent, so user-global fields apply (#5403)', () => {
+  withSandboxCwd((sandbox) => {
+    withUserGlobal(
+      '{"threadResolutionPolicy":"fast-agent-resolve"}',
+      undefined,
+      () => {
+        assert.equal(
+          loadLayeredLocalPolicy({ cwd: sandbox }).local.exists,
+          false,
+        );
+        assert.deepEqual(loadIddConfig(), {
+          threadResolutionPolicy: 'fast-agent-resolve',
+        });
+      },
+    );
+  });
+});
+
 // #3820: a dangling symlink is still a legacy entry, so it blocks the
 // user-global repository fields too. Only a missing entry counts as absent.
 test('a dangling legacy idd-policy.json symlink still blocks user-global repository fields (#3820)', () => {

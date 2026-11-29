@@ -31,7 +31,7 @@
 // blast radius to match `loadPolicyConfig()`'s stricter rules is a separate,
 // wider-review change #1721 does not attempt. A later session may pick that
 // residual up knowingly.
-import { lstatSync, readFileSync } from 'node:fs';
+import { lstatSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { resolveBundleRoot } from './bundle-root.mjs';
 import {
@@ -129,20 +129,47 @@ function errorText(error) {
   return error instanceof Error ? error.message : String(error);
 }
 /**
- * Whether a repository policy directory entry exists, for the presence checks
- * only (the canonical file and the legacy file). `lstat` does not follow a
- * symlink, so a dangling link still counts as present. Any failure other than
- * ENOENT also counts as present, so an entry that cannot be inspected still
- * blocks user-global repository fields. That is the fail-closed direction: the
- * operator's global value must not win over a repository whose own policy
- * cannot be read.
+ * Whether a repository policy entry might exist, for the presence checks only
+ * (the canonical file and the legacy file). `true` means the entry is present
+ * or cannot be shown to be absent, so user-global repository fields stay
+ * blocked. `lstat` does not follow a symlink, so a dangling link still counts as
+ * present. When `lstat` reports ENOENT, the entry is absent only if no ancestor
+ * blocks it. Windows reports ENOENT for an entry below a regular file, and POSIX
+ * reports ENOTDIR (see `isPolicyPathBlockedByAncestor`). Any other failure also
+ * counts as present. That is the fail-closed direction: the operator's global
+ * value must not win over a repository whose own policy cannot be read.
  */
 export function policyEntryPresent(path) {
   try {
     lstatSync(path);
     return true;
   } catch (error) {
-    return !isEnoentError(error);
+    if (!isEnoentError(error)) return true;
+    return isPolicyPathBlockedByAncestor(path);
+  }
+}
+/**
+ * Whether the nearest existing ancestor of `path` is not a directory, or cannot
+ * be inspected. The walk starts at the parent of `path` and calls `statSync`,
+ * which follows symbolic links, at each ancestor: ENOENT continues upward, a
+ * directory returns false, a non-directory returns true, and any other error
+ * returns true. The walk returns false when no ancestor exists. A `true` result
+ * means the path cannot be shown to be absent, so the name covers both the
+ * regular-file case and the uninspectable case. A dangling ancestor link reads
+ * as ENOENT and the walk continues upward. That is the accepted residual R1 in
+ * roadmap #5402.
+ */
+export function isPolicyPathBlockedByAncestor(path) {
+  let current = dirname(path);
+  for (;;) {
+    try {
+      return !statSync(current).isDirectory();
+    } catch (error) {
+      if (!isEnoentError(error)) return true;
+    }
+    const parent = dirname(current);
+    if (parent === current) return false;
+    current = parent;
   }
 }
 /**
