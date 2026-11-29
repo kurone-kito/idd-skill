@@ -78,6 +78,8 @@ const AUDIT_SCRIPT = 'audit-authored-issue.mjs';
 
 /** The gate runs through the payload's own host-local admission helper. */
 const LOCAL_ADMISSION_SCRIPT = 'idd-local-admission.mjs';
+/** The stall watchdog for the direct (win32) gate path, issue #5413. */
+const PRE_PUSH_WATCHDOG_SCRIPT = 'pre-push-watchdog.mjs';
 
 /**
  * The shell the admitted gate string goes to, as one argv element after `-c`.
@@ -176,6 +178,8 @@ const NEXT_ACTION = {
   switchBranch: 'switch the worktree to the claimed branch',
   commitThenRerun: 'stage and commit, then rerun',
   fixThenRerun: 'fix the failure, commit, and rerun',
+  gateStalled:
+    'the gate printed nothing for the stall window and its process tree was ended: do not rerun blindly; report the last output line named above and stop',
   configureGate: 'configure the command or run the written gate by hand',
   admissionUnavailable:
     'if the stderr above has a line exactly equal to "local-admission: pueue daemon is not accepting commands", the gate did not start: report it, and do not rerun the helper or push by hand; otherwise the gate itself exited 69: fix the failure, commit, and rerun',
@@ -211,6 +215,12 @@ export interface CommandResult {
    * started. The read was not attempted, so it is not a broken installation.
    */
   notDispatched?: boolean;
+  /**
+   * True when the stall watchdog ended a silent pre-push gate (issue #5413).
+   * The gate had started, so this is not a failed installation, and it has no
+   * exit status.
+   */
+  stalled?: boolean;
 }
 
 export type CommandRequest =
@@ -1950,6 +1960,13 @@ function stepGate(ctx: Context): StepOutcome {
     cwd: ctx.worktree ?? ctx.input.cwd,
     admission,
   });
+  if (result.stalled === true) {
+    return failed(
+      result.error ?? 'the pre-push gate stalled',
+      NEXT_ACTION.gateStalled,
+      null,
+    );
+  }
   const end = classifyEnd(result);
   const what = admission
     ? 'commands.pre-push-validate through idd-local-admission'
@@ -2320,6 +2337,97 @@ export function gateSpawn(
   };
 }
 
+/** The envelope the stall watchdog prints on stdout (issue #5413). */
+interface WatchdogEnvelope {
+  kind: 'completed' | 'stalled' | 'refused';
+  status: number | null;
+  signal: string | null;
+  lastOutputAt?: number | null;
+  lastOutputLine?: string;
+  error?: string;
+}
+
+/** The last output time for a stall report, or a plain statement if none. */
+function stallTime(epochMs: number | null | undefined): string {
+  return typeof epochMs === 'number'
+    ? new Date(epochMs).toISOString()
+    : 'never (the gate printed nothing)';
+}
+
+function parseWatchdogEnvelope(stdout: string): WatchdogEnvelope | null {
+  const lines = stdout.split(/\r?\n/).filter((line) => line.trim() !== '');
+  const last = lines[lines.length - 1];
+  if (last === undefined) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(last);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null) return null;
+  const kind = (parsed as { kind?: unknown }).kind;
+  if (kind !== 'completed' && kind !== 'stalled' && kind !== 'refused') {
+    return null;
+  }
+  return parsed as WatchdogEnvelope;
+}
+
+/**
+ * The direct gate path (win32, `admission` false) runs through the stall
+ * watchdog (issue #5413). The watchdog is a separate process, so this call stays
+ * synchronous. The gate's own output reaches the terminal through the watchdog's
+ * stderr. A missing watchdog, or one that reports no envelope, is a result with
+ * no exit status.
+ */
+function runWatchedGate(request: GateRequest): CommandResult {
+  const script = helperScriptPath(PRE_PUSH_WATCHDOG_SCRIPT);
+  if (!existsSync(script)) {
+    return missingScript(script);
+  }
+  const child = spawnSync(process.execPath, [script], {
+    input: JSON.stringify({ command: request.command, cwd: request.cwd }),
+    encoding: 'utf8',
+    stdio: ['pipe', 'pipe', 'inherit'],
+    windowsHide: true,
+  });
+  if (child.error !== undefined) {
+    return {
+      status: null,
+      signal: null,
+      stdout: '',
+      stderr: '',
+      error: `pre-push watchdog could not start: ${child.error.message}`,
+    };
+  }
+  const envelope = parseWatchdogEnvelope(String(child.stdout));
+  if (envelope === null) {
+    return {
+      status: null,
+      signal: null,
+      stdout: '',
+      stderr: '',
+      error: 'pre-push watchdog reported no result',
+    };
+  }
+  if (envelope.kind === 'stalled') {
+    return {
+      status: null,
+      signal: null,
+      stdout: '',
+      stderr: '',
+      stalled: true,
+      error: `${envelope.error ?? 'the pre-push gate stalled'}; last output at ${stallTime(envelope.lastOutputAt)}: ${envelope.lastOutputLine ?? ''}`,
+    };
+  }
+  return {
+    status: envelope.status,
+    signal: envelope.signal,
+    stdout: '',
+    stderr: '',
+    error: envelope.error,
+  };
+}
+
 /**
  * Run one gate request. The admission script is the payload's own
  * `scripts/idd-local-admission.mjs`, resolved as the other child helpers are;
@@ -2335,6 +2443,8 @@ export function runGate(
     if (!existsSync(script)) {
       return missingScript(script);
     }
+  } else {
+    return runWatchedGate(request);
   }
   const plan = gateSpawn(request, script);
   return fromSpawn(
