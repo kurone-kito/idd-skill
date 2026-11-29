@@ -156,6 +156,7 @@ jobs:
               tests/helper-cli-runner.test.mts
               tests/helper-runtime-manifest.test.mts
               tests/helper-runtime-profiles.test.mts
+              tests/idd-config-policy-path.test.mts
               tests/idd-config.test.mts
               tests/idd-critique-report.test.mts
               tests/idd-load-gate.test.mts
