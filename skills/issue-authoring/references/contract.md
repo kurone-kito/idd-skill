@@ -130,6 +130,13 @@ In this phase, the agent:
 - drafts orphan issues, roadmap packages, sub-issues, or non-ready
   buckets as appropriate
 
+**Scope stop rule.** Before drafting, if a request needs a change at three
+or more independent call sites, or in two or more modules with separate
+owners, stop drafting. Report sized options to the operator: a single fix, a
+split into children, or a decision issue. Choose a roadmap only after the
+operator answers. This rule runs before drafting. The over-scope split
+threshold under Effort hint runs after drafting, and it is unchanged.
+
 ## Readiness buckets
 
 Do not silently drop low-confidence or low-readiness work. Route each
@@ -1512,6 +1519,17 @@ instructions.
   executable consumers (links, tests, hooks, workflows, templates, and scripts);
   the reviewer flags a draft with no inventory, or one where a reference or
   consumer is neither in Candidate files nor explained as still valid
+
+**Round cap.** A draft gets at most two completed-draft review rounds. After
+round two, a finding that breaks an acceptance criterion or a safety
+invariant is fixed in the draft. Every other finding becomes a separate
+follow-up issue or a needs-decision item, and it is not added to the draft's
+body.
+
+**Premise check.** Before a finding, or a residual that depends on a test
+result, is recorded, reproduce the result with the repository's documented
+command: the `test:scripts` invocation in `package.json`, including its
+isolation import. A result from any other invocation is not evidence.
 
 ### Resolver
 
