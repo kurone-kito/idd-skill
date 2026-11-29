@@ -658,6 +658,26 @@ test('the default loader merges the user-global layers while the raw reader stay
   });
 });
 
+// #5404: the raw reader on the default path must refuse a repository whose
+// `.github` is a regular file, as WSL does. Windows reports ENOENT for the
+// entry below it and POSIX reports ENOTDIR, so the test asserts only that the
+// call throws, not the platform-specific reason.
+test('the raw reader refuses a regular-file .github on the default path (#5404)', () => {
+  withSandboxCwd((sandbox) => {
+    writeFileSync(join(sandbox, '.github'), 'not a directory\n');
+    assert.throws(
+      () => readRepositoryPolicyFile(),
+      /^Error: failed to load policy from /,
+    );
+  });
+});
+
+test('the raw reader keeps the null result when .github is absent on the default path (#5404)', () => {
+  withSandboxCwd(() => {
+    assert.equal(readRepositoryPolicyFile().config, null);
+  });
+});
+
 test('a malformed repository file keeps the null contract even with a user-global file present (#3820)', () => {
   withSandboxCwd((sandbox) => {
     writeConfig(sandbox, '{"reviewPolicy":');

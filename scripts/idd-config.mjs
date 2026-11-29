@@ -1058,7 +1058,15 @@ export function readRepositoryPolicyFile(policyPath) {
     return { path, config: parsed };
   } catch (error) {
     if (!explicit && isEnoentError(error)) {
-      return { path, config: null };
+      // #5404: Windows reports ENOENT for an entry below a regular `.github`,
+      // which WSL reports as ENOTDIR. A blocked ancestor therefore refuses
+      // here, as the POSIX read does, instead of reading as an absent policy.
+      if (!isPolicyPathBlockedByAncestor(path)) {
+        return { path, config: null };
+      }
+      throw new Error(
+        `failed to load policy from ${path}: a non-directory or unreadable ancestor blocks the path`,
+      );
     }
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`failed to load policy from ${path}: ${message}`);
