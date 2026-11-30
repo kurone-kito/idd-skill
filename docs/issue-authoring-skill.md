@@ -1203,11 +1203,14 @@ finding reopens as a new finding.
 
 **Round cap.** A draft gets at most two completed-draft review rounds. A
 verification review that the Disposition rule requires after a substantive
-revision is not counted as a round, and it does not reopen a finding that was
-already dispositioned. Within the counted rounds, after round two, a finding
-that breaks an acceptance criterion or a safety invariant is fixed in the
-draft. Every other finding becomes a separate follow-up issue or a
-needs-decision item, and it is not added to the draft's body.
+revision is not counted as a round. It may reopen a dispositioned finding when
+new evidence shows that the disposition no longer holds, or when the revision
+does not fix a finding marked `fixed`. A repeat of a rejected finding that
+passes the carry-forward repeat test is not reopened without new evidence.
+Within the counted rounds, after round two, a finding that breaks an acceptance
+criterion or a safety invariant is fixed in the draft. Every other finding
+becomes a separate follow-up issue or a needs-decision item, and it is not
+added to the draft's body.
 
 **Premise check.** Before a finding, or a residual that depends on a test
 result, is recorded, reproduce the result with the test command that the
