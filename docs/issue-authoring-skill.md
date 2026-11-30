@@ -187,6 +187,13 @@ and [issue #1019](https://github.com/kurone-kito/idd-skill/issues/1019).
 The checklist placement is tracked in
 [issue #4643](https://github.com/kurone-kito/idd-skill/issues/4643).
 
+**Scope stop rule.** Before drafting, if a request needs a change at three
+or more independent call sites, or in two or more modules with separate
+owners, stop drafting. Report sized options to the operator: a single fix, a
+split into children, or a decision issue. Choose a roadmap only after the
+operator answers. This rule runs before drafting. The over-scope split
+threshold under Effort hint runs after drafting, and it is unchanged.
+
 ## Output readiness model
 
 The skill must score each candidate task on the following axes before it
@@ -1193,6 +1200,25 @@ finding reopens as a new finding.
   against its claim again.
 - A deferred entry stays open until the author decides, and a draft with an
   open deferred entry is not published.
+
+**Round cap.** A draft gets at most two completed-draft review rounds. A
+verification review that the Disposition rule requires after a substantive
+revision is not counted as a round. It may reopen a dispositioned finding when
+new evidence shows that the disposition no longer holds, or when the revision
+does not fix a finding marked `fixed`. A repeat of a rejected finding that
+passes the carry-forward repeat test is not reopened without new evidence.
+Within the counted rounds, after round two, a finding that breaks an acceptance
+criterion or a safety invariant is fixed in the draft. Every other finding
+becomes a separate follow-up issue or a needs-decision item, and it is not
+added to the draft's body.
+
+**Premise check.** Before a finding, or a residual that depends on a test
+result, is recorded, reproduce the result with the test command that the
+repository documents for its own tests. In the source repository that is the
+`test:scripts` invocation in `package.json`, including its isolation import.
+An installed copy in another repository uses that repository's own test
+command. A result from any other invocation is not evidence. A finding that
+does not depend on a test result needs no reproduction.
 
 #### Ledger storage
 
