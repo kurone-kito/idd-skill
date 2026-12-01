@@ -630,6 +630,10 @@ posting another
    session never runs `git worktree remove --force`. A forced removal of a
    submodule leftover is a manual operator action only, outside F4: it
    unregisters the path, so this helper cannot finish steps 4 to 6 after it.
+   After a refused removal of a populated submodule, this helper instead moves
+   the worktree's `modules` directory to `f4-preserved` by a rename and removes
+   the worktree once more without `--force`; see the F4 Head Proof section of
+   `docs/idd-resume-detail.md`.
    [Removed-cwd](../../docs/idd-helper-scripts.md#f4-branch-failure-routes).
    Resume-safe absence checks and the pre-removal branch-tip check are in
    [F4 Head Proof](../../docs/idd-resume-detail.md#f4-head-proof).

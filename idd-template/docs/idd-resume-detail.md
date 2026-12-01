@@ -749,13 +749,35 @@ including reproducible output, and secrets such as `.env`, to a verified path
 outside the repository; never commit or push them. Save uncommitted tracked
 edits as a patch outside the repository, then revert those paths. A backup ref
 holds commits only, so it does not clear the check. Make the helper's own
-`git status` check print nothing, then rerun. For a populated submodule, the
-operator runs `git -C <issue-worktree-path> submodule deinit --all` after
-preservation, with the worktree still registered, and then the helper is
-rerun. A later run does not remove the worktree while the modules directory of
-its git directory remains. A forced removal is not an F4 route: it unregisters
-the path, so the proof dry run and this helper cannot finish afterward. The F4
-session never runs `git worktree remove --force`.
+`git status` check print nothing, then rerun. For a populated submodule, the F4
+session first preserves its ignored and untracked content by hand, outside the
+repository, before deinit. The operator checks the primary checkout for a
+submodule with the same name, because deinit in a linked worktree also removes
+the shared `submodule.<name>` registration from the common config. The operator
+then runs `git -C <issue-worktree-path> submodule deinit --all` with the
+worktree still registered. A refused deinit, for example one caused by local
+modifications or unrecorded commits, is resolved by hand, and neither the
+operator nor the helper uses `-f`. The helper then runs `git worktree remove`
+without `--force`. When git refuses it with `working trees containing submodules
+cannot be moved or removed`, the helper moves only the worktree's `modules`
+directory (`.git/worktrees/<name>/modules`) with a rename, not a copy, to
+`<state>/idd-skill/f4-preserved/<issue>-<UTC timestamp>-git-modules`, under the
+clone-scoped lock, and removes the worktree once more without `--force`. The
+common `.git/modules` directory is never moved. If the second removal fails, the
+helper restores the directory when its original path is free, and otherwise it
+locks the worktree and holds. The moved directory holds the submodule's git
+data, including any unpushed commits, so keep it until those commits are pushed
+or recorded elsewhere. To read it without changing it, use this form, where
+`<submodule name>` is the submodule's own directory inside the moved `modules`
+directory:
+
+```sh
+git --git-dir=<moved directory>/<submodule name> --work-tree=<empty directory outside the repository> <command>
+```
+
+A forced removal is not an F4 route: it unregisters the path, so the proof dry
+run and this helper cannot finish afterward. The F4 session never runs
+`git worktree remove --force`.
 
 For step 6, use the profile-selected `delete-remote-branch` helper with
 `BRANCH_NAME` and the verified `PR_HEAD_SHA_F3`. The removal helper makes
