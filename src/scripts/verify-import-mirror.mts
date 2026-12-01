@@ -537,13 +537,18 @@ const WINDOWS_ENTRY_FLAG_PATHS: readonly (readonly string[])[] = [
   ['commands', 'post-fix-validate'],
 ];
 
+/** The only JSON file the optional Windows entry allowance applies to (#5420). */
+const WINDOWS_ENTRY_CONFIG_PATH = '.github/idd/config.json';
+
 /**
  * Allow the target's optional Windows entry when the template lacks it (#5420).
- * Returns false when the extra entry is not allowed. The allowance applies only
- * when all four documented normalize flags are present, the target value is a
- * usable string, and it equals the pre-import base value. It then appends the
- * entry to the upstream `commands` object, so the canonical forms compare equal
- * when the entry is last. Any other difference is still a mismatch.
+ * Returns false when the extra entry is not allowed. The caller invokes it only
+ * for `.github/idd/config.json`. The allowance applies only when all four
+ * documented normalize flags are present, the target value is a usable string,
+ * and it equals the pre-import base value. It then appends the entry to the
+ * upstream `commands` object, so the canonical forms compare equal when the
+ * entry is last, after `post-fix-validate`, which is where the restore places
+ * it. Any other position, and any other difference, is still a mismatch.
  */
 function allowOptionalWindowsEntry(
   applicable: readonly JsonKeyNormalization[],
@@ -640,6 +645,7 @@ function canonicalizeJsonWithTargetKeys(
     }
   }
   if (
+    path === WINDOWS_ENTRY_CONFIG_PATH &&
     !allowOptionalWindowsEntry(
       applicable,
       upstream.value,

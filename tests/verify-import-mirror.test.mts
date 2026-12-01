@@ -3095,11 +3095,51 @@ test('rule 2 pass: the optional Windows entry is allowed with all four normalize
 });
 
 test('rule 2 refusal: the Windows entry is not allowed with only three normalize flags (#5420)', () => {
+  // Keep post-fix-validate on its placeholder so that only the missing fourth
+  // flag can cause the refusal.
   const target = windowsTarget({
+    'post-fix-validate': '{{POST_FIX_VALIDATE_COMMANDS}}',
     'pre-push-validate-windows': 'win (operator)',
   });
   assert.notEqual(
     classifyWindows(target, target, FOUR_CONFIG_FLAGS.slice(0, 3)),
+    'structural-json-match',
+  );
+});
+
+test('rule 2 refusal: the Windows entry must follow post-fix-validate, as the restore places it (#5420)', () => {
+  const target = JSON.stringify({
+    commands: {
+      'install-deps': 'npm install (operator)',
+      'fix-validate': 'fix (operator)',
+      'pre-push-validate': 'push (operator)',
+      'pre-push-validate-windows': 'win (operator)',
+      'post-fix-validate': 'post (operator)',
+    },
+  });
+  assert.notEqual(
+    classifyWindows(target, target, FOUR_CONFIG_FLAGS),
+    'structural-json-match',
+  );
+});
+
+test('rule 2 refusal: the Windows entry is not allowed outside .github/idd/config.json (#5420)', () => {
+  const target = windowsTarget({
+    'pre-push-validate-windows': 'win (operator)',
+  });
+  const otherPath = 'other/config.json';
+  assert.notEqual(
+    classifyFileContent({
+      path: otherPath,
+      upstreamContent: Buffer.from(WINDOWS_TEMPLATE),
+      targetContent: Buffer.from(target),
+      targetBaseContent: Buffer.from(target),
+      generatedDirs: [],
+      jsonKeyNormalizations: FOUR_CONFIG_FLAGS.map((flag) => ({
+        ...flag,
+        path: otherPath,
+      })),
+    }).contentClass,
     'structural-json-match',
   );
 });
