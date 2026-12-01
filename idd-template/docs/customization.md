@@ -2870,10 +2870,10 @@ double-brace placeholder). When the template has no row for it, the
 restore inserts one after `post-fix-validate`. A forced re-import cannot
 hold `.github/idd/config.json`, because `--hold` on that file is
 refused.
-So any forced re-import must re-record the opt-in. The overlay re-import
-procedure passes one `--hold` per owned path other than that file. A private
-downstream adopter reported this on
-2026-10-04 as not observed; preventive; no observed incident yet.
+So any forced re-import must re-record the `forcedHandoff` opt-in. The
+overlay re-import procedure passes one `--hold` per owned path other
+than that file. A private downstream adopter reported this on 2026-10-04
+as not observed; preventive; no observed incident yet.
 
 ### Example configurations
 
