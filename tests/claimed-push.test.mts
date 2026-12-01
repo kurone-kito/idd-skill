@@ -358,7 +358,11 @@ function harness(scenario: Scenario = {}): Harness {
     platform: scenario.platform ?? 'linux',
     realpath: (path) => (known.has(path) ? path : null),
     readGateCommand: () =>
-      scenario.gate ?? { ok: true, command: 'pnpm run check' },
+      scenario.gate ?? {
+        ok: true,
+        command: 'pnpm run check',
+        source: 'pre-push-validate',
+      },
     readPolicy: () => scenario.policy ?? { ok: true, policy: null },
     readBaseText: (_worktree, branchPoint, path) => {
       assert.equal(branchPoint, BRANCH_POINT);
@@ -704,7 +708,9 @@ test('a local-path origin refuses the gate with the origin fix as its next actio
 const TRICKY_GATE = `printf '%s|' "it's" 'a&&b' "$PROBE_4525" > out.txt && printf '%s' "\${IDD_LOCAL_ADMISSION-unset}" >> out.txt`;
 
 test('on POSIX the gate request alone asks for admission, with the command unchanged', () => {
-  const r = run({ gate: { ok: true, command: TRICKY_GATE } });
+  const r = run({
+    gate: { ok: true, command: TRICKY_GATE, source: 'pre-push-validate' },
+  });
   assert.equal(r.report.pushed, true);
   const gates = r.calls.filter((call) => call.kind === 'gate');
   assert.deepEqual(gates, [
@@ -1459,7 +1465,9 @@ test('parseArgs requires --issue, --claim-id, and --agent-id and validates --non
 test('runCli writes only the JSON report to stdout and maps failures to exit 1', () => {
   const chunks: string[] = [];
   const stdout = { write: (text: string) => chunks.push(text) };
-  const { deps, world } = harness({ gate: { ok: true, command: 'true' } });
+  const { deps, world } = harness({
+    gate: { ok: true, command: 'true', source: 'pre-push-validate' },
+  });
   const argv = [
     '--issue',
     String(ISSUE),
@@ -1483,7 +1491,9 @@ test('runCli writes only the JSON report to stdout and maps failures to exit 1',
 test('runCli exits 0 on a passing dry run and 1 on a refused one', () => {
   const chunks: string[] = [];
   const stdout = { write: (text: string) => chunks.push(text) };
-  const { deps, world } = harness({ gate: { ok: true, command: 'true' } });
+  const { deps, world } = harness({
+    gate: { ok: true, command: 'true', source: 'pre-push-validate' },
+  });
   const argv = ['--issue', String(ISSUE), '--claim-id', CLAIM_ID];
   argv.push('--agent-id', AGENT_ID);
   assert.equal(runCli(argv, deps, { cwd: WORKTREE, stdout }), 0);
@@ -1660,6 +1670,7 @@ function runCliInChild(options: {
   cwd: string;
   state: string;
   platform?: NodeJS.Platform;
+  source?: 'pre-push-validate-windows' | 'pre-push-validate';
   env?: Record<string, string>;
 }): ChildRun {
   const moduleUrl = pathToFileURL(
@@ -1676,7 +1687,7 @@ function runCliInChild(options: {
     fixture,
     `import { runCli, runProductionCommand } from ${JSON.stringify(moduleUrl)};
 import { parseCandidateFiles } from ${JSON.stringify(parserUrl)};
-const [worldJson, gateCommand, cwd, platform] = process.argv.slice(2);
+const [worldJson, gateCommand, cwd, platform, source = 'pre-push-validate'] = process.argv.slice(2);
 const world = JSON.parse(worldJson);
 const counts = {};
 const run = (request) => {
@@ -1695,7 +1706,7 @@ const deps = {
   run,
   platform,
   realpath: (path) => path,
-  readGateCommand: () => ({ ok: true, command: gateCommand }),
+  readGateCommand: () => ({ ok: true, command: gateCommand, source }),
   readPolicy: () => ({ ok: true, policy: null }),
   readBaseText: () => ({ status: 'absent' }),
   parseCandidates: parseCandidateFiles,
@@ -1730,6 +1741,7 @@ process.exitCode = runCli(
       options.gateCommand,
       options.cwd,
       options.platform ?? process.platform,
+      options.source ?? 'pre-push-validate',
     ],
     { encoding: 'utf8', env, timeout: 120_000 },
   );
@@ -1914,6 +1926,7 @@ test('the effective gate command is read from the worktree policy', () => {
   assert.deepEqual(readEffectiveGateCommand(dir, { env }), {
     ok: true,
     command: 'pnpm run check',
+    source: 'pre-push-validate',
   });
 
   const absent = makeScratch();
@@ -1971,6 +1984,7 @@ test('a minimal repository policy file takes the gate command from the user-glob
     assert.deepEqual(readEffectiveGateCommand(dir, options), {
       ok: true,
       command: 'echo user-global',
+      source: 'pre-push-validate',
     });
   }
   writePolicy(dir, JSON.stringify({ commands: { 'pre-push-validate': 42 } }));
@@ -1998,6 +2012,7 @@ test('a user-global gate command applies when the repository has no policy file'
   assert.deepEqual(readEffectiveGateCommand(dir, options), {
     ok: true,
     command: 'echo user-global',
+    source: 'pre-push-validate',
   });
   writePolicy(
     dir,
@@ -2006,6 +2021,7 @@ test('a user-global gate command applies when the repository has no policy file'
   assert.deepEqual(readEffectiveGateCommand(dir, options), {
     ok: true,
     command: 'echo repository',
+    source: 'pre-push-validate',
   });
 });
 
@@ -4196,4 +4212,159 @@ test('readPrimaryPolicy reads the primary checkout, never the worktree copy', ()
 
   const outside = readPrimaryPolicy(makeScratch(), { env, homedir });
   assert.equal(outside.ok, false);
+});
+
+test('win32 reads the Windows entry from the repository policy and trims it (#5419)', () => {
+  const dir = makeScratch();
+  const env = { GITHUB_ACTIONS: 'true' };
+  writePolicy(
+    dir,
+    JSON.stringify({
+      commands: {
+        'pre-push-validate': 'pnpm run check',
+        'pre-push-validate-windows': '  pnpm run lint  ',
+      },
+    }),
+  );
+  assert.deepEqual(readEffectiveGateCommand(dir, { env, platform: 'win32' }), {
+    ok: true,
+    command: 'pnpm run lint',
+    source: 'pre-push-validate-windows',
+  });
+  assert.deepEqual(readEffectiveGateCommand(dir, { env, platform: 'linux' }), {
+    ok: true,
+    command: 'pnpm run check',
+    source: 'pre-push-validate',
+  });
+});
+
+test('win32 falls back to pre-push-validate when the Windows entry is not usable (#5419)', () => {
+  const env = { GITHUB_ACTIONS: 'true' };
+  const fallback = {
+    ok: true,
+    command: 'pnpm run check',
+    source: 'pre-push-validate',
+  };
+  for (const windows of [
+    undefined,
+    '',
+    '   ',
+    42,
+    '{{WINDOWS_COMMAND}}',
+    'replace-me: the pre-push-validate-windows command',
+  ]) {
+    const dir = makeScratch();
+    const commands: Record<string, unknown> = {
+      'pre-push-validate': 'pnpm run check',
+    };
+    if (windows !== undefined) commands['pre-push-validate-windows'] = windows;
+    writePolicy(dir, JSON.stringify({ commands }));
+    assert.deepEqual(
+      readEffectiveGateCommand(dir, { env, platform: 'win32' }),
+      fallback,
+      String(windows),
+    );
+  }
+});
+
+test('win32 never reads a Windows entry from the user-global tier (#5419)', () => {
+  const dir = makeScratch();
+  const configHome = makeScratch();
+  mkdirSync(join(configHome, 'idd-skill'), { recursive: true });
+  writeFileSync(
+    join(configHome, 'idd-skill', 'config.json'),
+    JSON.stringify({
+      commands: {
+        'pre-push-validate': 'echo user-global',
+        'pre-push-validate-windows': 'echo user-global-windows',
+      },
+    }),
+  );
+  writePolicy(dir, JSON.stringify({ commands: { 'fix-validate': 'x' } }));
+  const options = {
+    env: { XDG_CONFIG_HOME: configHome },
+    homedir: configHome,
+    platform: 'win32' as const,
+  };
+  assert.deepEqual(readEffectiveGateCommand(dir, options), {
+    ok: true,
+    command: 'echo user-global',
+    source: 'pre-push-validate',
+  });
+});
+
+test('win32 refuses an unreadable repository policy even when the user-global tier holds a Windows entry (#5419)', () => {
+  const dir = makeScratch();
+  const configHome = makeScratch();
+  mkdirSync(join(configHome, 'idd-skill'), { recursive: true });
+  writeFileSync(
+    join(configHome, 'idd-skill', 'config.json'),
+    JSON.stringify({
+      commands: { 'pre-push-validate-windows': 'echo user-global-windows' },
+    }),
+  );
+  writePolicy(dir, '{ not json');
+  const refusal = readEffectiveGateCommand(dir, {
+    env: { XDG_CONFIG_HOME: configHome },
+    homedir: configHome,
+    platform: 'win32',
+  });
+  assert.equal(refusal.ok, false);
+  assert.match(refusal.ok ? '' : refusal.reason, /unreadable/u);
+});
+
+test('a non-win32 platform never reads the Windows entry (#5419)', () => {
+  const dir = makeScratch();
+  writePolicy(
+    dir,
+    JSON.stringify({
+      commands: {
+        'pre-push-validate': 'pnpm run check',
+        'pre-push-validate-windows': 'pnpm run lint',
+      },
+    }),
+  );
+  for (const platform of ['linux', 'darwin'] as const) {
+    assert.deepEqual(
+      readEffectiveGateCommand(dir, {
+        env: { GITHUB_ACTIONS: 'true' },
+        platform,
+      }),
+      { ok: true, command: 'pnpm run check', source: 'pre-push-validate' },
+    );
+  }
+});
+
+test('the win32 gate label names the Windows entry that ran (#5419)', () => {
+  const r = run({
+    platform: 'win32',
+    gate: {
+      ok: true,
+      command: 'pnpm run lint',
+      source: 'pre-push-validate-windows',
+    },
+    world: { [K.gate]: result(3) },
+  });
+  assertRefused(r, 'gate', NEXT.fixThenRerun, { exitStatus: 3 });
+  assert.equal(
+    stepOf(r, 'gate').reason,
+    'commands.pre-push-validate-windows exited 3',
+  );
+});
+
+test('the child-run gate label names the key the fixture read (#5419)', () => {
+  const cwd = makeRepoDir({ localExec: { admission: { enabled: false } } });
+  const state = makeScratch();
+  const child = runCliInChild({
+    gateCommand: `${process.execPath} -e "process.exit(3)"`,
+    cwd,
+    state,
+    platform: 'win32',
+    source: 'pre-push-validate-windows',
+  });
+  assert.equal(child.report.steps[3]?.status, 'failed');
+  assert.equal(
+    child.report.steps[3]?.reason,
+    'commands.pre-push-validate-windows exited 3',
+  );
 });
