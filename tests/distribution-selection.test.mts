@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { injectGeneratedFromBanner } from '../src/scripts/consistency-helpers.mts';
@@ -21,6 +21,17 @@ import {
   readReceipt,
   writeReceipt,
 } from '../src/scripts/user-global-receipt.mts';
+import type { NoFollowDeps } from '../src/scripts/windows-nofollow.mts';
+
+/**
+ * The process temp directory can be the 8.3 short form of the profile path on
+ * win32 (for example `C:\Users\KURONE~1\...`). Resolve it to the full form so
+ * fixture roots match the paths git and `realpathSync.native` report, the same
+ * convention as issue #5387.
+ */
+function longTmpdir(): string {
+  return fs.realpathSync.native(tmpdir());
+}
 
 interface Fixture {
   root: string;
@@ -56,6 +67,99 @@ after(() => {
     fs.rmSync(path, { recursive: true, force: true });
 });
 
+/**
+ * The Windows no-follow helper, faked in process (issue #5393). Each run of
+ * `windows-nofollow.ps1` starts PowerShell and runs `Add-Type`, so every
+ * selection option, receipt read, and receipt write in this file takes
+ * `windowsFs` instead. The fake answers the `read` and `create` modes with
+ * the same Node operations and the same JSON shape as the script. Only the test
+ * named `the real Windows helper reads one installed file (issue #5393)` runs
+ * the real helper.
+ */
+const fakeHelperRoot = fs.mkdtempSync(
+  join(longTmpdir(), 'idd-distribution-helper-'),
+);
+sandboxes.push(fakeHelperRoot);
+const fakeHelperSystem32 = join(
+  fakeHelperRoot,
+  'System32',
+  'WindowsPowerShell',
+  'v1.0',
+);
+fs.mkdirSync(fakeHelperSystem32, { recursive: true });
+fs.writeFileSync(join(fakeHelperSystem32, 'powershell.exe'), '');
+const fakeHelperScript = join(fakeHelperRoot, 'windows-nofollow.ps1');
+fs.writeFileSync(fakeHelperScript, '');
+
+function fakeHelperExec(
+  _file: string,
+  args: readonly string[],
+  options: { input?: Uint8Array } = {},
+): string {
+  const [mode, ...paths] = args.slice(args.indexOf(fakeHelperScript) + 1);
+  if (mode === 'read') {
+    const [target = ''] = paths;
+    let stat: fs.Stats;
+    try {
+      stat = fs.lstatSync(target);
+    } catch (error) {
+      return JSON.stringify({ ok: false, reason: String(error) });
+    }
+    if (stat.isSymbolicLink()) {
+      return JSON.stringify({
+        ok: false,
+        reason: 'refusing: final component is a reparse point',
+      });
+    }
+    if (!stat.isFile()) {
+      return JSON.stringify({
+        ok: false,
+        reason: 'refusing: not a regular file',
+      });
+    }
+    if (stat.nlink !== 1) {
+      return JSON.stringify({
+        ok: false,
+        reason: `file has ${stat.nlink} hard links; exactly one is required`,
+      });
+    }
+    return JSON.stringify({
+      ok: true,
+      bytes: fs.readFileSync(target).toString('base64'),
+    });
+  }
+  if (mode === 'create') {
+    const [target = '', encoded] = paths;
+    const content =
+      encoded === undefined
+        ? Buffer.from(options.input ?? new Uint8Array())
+        : Buffer.from(encoded, 'base64');
+    try {
+      fs.writeFileSync(target, content, { flag: 'wx' });
+      return JSON.stringify({ ok: true });
+    } catch (error) {
+      return JSON.stringify({ ok: false, reason: String(error) });
+    }
+  }
+  return JSON.stringify({
+    ok: false,
+    reason: `unsupported helper mode: ${String(mode)}`,
+  });
+}
+
+const fakeHelperDeps: NoFollowDeps = {
+  platform: 'win32',
+  env: { SystemRoot: fakeHelperRoot },
+  scriptPath: fakeHelperScript,
+  execFile: fakeHelperExec,
+};
+
+/** `fs` whose Windows helper is the in-process fake above. */
+const windowsFs = {
+  ...fs,
+  windowsNoFollow: fakeHelperDeps,
+} as unknown as FsOps;
+
 function sha256(value: string | Buffer): string {
   return createHash('sha256').update(value).digest('hex');
 }
@@ -86,7 +190,9 @@ function expectedDispatcher(
 }
 
 function makeFixture(): Fixture {
-  const root = fs.mkdtempSync(join(tmpdir(), 'idd-distribution-selection-'));
+  const root = fs.mkdtempSync(
+    join(longTmpdir(), 'idd-distribution-selection-'),
+  );
   sandboxes.push(root);
   const home = join(root, 'home');
   const repo = join(home, 'repo');
@@ -216,7 +322,7 @@ function makeFixture(): Fixture {
     runtimeRoot,
     env,
     options(sessionId = 'session-one') {
-      return { cwd: repo, sessionId, env, runtimeRoot };
+      return { cwd: repo, sessionId, env, runtimeRoot, fs: windowsFs };
     },
     addPreparedSet(
       commit,
@@ -269,7 +375,7 @@ function makeFixture(): Fixture {
         join(setRoot, 'manifest.json'),
         `${JSON.stringify(manifest, null, 2)}\n`,
       );
-      writeReceipt(dataRoot, [...entries.values()]);
+      writeReceipt(dataRoot, [...entries.values()], windowsFs);
     },
     installCurrent(
       commit,
@@ -321,13 +427,13 @@ function makeFixture(): Fixture {
       }
       fs.symlinkSync(versionRoot, link, 'dir');
       addEntry({ kind: 'link', path: link, target: versionRoot });
-      const prior = readReceipt(dataRoot);
+      const prior = readReceipt(dataRoot, windowsFs);
       if (prior.state === 'valid') {
         for (const entry of prior.receipt.entries) {
           if (!entries.has(entry.path)) entries.set(entry.path, entry);
         }
       }
-      writeReceipt(dataRoot, [...entries.values()]);
+      writeReceipt(dataRoot, [...entries.values()], windowsFs);
     },
     pin(packageSpec) {
       const policyPath = join(repo, '.github', 'idd', 'config.json');
@@ -355,13 +461,14 @@ function replacePreparedHelperInvocation(
   manifest.components.helper.invocation.argv = argv;
   const bytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`);
   fs.writeFileSync(manifestPath, bytes);
-  const receipt = readReceipt(fixture.dataRoot);
+  const receipt = readReceipt(fixture.dataRoot, windowsFs);
   assert.equal(receipt.state, 'valid');
   writeReceipt(
     fixture.dataRoot,
     receipt.receipt.entries.map((entry) =>
       entry.path === manifestPath ? { ...entry, sha256: sha256(bytes) } : entry,
     ),
+    windowsFs,
   );
 }
 
@@ -377,13 +484,14 @@ function replacePreparedSourceCommit(
   manifest.sourceCommit = sourceCommit;
   const bytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`);
   fs.writeFileSync(manifestPath, bytes);
-  const receipt = readReceipt(fixture.dataRoot);
+  const receipt = readReceipt(fixture.dataRoot, windowsFs);
   assert.equal(receipt.state, 'valid');
   writeReceipt(
     fixture.dataRoot,
     receipt.receipt.entries.map((entry) =>
       entry.path === manifestPath ? { ...entry, sha256: sha256(bytes) } : entry,
     ),
+    windowsFs,
   );
 }
 
@@ -391,13 +499,14 @@ function corruptPreparedManifest(fixture: Fixture, commit: string): void {
   const manifestPath = join(fixture.preparedRoot, commit, 'manifest.json');
   const bytes = Buffer.from('{ invalid json\n');
   fs.writeFileSync(manifestPath, bytes);
-  const receipt = readReceipt(fixture.dataRoot);
+  const receipt = readReceipt(fixture.dataRoot, windowsFs);
   assert.equal(receipt.state, 'valid');
   writeReceipt(
     fixture.dataRoot,
     receipt.receipt.entries.map((entry) =>
       entry.path === manifestPath ? { ...entry, sha256: sha256(bytes) } : entry,
     ),
+    windowsFs,
   );
 }
 
@@ -457,7 +566,7 @@ function replacePreparedSkillBytes(
   fs.writeFileSync(skillPath, skillBytes);
   const manifestBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`);
   fs.writeFileSync(manifestPath, manifestBytes);
-  const receipt = readReceipt(fixture.dataRoot);
+  const receipt = readReceipt(fixture.dataRoot, windowsFs);
   assert.equal(receipt.state, 'valid');
   writeReceipt(
     fixture.dataRoot,
@@ -468,14 +577,17 @@ function replacePreparedSkillBytes(
         return { ...entry, sha256: sha256(manifestBytes) };
       return entry;
     }),
+    windowsFs,
   );
 }
 
 function bindingEntryPath(fixture: Fixture): string {
-  const receipt = readReceipt(fixture.dataRoot);
+  const receipt = readReceipt(fixture.dataRoot, windowsFs);
   assert.equal(receipt.state, 'valid');
   const binding = receipt.receipt.entries.find(
-    (entry) => entry.kind === 'file' && entry.path.includes('/.idd-selection-'),
+    (entry) =>
+      entry.kind === 'file' &&
+      basename(entry.path).startsWith('.idd-selection-'),
   );
   assert.ok(binding?.kind === 'file');
   return binding.path;
@@ -500,13 +612,14 @@ function rewriteBindingSelection(
   mutate(record.selected);
   const bytes = Buffer.from(`${JSON.stringify(record, null, 2)}\n`);
   fs.writeFileSync(path, bytes);
-  const receipt = readReceipt(fixture.dataRoot);
+  const receipt = readReceipt(fixture.dataRoot, windowsFs);
   assert.equal(receipt.state, 'valid');
   writeReceipt(
     fixture.dataRoot,
     receipt.receipt.entries.map((entry) =>
       entry.path === path ? { ...entry, sha256: sha256(bytes) } : entry,
     ),
+    windowsFs,
   );
   return path;
 }
@@ -548,13 +661,14 @@ function replaceInstalledSkill(
   bytes: Buffer,
 ): void {
   fs.writeFileSync(skillPath, bytes);
-  const receipt = readReceipt(fixture.dataRoot);
+  const receipt = readReceipt(fixture.dataRoot, windowsFs);
   assert.equal(receipt.state, 'valid');
   writeReceipt(
     fixture.dataRoot,
     receipt.receipt.entries.map((entry) =>
       entry.path === skillPath ? { ...entry, sha256: sha256(bytes) } : entry,
     ),
+    windowsFs,
   );
 }
 
@@ -667,7 +781,7 @@ test('dispatcher selection requires both global roots to match one set', () => {
     template,
   );
   fs.writeFileSync(mixedRoot, mixedBytes);
-  const receipt = readReceipt(fixture.dataRoot);
+  const receipt = readReceipt(fixture.dataRoot, windowsFs);
   assert.equal(receipt.state, 'valid');
   writeReceipt(
     fixture.dataRoot,
@@ -676,6 +790,7 @@ test('dispatcher selection requires both global roots to match one set', () => {
         ? { ...entry, sha256: sha256(mixedBytes) }
         : entry,
     ),
+    windowsFs,
   );
 
   const report = inspectDistributionSelection(fixture.options());
@@ -939,7 +1054,7 @@ test('a dispatcher installed in only one global root does not select a set', () 
   );
   const agentsRoot = join(fixture.home, '.agents', 'skills', 'issue-authoring');
   fs.rmSync(agentsRoot, { recursive: true, force: true });
-  const receipt = readReceipt(fixture.dataRoot);
+  const receipt = readReceipt(fixture.dataRoot, windowsFs);
   assert.equal(receipt.state, 'valid');
   writeReceipt(
     fixture.dataRoot,
@@ -947,6 +1062,7 @@ test('a dispatcher installed in only one global root does not select a set', () 
       (entry) =>
         entry.path !== agentsRoot && !entry.path.startsWith(`${agentsRoot}/`),
     ),
+    windowsFs,
   );
 
   const report = inspectDistributionSelection(fixture.options());
@@ -1403,6 +1519,7 @@ test('an unreadable instruction directory counts as a repository-local tree', ()
   const instructionDirectory = join('.github', 'instructions');
   const failingFs = {
     ...fs,
+    windowsNoFollow: fakeHelperDeps,
     readdirSync: ((path: fs.PathLike) => {
       if (String(path).endsWith(instructionDirectory)) {
         throw new Error('injected instruction directory failure');
@@ -1989,11 +2106,12 @@ test('installed component files need matching receipt ownership', () => {
     'issue-authoring',
     'SKILL.md',
   );
-  const receipt = readReceipt(fixture.dataRoot);
+  const receipt = readReceipt(fixture.dataRoot, windowsFs);
   assert.equal(receipt.state, 'valid');
   writeReceipt(
     fixture.dataRoot,
     receipt.receipt.entries.filter((entry) => entry.path !== installedFile),
+    windowsFs,
   );
 
   const report = inspectDistributionSelection(fixture.options());
@@ -2203,10 +2321,12 @@ test('bindings are distinct for separate sessions and repository clones', () => 
   assert.equal(cloneResult.report.selected?.sourceCommit, COMMIT_A);
   assert.equal(cloneResult.report.session.binding, 'bound');
 
-  const receipt = readReceipt(fixture.dataRoot);
+  const receipt = readReceipt(fixture.dataRoot, windowsFs);
   assert.equal(receipt.state, 'valid');
   const bindings = receipt.receipt.entries.filter(
-    (entry) => entry.kind === 'file' && entry.path.includes('/.idd-selection-'),
+    (entry) =>
+      entry.kind === 'file' &&
+      basename(entry.path).startsWith('.idd-selection-'),
   );
   assert.equal(bindings.length, 3);
   assert.equal(new Set(bindings.map((entry) => entry.path)).size, 3);
@@ -2240,10 +2360,12 @@ test('an existing binding with an extra hard link is not trusted or rewritten', 
   fixture.installCurrent(COMMIT_A, '1.0.0', 'one');
   const created = bindDistributionSelection(fixture.options());
   assert.equal(created.status, 'created');
-  const receipt = readReceipt(fixture.dataRoot);
+  const receipt = readReceipt(fixture.dataRoot, windowsFs);
   assert.equal(receipt.state, 'valid');
   const binding = receipt.receipt.entries.find(
-    (entry) => entry.kind === 'file' && entry.path.includes('/.idd-selection-'),
+    (entry) =>
+      entry.kind === 'file' &&
+      basename(entry.path).startsWith('.idd-selection-'),
   );
   assert.ok(binding?.kind === 'file');
   const outside = join(fixture.root, 'hard-link-copy.json');
@@ -2267,10 +2389,12 @@ test('edited binding bytes are preserved and make the selection unusable', () =>
   fixture.installCurrent(COMMIT_A, '1.0.0', 'one');
   const created = bindDistributionSelection(fixture.options());
   assert.equal(created.status, 'created');
-  const receipt = readReceipt(fixture.dataRoot);
+  const receipt = readReceipt(fixture.dataRoot, windowsFs);
   assert.equal(receipt.state, 'valid');
   const binding = receipt.receipt.entries.find(
-    (entry) => entry.kind === 'file' && entry.path.includes('/.idd-selection-'),
+    (entry) =>
+      entry.kind === 'file' &&
+      basename(entry.path).startsWith('.idd-selection-'),
   );
   assert.ok(binding?.kind === 'file');
   fs.writeFileSync(binding.path, '{"edited":true}\n');
@@ -2343,10 +2467,12 @@ test('a receipt binding path cannot traverse a symlink before opening', () => {
   fixture.installCurrent(COMMIT_A, '1.0.0', 'one');
   const created = bindDistributionSelection(fixture.options());
   assert.equal(created.status, 'created');
-  const receipt = readReceipt(fixture.dataRoot);
+  const receipt = readReceipt(fixture.dataRoot, windowsFs);
   assert.equal(receipt.state, 'valid');
   const binding = receipt.receipt.entries.find(
-    (entry) => entry.kind === 'file' && entry.path.includes('/.idd-selection-'),
+    (entry) =>
+      entry.kind === 'file' &&
+      basename(entry.path).startsWith('.idd-selection-'),
   );
   assert.ok(binding?.kind === 'file');
   const bytes = fs.readFileSync(binding.path);
@@ -2364,6 +2490,7 @@ test('a receipt binding path cannot traverse a symlink before opening', () => {
     receipt.receipt.entries.map((entry) =>
       entry.path === binding.path ? { ...entry, path: traversingPath } : entry,
     ),
+    windowsFs,
   );
 
   const report = inspectDistributionSelection(fixture.options());
@@ -2379,6 +2506,7 @@ test('a receipt-write interruption reports the staged binding and never authoriz
   const receiptBefore = fs.readFileSync(join(fixture.dataRoot, 'receipt.json'));
   const failingFs = {
     ...fs,
+    windowsNoFollow: fakeHelperDeps,
     renameSync: (() => {
       throw new Error('injected receipt replacement failure');
     }) as typeof fs.renameSync,
@@ -2449,7 +2577,7 @@ test('a corrupt helper invocation makes its prepared set unusable', () => {
   manifest.components.helper.invocation.command = 'scripts/missing.mjs';
   const bytes = `${JSON.stringify(manifest, null, 2)}\n`;
   fs.writeFileSync(manifestPath, bytes);
-  const receipt = readReceipt(fixture.dataRoot);
+  const receipt = readReceipt(fixture.dataRoot, windowsFs);
   assert.equal(receipt.state, 'valid');
   writeReceipt(
     fixture.dataRoot,
@@ -2458,6 +2586,7 @@ test('a corrupt helper invocation makes its prepared set unusable', () => {
         ? { ...entry, sha256: sha256(bytes) }
         : entry,
     ),
+    windowsFs,
   );
 
   const report = inspectDistributionSelection(fixture.options());
@@ -2481,11 +2610,12 @@ test('a pinned identity with absent prepared files reports preparation-missing',
     'SKILL.md',
   );
   fs.unlinkSync(missingPath);
-  const receipt = readReceipt(fixture.dataRoot);
+  const receipt = readReceipt(fixture.dataRoot, windowsFs);
   assert.equal(receipt.state, 'valid');
   writeReceipt(
     fixture.dataRoot,
     receipt.receipt.entries.filter((entry) => entry.path !== missingPath),
+    windowsFs,
   );
 
   const report = inspectDistributionSelection(fixture.options());
@@ -2514,11 +2644,12 @@ test('a bound identity stays visible when its prepared files go missing', () => 
     'SKILL.md',
   );
   fs.unlinkSync(missingPath);
-  const receipt = readReceipt(fixture.dataRoot);
+  const receipt = readReceipt(fixture.dataRoot, windowsFs);
   assert.equal(receipt.state, 'valid');
   writeReceipt(
     fixture.dataRoot,
     receipt.receipt.entries.filter((entry) => entry.path !== missingPath),
+    windowsFs,
   );
 
   const report = inspectDistributionSelection(fixture.options());
@@ -2570,7 +2701,7 @@ function windowsReadShim(respond: (args: readonly string[]) => unknown): {
   shim: FsOps;
   calls: string[][];
 } {
-  const root = fs.mkdtempSync(join(tmpdir(), 'idd-distribution-win-'));
+  const root = fs.mkdtempSync(join(longTmpdir(), 'idd-distribution-win-'));
   const system32 = join(root, 'System32', 'WindowsPowerShell', 'v1.0');
   fs.mkdirSync(system32, { recursive: true });
   fs.writeFileSync(join(system32, 'powershell.exe'), '');
@@ -2599,7 +2730,7 @@ test('readNoFollowBytes reads through the Windows helper when the POSIX flags ar
     bytes: Buffer.from('{"ok":true}').toString('base64'),
   }));
   const bytes = readNoFollowBytes(
-    join(tmpdir(), 'idd-distribution-target.json'),
+    join(longTmpdir(), 'idd-distribution-target.json'),
     shim,
   );
   assert.equal(bytes.toString('utf8'), '{"ok":true}');
@@ -2635,7 +2766,7 @@ test('the Windows read surfaces the helper refusal for a symlink or a multi-link
     reason: 'refusing: final component is a reparse point',
   }));
   assert.throws(
-    () => readNoFollowBytes(join(tmpdir(), 'idd-distribution-link'), shim),
+    () => readNoFollowBytes(join(longTmpdir(), 'idd-distribution-link'), shim),
     /reparse point/,
   );
   const multi = windowsReadShim(() => ({
@@ -2645,11 +2776,37 @@ test('the Windows read surfaces the helper refusal for a symlink or a multi-link
   assert.throws(
     () =>
       readNoFollowBytes(
-        join(tmpdir(), 'idd-distribution-multi'),
+        join(longTmpdir(), 'idd-distribution-multi'),
         multi.shim,
         true,
       ),
     /hard links/,
+  );
+});
+
+test('the real Windows helper reads one installed file (issue #5393)', () => {
+  const dir = fs.mkdtempSync(
+    join(longTmpdir(), 'idd-distribution-real-helper-'),
+  );
+  sandboxes.push(dir);
+  const installed = join(dir, 'installed.json');
+  fs.writeFileSync(installed, '{"ok":true}\n');
+  // On win32 the real helper runs, so no stub is passed. Elsewhere the POSIX
+  // no-follow path reads the file, and a helper that starts fails the test.
+  const readFs =
+    process.platform === 'win32'
+      ? (fs as unknown as FsOps)
+      : ({
+          ...fs,
+          windowsNoFollow: {
+            execFile: () => {
+              throw new Error('the Windows helper must not start here');
+            },
+          },
+        } as unknown as FsOps);
+  assert.equal(
+    readNoFollowBytes(installed, readFs).toString('utf8'),
+    '{"ok":true}\n',
   );
 });
 
