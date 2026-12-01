@@ -1146,7 +1146,7 @@ double-brace placeholder token, and does not start with `replace-me:`.
 Otherwise the gate runs `pre-push-validate`. The template config has no
 row for this entry, so an adopter who wants a different Windows command
 adds the row by hand in `.github/idd/config.json`. A forced re-import
-keeps an operator-set value.
+keeps a usable operator-set value.
 
 When WorkTrunk uses a pre-start install hook, that hook may satisfy
 `install-deps` automatically. The underlying command contract is the
@@ -2861,10 +2861,15 @@ normal pull request, then, once that pull request has merged, merge the
 default branch into the claim branch and push the merge.
 
 `--import --force` overwrites `.github/idd/config.json`, including
-`forcedHandoff`. Afterwards only the four `commands` entries are restored from
-the pre-import file: `install-deps` and the three validate-command rows. An entry
-that is still a placeholder is left for `--substitute`. A forced re-import
-cannot hold `.github/idd/config.json`, because `--hold` on that file is refused.
+`forcedHandoff`. Afterwards the four `commands` entries are restored
+from the pre-import file: `install-deps` and the three validate-command
+rows. An entry that is still a placeholder is left for `--substitute`.
+The optional `pre-push-validate-windows` entry is restored too when it
+held a usable value before the import (non-empty, and not an upper-case
+double-brace placeholder). When the template has no row for it, the
+restore inserts one after `post-fix-validate`. A forced re-import cannot
+hold `.github/idd/config.json`, because `--hold` on that file is
+refused.
 So any forced re-import must re-record the opt-in. The overlay re-import
 procedure passes one `--hold` per owned path other than that file. A private
 downstream adopter reported this on
