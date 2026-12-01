@@ -4356,7 +4356,7 @@ test('the child-run gate label names the key the fixture read (#5419)', () => {
   const cwd = makeRepoDir({ localExec: { admission: { enabled: false } } });
   const state = makeScratch();
   const child = runCliInChild({
-    gateCommand: `${process.execPath} -e "process.exit(3)"`,
+    gateCommand: `"${process.execPath}" -e "process.exit(3)"`,
     cwd,
     state,
     platform: 'win32',
