@@ -1059,6 +1059,10 @@ my change" — and the pattern recurs more as adopters scale out
 concurrent sessions (kurone-kito/idd-skill#1391). Hosted CI governs
 when it disagrees with a local outcome for the same commit; that does
 not waive the fix-validate / pre-push-validate requirements themselves.
+On the Windows host, the 2026-11-30 decision (#5411) runs the pre-push
+gate's Windows entry, `commands.pre-push-validate-windows`, which covers
+the static check groups and the Windows-targeted Node tests. The full
+`test:scripts` stage runs on WSL and hosted Linux CI instead.
 
 ### B3 — Host-local validation admission (kurone-kito/idd-skill#4426)
 
