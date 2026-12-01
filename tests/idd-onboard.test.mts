@@ -13437,3 +13437,146 @@ test('structural guard negative controls: each forbidden shape in a block is fla
     ).includes('uninstallPayload is never called'),
   );
 });
+
+test('bin/idd-onboard.mjs --import --force keeps an operator Windows entry and fix-validate value across a real re-import (#5420)', () => {
+  const targetRoot = makeFixtureDir();
+  execFileSync(process.execPath, [
+    BIN_PATH,
+    '--import',
+    '--source',
+    REPO_ROOT,
+    '--target',
+    targetRoot,
+    '--allow-root',
+    tmpdir(),
+  ]);
+  const configPath = join(targetRoot, '.github', 'idd', 'config.json');
+  const config = JSON.parse(readFileSync(configPath, 'utf8'));
+  config.commands['fix-validate'] = 'npx biome check --write (operator)';
+  config.commands['pre-push-validate-windows'] =
+    'node scripts/idd-load-gate.mjs && pnpm run check lint (operator)';
+  writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
+
+  const { status, verdict } = runCliBin([
+    '--import',
+    '--force',
+    '--source',
+    REPO_ROOT,
+    '--target',
+    targetRoot,
+  ]);
+  assert.equal(status, 0);
+  assert.equal(verdict.written, true);
+  assert.equal(verdict.commandRowsNotRestored, undefined);
+
+  const restored = JSON.parse(readFileSync(configPath, 'utf8'));
+  assert.equal(
+    restored.commands['fix-validate'],
+    'npx biome check --write (operator)',
+  );
+  assert.equal(
+    restored.commands['pre-push-validate-windows'],
+    'node scripts/idd-load-gate.mjs && pnpm run check lint (operator)',
+  );
+  // The required rows the operator did not set keep their placeholders.
+  assert.match(
+    restored.commands['post-fix-validate'],
+    /^\{\{[A-Z][A-Z0-9_]*\}\}$/u,
+  );
+});
+
+test("the restored Windows entry follows a post-fix-validate value with an escaped quote and a $' sequence (#5420)", () => {
+  const targetRoot = makeFixtureDir();
+  execFileSync(process.execPath, [
+    BIN_PATH,
+    '--import',
+    '--source',
+    REPO_ROOT,
+    '--target',
+    targetRoot,
+    '--allow-root',
+    tmpdir(),
+  ]);
+  const configPath = join(targetRoot, '.github', 'idd', 'config.json');
+  const config = JSON.parse(readFileSync(configPath, 'utf8'));
+  const postFix = 'echo "quoted" $\' done';
+  const windows = 'node scripts/idd-load-gate.mjs $& (operator)';
+  config.commands['post-fix-validate'] = postFix;
+  config.commands['pre-push-validate-windows'] = windows;
+  writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
+
+  const { status } = runCliBin([
+    '--import',
+    '--force',
+    '--source',
+    REPO_ROOT,
+    '--target',
+    targetRoot,
+  ]);
+  assert.equal(status, 0);
+
+  const restored = JSON.parse(readFileSync(configPath, 'utf8'));
+  assert.equal(restored.commands['post-fix-validate'], postFix);
+  assert.equal(restored.commands['pre-push-validate-windows'], windows);
+  const keys = Object.keys(restored.commands);
+  assert.equal(keys.at(-1), 'pre-push-validate-windows');
+  assert.equal(keys.at(-2), 'post-fix-validate');
+});
+
+test('restoreExistingCommandsTable inserts the Windows entry after post-fix-validate with its indentation (#5420)', () => {
+  const root = makeFixtureDir();
+  mkdirSync(join(root, '.github', 'idd'), { recursive: true });
+  const path = join(root, '.github', 'idd', 'config.json');
+  writeFileSync(
+    path,
+    '{\n  "commands": {\n    "post-fix-validate": "{{POST_FIX_VALIDATE_COMMANDS}}"\n  }\n}\n',
+  );
+  assert.deepEqual(
+    restoreExistingCommandsTable(root, {
+      'pre-push-validate-windows': 'echo win',
+    }),
+    [],
+  );
+  const restored = JSON.parse(readFileSync(path, 'utf8'));
+  assert.deepEqual(Object.keys(restored.commands), [
+    'post-fix-validate',
+    'pre-push-validate-windows',
+  ]);
+  assert.equal(restored.commands['pre-push-validate-windows'], 'echo win');
+  assert.match(
+    readFileSync(path, 'utf8'),
+    /\n {4}"pre-push-validate-windows": "echo win"\n/u,
+  );
+});
+
+test('restoreExistingCommandsTable inserts nothing and reports the Windows entry when post-fix-validate is missing (#5420)', () => {
+  const root = makeFixtureDir();
+  mkdirSync(join(root, '.github', 'idd'), { recursive: true });
+  const path = join(root, '.github', 'idd', 'config.json');
+  const text =
+    '{\n  "commands": {\n    "pre-push-validate": "{{PRE_PUSH_VALIDATE_COMMANDS}}"\n  }\n}\n';
+  writeFileSync(path, text);
+  assert.deepEqual(
+    restoreExistingCommandsTable(root, {
+      'pre-push-validate-windows': 'echo win',
+    }),
+    ['pre-push-validate-windows'],
+  );
+  assert.equal(readFileSync(path, 'utf8'), text);
+});
+
+test('restoreExistingCommandsTable never copies a placeholder Windows value (#5420)', () => {
+  const root = makeFixtureDir();
+  mkdirSync(join(root, '.github', 'idd'), { recursive: true });
+  const path = join(root, '.github', 'idd', 'config.json');
+  const text =
+    '{\n  "commands": {\n    "post-fix-validate": "{{POST_FIX_VALIDATE_COMMANDS}}"\n  }\n}\n';
+  writeFileSync(path, text);
+  assert.deepEqual(
+    restoreExistingCommandsTable(root, {
+      'pre-push-validate-windows': '{{WINDOWS_COMMAND}}',
+    }),
+    [],
+  );
+  assert.equal(readFileSync(path, 'utf8'), text);
+});

@@ -1724,7 +1724,10 @@ future inventory reviews do not need to re-infer their role from code.
   [kurone-kito/idd-skill#3576](https://github.com/kurone-kito/idd-skill/pull/3576)
   review).
   During a re-import, `idd-onboard --import` may restore the target's four
-  command rows in `.github/idd/config.json` after the template copy.
+  command rows in `.github/idd/config.json` after the template copy. It also
+  restores an operator-set `pre-push-validate-windows` row (#5420): the row is
+  inserted after `post-fix-validate` when the template has none, and an entry
+  that could not be written is reported in `commandRowsNotRestored`.
   Keep that file in scope with `--path-prefix .github/idd/config.json`, and
   repeat `--normalize-json-key` for only `commands.install-deps`,
   `commands.fix-validate`, `commands.pre-push-validate`, and
@@ -1883,7 +1886,10 @@ future inventory reviews do not need to re-infer their role from code.
   with the pre-import target-base value after proving the target still matches
   it and upstream still has its restoration placeholder; repeat it for the
   four command keys above (`install-deps` and the three validate-command keys)
-  and add the config path prefix to this command.
+  and add the config path prefix to this command. The optional
+  `pre-push-validate-windows` row needs no flag of its own: the import check
+  allows it only when all four flags above are present and the target holds the
+  same value as the pre-import base (#5420).
 
   ```sh
   node node_modules/@kurone-kito/idd-skill/scripts/verify-import-mirror.mjs \

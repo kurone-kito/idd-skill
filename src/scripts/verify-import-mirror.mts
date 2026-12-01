@@ -523,6 +523,72 @@ function isRestorableJsonPlaceholder(value: unknown): value is string {
   );
 }
 
+/** The optional Windows gate entry that the restore may leave in the target (#5420). */
+const OPTIONAL_WINDOWS_ENTRY_PATH: readonly string[] = [
+  'commands',
+  'pre-push-validate-windows',
+];
+
+/** The four documented normalize flags for `.github/idd/config.json` (#5420). */
+const WINDOWS_ENTRY_FLAG_PATHS: readonly (readonly string[])[] = [
+  ['commands', 'install-deps'],
+  ['commands', 'fix-validate'],
+  ['commands', 'pre-push-validate'],
+  ['commands', 'post-fix-validate'],
+];
+
+/**
+ * Allow the target's optional Windows entry when the template lacks it (#5420).
+ * Returns false when the extra entry is not allowed. The allowance applies only
+ * when all four documented normalize flags are present, the target value is a
+ * usable string, and it equals the pre-import base value. It then appends the
+ * entry to the upstream `commands` object, so the canonical forms compare equal
+ * when the entry is last. Any other difference is still a mismatch.
+ */
+function allowOptionalWindowsEntry(
+  applicable: readonly JsonKeyNormalization[],
+  upstream: unknown,
+  target: unknown,
+  targetBaseContent: string | null,
+): boolean {
+  const targetEntry = readJsonKey(target, OPTIONAL_WINDOWS_ENTRY_PATH);
+  if (!targetEntry.found) return true;
+  if (readJsonKey(upstream, OPTIONAL_WINDOWS_ENTRY_PATH).found) return true;
+  const flagsPresent = WINDOWS_ENTRY_FLAG_PATHS.every((flag) =>
+    applicable.some(
+      (entry) =>
+        entry.keyPath.length === flag.length &&
+        entry.keyPath.every((key, index) => key === flag[index]),
+    ),
+  );
+  if (!flagsPresent) return false;
+  const value = targetEntry.value;
+  if (
+    typeof value !== 'string' ||
+    value.trim() === '' ||
+    /^\{\{[A-Z][A-Z0-9_]*\}\}$/u.test(value.trim())
+  ) {
+    return false;
+  }
+  const base =
+    targetBaseContent === null
+      ? null
+      : parseJsonForComparison(targetBaseContent);
+  if (base === null) return false;
+  const baseEntry = readJsonKey(base.value, OPTIONAL_WINDOWS_ENTRY_PATH);
+  if (!baseEntry.found || baseEntry.value !== value) return false;
+  const commands = (upstream as { commands?: unknown }).commands;
+  if (
+    commands === null ||
+    typeof commands !== 'object' ||
+    Array.isArray(commands)
+  ) {
+    return false;
+  }
+  (commands as Record<string, unknown>)['pre-push-validate-windows'] = value;
+  return true;
+}
+
 function canonicalizeJsonWithTargetKeys(
   path: string,
   upstreamContent: string,
@@ -572,6 +638,16 @@ function canonicalizeJsonWithTargetKeys(
     ) {
       return null;
     }
+  }
+  if (
+    !allowOptionalWindowsEntry(
+      applicable,
+      upstream.value,
+      target.value,
+      targetBaseContent,
+    )
+  ) {
+    return null;
   }
   return JSON.stringify(upstream.value);
 }

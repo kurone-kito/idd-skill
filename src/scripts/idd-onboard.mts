@@ -636,33 +636,83 @@ const RESTORABLE_COMMAND_KEYS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Restore a target's pre-import command row values into its
- * freshly-copied `.github/idd/config.json` (#2222). `--import` always
- * copies `.github/idd/config.json` byte-for-byte from source — including
- * on a re-import over an already-onboarded target, where it clobbers a
- * deliberately customized `commands` table with the source template's raw
- * doubled-brace placeholder tokens (spelled without braces in comments
- * per this module's own convention below). Without this restore,
- * `deriveValidateCommands` above has nothing left to prefer by the time
- * `--substitute` runs.
+ * The optional Windows gate entry (#5420, child of #5416). The template has no
+ * row for it, so the restore inserts an operator value after the
+ * `post-fix-validate` row. A placeholder or empty value is never copied.
+ */
+const OPTIONAL_RESTORABLE_COMMAND_KEYS: ReadonlySet<string> = new Set([
+  'pre-push-validate-windows',
+]);
+
+/** A usable operator command: non-empty and not a double-brace placeholder token. */
+function isUsableOperatorCommand(value: string): boolean {
+  const trimmed = value.trim();
+  return trimmed !== '' && !/^\{\{[A-Z][A-Z0-9_]*\}\}$/u.test(trimmed);
+}
+
+/** The optional entries of a snapshot that hold a usable operator value (#5420). */
+function usableOptionalCommandKeys(
+  existingCommands: Record<string, string> | null,
+): string[] {
+  if (existingCommands === null) return [];
+  return [...OPTIONAL_RESTORABLE_COMMAND_KEYS].filter((key) => {
+    const value = existingCommands[key];
+    return typeof value === 'string' && isUsableOperatorCommand(value);
+  });
+}
+
+/**
+ * Insert `"key": "value"` after the `"post-fix-validate"` row, with that row's
+ * indentation and the file's own line ending. A comma goes directly after the
+ * matched row, so the new row never carries its own trailing comma, and a row
+ * that already had a following comma keeps it. Returns null when the row is
+ * not found. Slicing, not a replacement string, keeps `$` sequences in the value
+ * literal.
+ */
+function insertAfterPostFixValidate(
+  text: string,
+  key: string,
+  value: string,
+): string | null {
+  const rowPattern = /"post-fix-validate"\s*:\s*"(?:[^"\\\n]|\\.)*"/u;
+  const match = rowPattern.exec(text);
+  if (match === null) return null;
+  const end = match.index + match[0].length;
+  const lineStart = text.lastIndexOf('\n', match.index) + 1;
+  const indent = /^[ \t]*/u.exec(text.slice(lineStart))?.[0] ?? '';
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  const row = `"${key}": "${escapeJsonStringContent(value)}"`;
+  return text.slice(0, end) + ',' + eol + indent + row + text.slice(end);
+}
+
+/**
+ * Restore a target's pre-import command row values into its freshly-copied
+ * `.github/idd/config.json` (#2222), and return the optional entries that were
+ * not written (#5420).
  *
- * Call this **after** `applyImportPlan` has copied the target tree, passing
- * the `commands` snapshot `readExistingCommandsTable` captured from the
- * **pre-import** target. Only restores the rows in
- * `RESTORABLE_COMMAND_KEYS`, and only a row that is still the raw
- * placeholder token right after the copy — a source-provided literal value
- * (no `{{...}}` template site for that key) is left untouched, since there
- * is nothing to substitute later and overwriting it would silently discard
- * an intentional source-side change instead. No-op when the snapshot is
- * null/empty, the target has no `.github/idd/config.json`, or a given
- * snapshot row has no matching placeholder-token site left to restore into.
+ * `--import` copies `.github/idd/config.json` byte-for-byte from source, so a
+ * re-import over an onboarded target clobbers an operator's customized
+ * `commands` table. The restore puts back operator values:
+ * - `RESTORABLE_COMMAND_KEYS` rows, only where the copied row is still the raw
+ *   placeholder token; a source-provided literal value is left untouched.
+ * - `OPTIONAL_RESTORABLE_COMMAND_KEYS` (`pre-push-validate-windows`): a usable
+ *   operator value replaces a placeholder row when the template has one, and is
+ *   inserted after the `post-fix-validate` row when the template has no row.
+ *   When `post-fix-validate` is not found, nothing is inserted and the key is
+ *   returned.
+ *
+ * Call this after `applyImportPlan` has copied the target tree, passing the
+ * `commands` snapshot `readExistingCommandsTable` captured from the pre-import
+ * target. Every path returns the list, including the early returns for a
+ * missing snapshot or config, and the list is empty when nothing is pending.
  */
 export function restoreExistingCommandsTable(
   targetDir: string,
   existingCommands: Record<string, string> | null,
-): void {
+): string[] {
+  const optionalCandidates = usableOptionalCommandKeys(existingCommands);
   if (existingCommands === null || Object.keys(existingCommands).length === 0) {
-    return;
+    return optionalCandidates;
   }
   const configRelativePath = '.github/idd/config.json';
   // Same ancestor-and-leaf symlink rejection as readExistingCommandsTable
@@ -673,11 +723,11 @@ export function restoreExistingCommandsTable(
     hasNonDirectoryAncestor(targetDir, configRelativePath) ||
     !fileExists(targetDir, configRelativePath)
   ) {
-    return;
+    return optionalCandidates;
   }
   const text = readTextIfPresent(targetDir, configRelativePath);
   if (text === null) {
-    return;
+    return optionalCandidates;
   }
   let updated = text;
   for (const [key, value] of Object.entries(existingCommands)) {
@@ -693,9 +743,35 @@ export function restoreExistingCommandsTable(
         `${prefix}"${escapeJsonStringContent(value)}"`,
     );
   }
+  const written = new Set<string>();
+  for (const key of optionalCandidates) {
+    const value = (existingCommands[key] ?? '') as string;
+    const placeholderRow = new RegExp(
+      `("${escapeRegExpLiteral(key)}"\\s*:\\s*)"\\{\\{[A-Z][A-Z0-9_]*\\}\\}"`,
+    );
+    if (placeholderRow.test(updated)) {
+      updated = updated.replace(
+        placeholderRow,
+        (_match, prefix: string) =>
+          `${prefix}"${escapeJsonStringContent(value)}"`,
+      );
+      written.add(key);
+      continue;
+    }
+    if (new RegExp(`"${escapeRegExpLiteral(key)}"\\s*:`).test(updated)) {
+      // A literal template row is left untouched, so the entry stays pending.
+      continue;
+    }
+    const inserted = insertAfterPostFixValidate(updated, key, value);
+    if (inserted !== null) {
+      updated = inserted;
+      written.add(key);
+    }
+  }
   if (updated !== text) {
     writeFileSync(join(targetDir, ...configRelativePath.split('/')), updated);
   }
+  return optionalCandidates.filter((key) => !written.has(key));
 }
 
 /** How a placeholder value was established. */
@@ -8351,9 +8427,10 @@ function runImportCli(args: ParsedArgs): HelperCliResult {
   const filesChanged = canWrite
     ? applyImportPlan(sourceDir, targetDir, plan)
     : 0;
-  if (canWrite && filesChanged > 0) {
-    restoreExistingCommandsTable(targetDir, existingCommandsSnapshot);
-  }
+  const commandRowsNotRestored =
+    canWrite && filesChanged > 0
+      ? restoreExistingCommandsTable(targetDir, existingCommandsSnapshot)
+      : [];
   const verdict = {
     protocolVersion: '1',
     mode: args.dryRun ? 'dry-run' : 'apply',
@@ -8369,6 +8446,8 @@ function runImportCli(args: ParsedArgs): HelperCliResult {
     // verdict shape as before this field existed (Copilot review on
     // PR #3224), not just the same file writes.
     ...(plan.heldTargets.length > 0 ? { heldTargets: plan.heldTargets } : {}),
+    // Only present when an optional command row could not be written (#5420).
+    ...(commandRowsNotRestored.length > 0 ? { commandRowsNotRestored } : {}),
     filesChanged,
     written: canWrite && filesChanged > 0,
   };
