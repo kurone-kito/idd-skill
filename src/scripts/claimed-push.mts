@@ -6,7 +6,7 @@
 // docs/typescript-sources.md.
 //
 // Pushes a claimed branch only after the claim, the worktree location, the
-// B3 scope check, and the configured `commands.pre-push-validate` gate have
+// B3 scope check, and the configured pre-push gate have
 // all passed in order (issues #4375 and #4480). The six steps are `assert`,
 // `location`, `scope`, `gate`, `reassert`, and `push`. The `scope` step only
 // reads: it runs `audit-authored-issue` on the issue body and on a copy whose
@@ -248,7 +248,7 @@ export type CommandRequest =
     }
   | GateRequest;
 
-/** The configured `commands.pre-push-validate`, run in the worktree. */
+/** The configured pre-push command, run in the worktree. */
 export interface GateRequest {
   kind: 'gate';
   command: string;
@@ -267,8 +267,13 @@ export interface GateRequest {
 
 export type CommandRunner = (request: CommandRequest) => CommandResult;
 
+/** The configured key a gate command was read from (#5419). */
+export type GateCommandSource =
+  | 'pre-push-validate-windows'
+  | 'pre-push-validate';
+
 export type GateCommandRead =
-  | { ok: true; command: string }
+  | { ok: true; command: string; source: GateCommandSource }
   | { ok: false; reason: string };
 
 /** The layered effective policy; `policy` is null when no tier has a file. */
@@ -291,8 +296,14 @@ export interface ClaimedPushDeps {
   platform: NodeJS.Platform;
   /** Canonical path, or null when the path cannot be resolved. */
   realpath: (path: string) => string | null;
-  /** The effective `commands.pre-push-validate`, read for this worktree. */
-  readGateCommand: (worktree: string) => GateCommandRead;
+  /**
+   * The effective gate command for this worktree. On `win32` the platform
+   * selects `commands.pre-push-validate-windows` when it is usable (#5419).
+   */
+  readGateCommand: (
+    worktree: string,
+    platform: NodeJS.Platform,
+  ) => GateCommandRead;
   /** The layered effective policy of the primary checkout, never the worktree's copy. */
   readPolicy: (worktree: string) => PolicyRead;
   /** A file's text at the branch point (`git ls-tree`, then `git show`). */
@@ -1961,7 +1972,10 @@ function stepGate(ctx: Context): StepOutcome {
   }
   ctx.recordedHead = head.sha;
 
-  const gate = ctx.deps.readGateCommand(ctx.worktree ?? ctx.input.cwd);
+  const gate = ctx.deps.readGateCommand(
+    ctx.worktree ?? ctx.input.cwd,
+    ctx.deps.platform,
+  );
   if (!gate.ok) {
     return failed(gate.reason, NEXT_ACTION.configureGate);
   }
@@ -1988,8 +2002,8 @@ function stepGate(ctx: Context): StepOutcome {
   }
   const end = classifyEnd(result);
   const what = admission
-    ? 'commands.pre-push-validate through idd-local-admission'
-    : 'commands.pre-push-validate';
+    ? `commands.${gate.source} through idd-local-admission`
+    : `commands.${gate.source}`;
   if (end.kind === 'no-start') {
     // A gate run by hand would run outside admission, so an admission child
     // that cannot start points at the installation instead.
@@ -2548,20 +2562,27 @@ function realpathOrNull(path: string): string | null {
 }
 
 /**
- * Read the effective `commands.pre-push-validate` for one worktree. The
- * policy loaders resolve `.github/idd/config.json` from the directory they
- * are given, so the worktree path is passed explicitly. The value is the
- * layered policy's: the repository file wins leaf by leaf, and the
- * user-global tier supplies a command the repository omits, which is how an
- * installed payload serves a repository with a minimal policy file
- * (`commands` is not a repository-owned field in `layered-policy.mts`). A
- * repository policy file that cannot be read refuses instead of falling
- * through to a user-global entry.
+ * Read the effective gate command for one worktree. The policy loaders
+ * resolve `.github/idd/config.json` from the directory they are given, so the
+ * worktree path is passed explicitly. On `win32` the optional
+ * `commands.pre-push-validate-windows` entry is read from the repository's own
+ * document only, so a user-global tier can never supply it (#5419). The entry
+ * is used when it is usable: non-empty after trimming, free of an upper-case double-brace
+ * placeholder token, and not a `replace-me:` placeholder. Otherwise the
+ * effective `commands.pre-push-validate` is read, as before: the repository
+ * file wins leaf by leaf, and the user-global tier supplies a command the
+ * repository omits. A repository policy file that cannot be read refuses
+ * before either entry is read.
  */
 export function readEffectiveGateCommand(
   worktree: string,
-  options: { env?: NodeJS.ProcessEnv; homedir?: string } = {},
+  options: {
+    env?: NodeJS.ProcessEnv;
+    homedir?: string;
+    platform?: NodeJS.Platform;
+  } = {},
 ): GateCommandRead {
+  const platform = options.platform ?? process.platform;
   try {
     const loaded = loadLayeredLocalPolicy({
       cwd: worktree,
@@ -2573,6 +2594,16 @@ export function readEffectiveGateCommand(
         ok: false,
         reason: `the repository policy is unreadable: ${loaded.local.diagnostic}`,
       };
+    }
+    if (platform === 'win32') {
+      const windows = usableWindowsGateCommand(loaded.local.config);
+      if (windows !== null) {
+        return {
+          ok: true,
+          command: windows,
+          source: 'pre-push-validate-windows',
+        };
+      }
     }
     const commands = loaded.config?.commands;
     const value =
@@ -2586,13 +2617,36 @@ export function readEffectiveGateCommand(
           'commands.pre-push-validate is not configured in the effective policy',
       };
     }
-    return { ok: true, command: value.trim() };
+    return { ok: true, command: value.trim(), source: 'pre-push-validate' };
   } catch (error) {
     return {
       ok: false,
       reason: `could not read the effective policy: ${error instanceof Error ? error.message : String(error)}`,
     };
   }
+}
+
+/** The repository's own `commands.pre-push-validate-windows`, when usable (#5419). */
+function usableWindowsGateCommand(config: unknown): string | null {
+  if (typeof config !== 'object' || config === null || Array.isArray(config)) {
+    return null;
+  }
+  const commands = (config as { commands?: unknown }).commands;
+  if (
+    typeof commands !== 'object' ||
+    commands === null ||
+    Array.isArray(commands)
+  ) {
+    return null;
+  }
+  const value = (commands as Record<string, unknown>)[
+    'pre-push-validate-windows'
+  ];
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (trimmed === '' || trimmed.startsWith('replace-me:')) return null;
+  if (/\{\{[A-Z][A-Z0-9_]*\}\}/u.test(trimmed)) return null;
+  return trimmed;
 }
 
 /**
@@ -2706,7 +2760,8 @@ export function createProductionDeps(): ClaimedPushDeps {
     run: runProductionCommand,
     platform: process.platform,
     realpath: realpathOrNull,
-    readGateCommand: (worktree) => readEffectiveGateCommand(worktree),
+    readGateCommand: (worktree, platform) =>
+      readEffectiveGateCommand(worktree, { platform }),
     readPolicy: (worktree) => readPrimaryPolicy(worktree),
     readBaseText: makeBaseTextReader(runProductionCommand),
     parseCandidates: parseCandidateFiles,
