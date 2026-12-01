@@ -131,6 +131,7 @@ omitting it makes the assertion fail closed for a session-qualified claim
 `--apply` runs the claim assert, the location check, the `scope` check,
 the configured gate (**pre-push-validate**), a second claim assert, and
 the push, in that order, so do not run the gate or push a second time.
+On win32, see step 2.
 The helper runs the gate through `idd-local-admission` itself (directly
 on Windows, where admission is off), so do not wrap the call in
 admission or admit the gate again.
@@ -154,6 +155,10 @@ unknown), inspect the remote branch and do not retry. Under
    fall entirely outside that command's input surface, never as a
    default shortcut. Run the full chain whenever that exclusion cannot
    be established.
+
+   On win32, the gate runs **pre-push-validate-windows** when the
+   repository's `.github/idd/config.json` sets it to a usable command;
+   otherwise it runs **pre-push-validate**.
 3. Push the branch. On the first publication push, run
    `git push -u origin {branch-name}`. If you are recovering an
    already-published branch under an explicit force-push exception, use

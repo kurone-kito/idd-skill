@@ -189,6 +189,9 @@ instead of returning to this D1 rebase path.
 2. Run **pre-push-validate**. (E2E tests are verified by CI; do not run
    them locally.) Skip this step when B3 recorded an S-to-M assessment SHA:
    step 3's helper runs the gate itself.
+   On win32, the gate runs **pre-push-validate-windows** when the
+   repository's `.github/idd/config.json` sets it to a usable command;
+   otherwise it runs **pre-push-validate**.
 3. If B3 recorded an S-to-M assessment SHA (see the S-to-M correction in
    `idd-work-lite.instructions.md`), publish only through the profile-selected
    `claimed-push` helper, run from the claimed worktree with
