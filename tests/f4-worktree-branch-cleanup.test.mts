@@ -210,6 +210,8 @@ interface RunOptions {
   readonly renameError?: string;
   readonly beforeRename?: (source: string, destination: string) => void;
   readonly worktreeRemoveError?: boolean;
+  /** Fails only the second `git worktree remove` (#5434). */
+  readonly secondRemoveError?: boolean;
   readonly claims?: readonly SpawnedResult[];
   readonly cleanupMode?: 'merged-pr' | 'released-claim';
   readonly attest?: boolean;
@@ -238,6 +240,7 @@ function runCleanup(
   const claims = options.claims ?? [CLAIM_OK];
   let claimIndex = 0;
   let worktreeStatusCount = 0;
+  let removeCalls = 0;
   const live = createLiveDeps({
     issueNumber: ISSUE,
     claimId: CLAIM,
@@ -279,6 +282,16 @@ function runCleanup(
             join(worktree, 'scratch.txt'),
             'arrived after the move\n',
           );
+        }
+      }
+      if (args[0] === 'worktree' && args[1] === 'remove') {
+        removeCalls += 1;
+        if (options.secondRemoveError && removeCalls === 2) {
+          return {
+            status: 1,
+            stdout: '',
+            stderr: 'injected second remove failure',
+          };
         }
       }
       if (
@@ -1610,13 +1623,22 @@ test('released cleanup dry run reports the planned removal and changes nothing',
   assert.equal(calls.some(isBranchDelete), false);
 });
 
-test('a deinitialized submodule removal refused by real git names the modules directory, with no --force (#5225)', () => {
-  const fx = makeFixture();
+/**
+ * A populated submodule as the linked-worktree flow leaves it (#5434): added
+ * and committed in the primary checkout, so the common `.git/modules` directory
+ * exists; fast-forwarded into the worktree; initialized there; then deinitialized
+ * with the worktree still registered. Only the worktree-private `modules`
+ * directory is left for the helper to move.
+ */
+function deinitializedSubmoduleInWorktree(fx: Fixture): {
+  readonly worktreeModules: string;
+  readonly commonModules: string;
+} {
   const sub = join(fx.root, 'lib-source');
   mkdirSync(sub);
   git(sub, ['init', '-q', '-b', 'main']);
   writeAndCommit(sub, 'lib.txt', 'lib\n');
-  git(fx.worktree, [
+  git(fx.primary, [
     '-c',
     'protocol.file.allow=always',
     'submodule',
@@ -1625,8 +1647,113 @@ test('a deinitialized submodule removal refused by real git names the modules di
     sub,
     'vendor/lib',
   ]);
-  git(fx.worktree, ['commit', '-q', '-m', 'add submodule']);
+  git(fx.primary, ['commit', '-q', '-m', 'add submodule']);
+  git(fx.worktree, ['merge', '-q', '--ff-only', 'main']);
+  git(fx.worktree, [
+    '-c',
+    'protocol.file.allow=always',
+    'submodule',
+    'update',
+    '--init',
+    '-q',
+  ]);
   git(fx.worktree, ['submodule', 'deinit', '--all']);
+  // The state root exists on a real machine before any preservation move. The
+  // destination check refuses without it, so the fixture creates it, as the
+  // node_modules/ tests in this file do (#5434).
+  mkdirSync(join(fx.root, 'state'), { mode: 0o777 });
+  return {
+    worktreeModules: join(
+      git(fx.worktree, ['rev-parse', '--absolute-git-dir']),
+      'modules',
+    ),
+    commonModules: join(
+      git(fx.primary, ['rev-parse', '--absolute-git-dir']),
+      'modules',
+    ),
+  };
+}
+
+/** The destination of the modules/ move for issue 4370 at the fixed test clock. */
+function modulesPreservedPath(fx: Fixture): string {
+  return join(
+    fx.root,
+    'state',
+    'idd-skill',
+    'f4-preserved',
+    '4370-20261021T103000Z-git-modules',
+  );
+}
+
+test('a deinitialized submodule modules directory moves to the preserved root, and the worktree is removed without --force (#5434)', () => {
+  const fx = makeFixture();
+  const { worktreeModules, commonModules } =
+    deinitializedSubmoduleInWorktree(fx);
+  assert.equal(
+    existsSync(join(worktreeModules, 'vendor', 'lib', 'HEAD')),
+    true,
+  );
+  const { report, calls } = runCleanup(fx, {
+    apply: true,
+    branchTip: tipOf(fx.worktree, BRANCH),
+  });
+  assert.equal(report.status, 'complete', JSON.stringify(report.steps));
+  const leaf = modulesPreservedPath(fx);
+  assert.equal(
+    existsSync(join(leaf, 'vendor', 'lib', 'HEAD')),
+    true,
+    'the moved directory keeps the submodule git data',
+  );
+  assert.equal(existsSync(worktreeModules), false);
+  assert.equal(existsSync(fx.worktree), false);
+  assert.equal(
+    existsSync(join(commonModules, 'vendor', 'lib', 'HEAD')),
+    true,
+    'the common modules directory is never moved',
+  );
+  assert.equal(
+    calls.some((args) => args.includes('--force')),
+    false,
+  );
+  const detail = report.steps.map((step) => step.detail ?? '').join('\n');
+  assert.ok(
+    detail.includes(`the worktree modules/ directory was preserved at ${leaf}`),
+    detail,
+  );
+});
+
+test('a dry run names the modules move and writes nothing (#5434)', () => {
+  const fx = makeFixture();
+  const { worktreeModules } = deinitializedSubmoduleInWorktree(fx);
+  const { report } = runCleanup(fx, {
+    apply: false,
+    branchTip: tipOf(fx.worktree, BRANCH),
+  });
+  const planned =
+    report.steps.find((step) => step.step === 'step-5')?.detail ?? '';
+  assert.ok(
+    planned.includes(
+      `the worktree modules/ directory would move to ${modulesPreservedPath(fx)}`,
+    ),
+    planned,
+  );
+  assert.equal(
+    existsSync(join(worktreeModules, 'vendor', 'lib', 'HEAD')),
+    true,
+  );
+  assert.equal(existsSync(modulesPreservedPath(fx)), false);
+  assert.equal(existsSync(fx.worktree), true);
+});
+
+test('a modules path that is a symbolic link is held with the reason, and nothing is moved or removed (#5434)', {
+  skip: process.platform === 'win32',
+}, () => {
+  const fx = makeFixture();
+  const { worktreeModules } = deinitializedSubmoduleInWorktree(fx);
+  const elsewhere = join(fx.root, 'elsewhere');
+  mkdirSync(elsewhere);
+  rmSync(worktreeModules, { recursive: true, force: true });
+  symlinkSync(elsewhere, worktreeModules);
   const { report, calls } = runCleanup(fx, {
     apply: true,
     branchTip: tipOf(fx.worktree, BRANCH),
@@ -1635,19 +1762,43 @@ test('a deinitialized submodule removal refused by real git names the modules di
   const detail =
     report.steps.find((step) => step.reason === 'worktree-remove-refused')
       ?.detail ?? '';
-  // Derive the expected path from the worktree git directory, the same way the
-  // helper does, instead of parsing it out of the detail. This keeps the check
-  // valid for paths with spaces and for Windows separators.
-  const expected = join(
-    git(fx.worktree, ['rev-parse', '--absolute-git-dir']),
-    'modules',
-  );
-  assert.equal(existsSync(expected), true, `${expected} must exist on disk`);
-  assert.ok(detail.includes(`remains at ${expected},`), detail);
-  assert.match(detail, /§LWR step 4/u);
+  assert.ok(detail.includes('is not a real directory'), detail);
+  assert.ok(detail.includes('f4-preserved'), detail);
+  assert.equal(existsSync(modulesPreservedPath(fx)), false);
+  assert.equal(existsSync(fx.worktree), true);
   assert.equal(
     calls.some((args) => args.includes('--force')),
     false,
   );
+});
+
+test('a failed second removal restores the moved modules directory and keeps the worktree (#5434)', () => {
+  const fx = makeFixture();
+  const { worktreeModules } = deinitializedSubmoduleInWorktree(fx);
+  const { report, calls } = runCleanup(fx, {
+    apply: true,
+    branchTip: tipOf(fx.worktree, BRANCH),
+    secondRemoveError: true,
+  });
+  assert.equal(report.reason, 'worktree-remove-refused');
+  const detail =
+    report.steps.find((step) => step.reason === 'worktree-remove-refused')
+      ?.detail ?? '';
+  assert.ok(
+    detail.includes(
+      `the modules/ directory was restored to ${worktreeModules}`,
+    ),
+    detail,
+  );
+  assert.ok(detail.includes('f4-preserved'), detail);
+  assert.equal(
+    existsSync(join(worktreeModules, 'vendor', 'lib', 'HEAD')),
+    true,
+  );
+  assert.equal(existsSync(modulesPreservedPath(fx)), false);
   assert.equal(existsSync(fx.worktree), true);
+  assert.equal(
+    calls.some((args) => args.includes('--force')),
+    false,
+  );
 });
