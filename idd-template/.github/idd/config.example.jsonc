@@ -860,7 +860,7 @@
   //   "soloCodeownerAdminFallback": "auto-admin-retry"
   // },
 
-  // Required. Placeholders: replace all four before use. The shell commands
+  // Required. Placeholders: replace all four required entries before use. The shell commands
   // for the lifecycle steps; docs/customization.md describes each one. Use
   // true only for a command that is meant to do nothing. This object stays
   // last so that uncommenting any setting above needs no comma change.
@@ -874,5 +874,10 @@
     "pre-push-validate": "replace-me: the pre-push-validate command",
     // Fixes and fully checks the working tree after review fixes.
     "post-fix-validate": "replace-me: the post-fix-validate command"
+    // Default: omitted. Leaving this entry out keeps pre-push-validate on Windows.
+    // Optional. Read on win32 once the gate follow-up lands. Uncommenting it
+    // needs a comma after the post-fix-validate line above, and a real
+    // command in place of the placeholder.
+    // "pre-push-validate-windows": "replace-me: the pre-push-validate-windows command"
   }
 }

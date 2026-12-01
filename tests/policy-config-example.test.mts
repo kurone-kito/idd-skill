@@ -430,6 +430,21 @@ test('each commented-out top-level setting uncomments on its own into a valid co
   }
 });
 
+const OPTIONAL_COMMANDS_PATH = 'commands.pre-push-validate-windows';
+
+/** Schema paths that the uncommented example lacks, minus the exempt ones (#5417). */
+function missingFromUncommented(
+  document: ReturnType<typeof parseDocument>,
+  exempt: ReadonlySet<string>,
+): string[] {
+  return schemaPaths(SCHEMA)
+    .filter(
+      ({ legacy, path }) =>
+        !legacy && !exempt.has(path) && !lookup(document, path).found,
+    )
+    .map(({ path }) => path);
+}
+
 test('the fully uncommented example sets every canonical key once and no legacy alias', () => {
   const document = parseDocument(
     stripComments(UNCOMMENTED),
@@ -438,14 +453,33 @@ test('the fully uncommented example sets every canonical key once and no legacy 
   assert.deepEqual(validate(document, SCHEMA), []);
   assert.deepEqual(keyEntries(UNCOMMENTED).duplicates, []);
   const paths = schemaPaths(SCHEMA);
-  const missing = paths
-    .filter(({ legacy, path }) => !legacy && !lookup(document, path).found)
-    .map(({ path }) => path);
+  const missing = missingFromUncommented(
+    document,
+    new Set([OPTIONAL_COMMANDS_PATH]),
+  );
   assert.deepEqual(missing, [], `${EXAMPLE_PATH} lacks these settings`);
   const legacy = paths
     .filter(({ legacy, path }) => legacy && lookup(document, path).found)
     .map(({ path }) => path);
   assert.deepEqual(legacy, [], `${EXAMPLE_PATH} shows legacy aliases`);
+});
+
+test('the only optional setting the example may leave commented is commands.pre-push-validate-windows (#5417)', () => {
+  const document = parseDocument(
+    stripComments(UNCOMMENTED),
+    'the fully uncommented copy',
+  );
+  assert.deepEqual(missingFromUncommented(document, new Set()), [
+    OPTIONAL_COMMANDS_PATH,
+  ]);
+  const windowsLines = LINES.filter((line) =>
+    /^\s*\/\/ "pre-push-validate-windows":/u.test(line),
+  );
+  assert.equal(
+    windowsLines.length,
+    1,
+    'the example holds exactly one commented Windows entry',
+  );
 });
 
 test('every shown value without an omitted-default note is the runtime default', () => {

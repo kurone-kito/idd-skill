@@ -293,6 +293,7 @@ interface PolicyConfigFile {
     'fix-validate': string;
     'pre-push-validate': string;
     'post-fix-validate': string;
+    'pre-push-validate-windows'?: string;
   };
   helperRuntime?: {
     profile:
@@ -3222,6 +3223,22 @@ test('distribution selection schema records the exact resolved-selection contrac
         'no runtime builder for the selection report yet; the resolver children add it',
     },
   );
+});
+
+test('commands accepts an optional pre-push-validate-windows string (#5417)', () => {
+  const schema = loadJson('schemas/policy.schema.json');
+  const withEntry = (value: unknown) => ({
+    ...policyConfigFixture,
+    commands: {
+      ...policyConfigFixture.commands,
+      'pre-push-validate-windows': value,
+    },
+  });
+  assert.deepEqual(
+    validate(withEntry('node scripts/idd-load-gate.mjs'), schema),
+    [],
+  );
+  assert.notDeepEqual(validate(withEntry(''), schema), []);
 });
 
 test('policy schema accepts only boolean dangerouslyAutoDecide values (#4529)', () => {

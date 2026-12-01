@@ -202,9 +202,14 @@
           "type": "string",
           "minLength": 1,
           "description": "Shell command that re-validates after a review-fix or triage edit, mirroring `fix-validate` without redundant re-fixing already covered elsewhere. Required."
+        },
+        "pre-push-validate-windows": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional shell command that the gate runs on win32 instead of `pre-push-validate` once the gate follow-up lands. Until then the gate still runs `pre-push-validate`. Leave it out to keep the full validation on Windows."
         }
       },
-      "description": "Shell command values for the four lifecycle steps. Required object; the overview's Project commands rows reference these entries, so this object is the single source of the command text."
+      "description": "Shell command values for the four lifecycle steps, plus one optional Windows entry. The four required entries are required; the overview's Project commands rows reference these entries, so this object is the single source of the command text."
     },
     "helperRuntime": {
       "type": "object",

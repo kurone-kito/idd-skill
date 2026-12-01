@@ -244,6 +244,19 @@ test('user-global config schema uses only supported local refs and oneOf', () =>
   );
 });
 
+/** The one optional commands entry that the user-global partial does not take (#5417). */
+const USER_GLOBAL_EXCLUDED_COMMANDS = ['pre-push-validate-windows'];
+
+function partialSourceFor(field: string, source: unknown): unknown {
+  if (field !== 'commands' || typeof source !== 'object' || source === null) {
+    return source;
+  }
+  const node = source as { properties?: Record<string, unknown> };
+  const properties = { ...(node.properties ?? {}) };
+  for (const name of USER_GLOBAL_EXCLUDED_COMMANDS) delete properties[name];
+  return { ...node, properties };
+}
+
 test('user-global partial object definitions preserve policy leaf constraints', () => {
   const policy = loadJson('schemas/policy.schema.json') as {
     properties: Record<string, unknown>;
@@ -312,9 +325,21 @@ test('user-global partial object definitions preserve policy leaf constraints', 
     const partial = userGlobal.$defs[definitionName];
     assert.ok(source, `policy schema must declare ${field}`);
     assert.ok(partial, `user-global schema must define ${definitionName}`);
+    if (field === 'commands') {
+      const policyNames = Object.keys(
+        (source as { properties: Record<string, unknown> }).properties,
+      );
+      const partialNames = Object.keys(
+        (partial as { properties?: Record<string, unknown> }).properties ?? {},
+      );
+      assert.deepEqual(
+        policyNames.filter((name) => !partialNames.includes(name)),
+        USER_GLOBAL_EXCLUDED_COMMANDS,
+      );
+    }
     assert.deepEqual(
       withoutDescriptions(partial),
-      expectedPartialShape(source, field),
+      expectedPartialShape(partialSourceFor(field, source), field),
       field,
     );
   }
