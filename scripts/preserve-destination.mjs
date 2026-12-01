@@ -261,12 +261,22 @@ export function inspectPreserveDestination(
   issueNumber,
   primary,
   records,
+  leafSuffix = '',
 ) {
   const refuse = (detail) => ({
     destination: '',
     parents: [],
     hold: detail,
   });
+  // The suffix separates destinations that share an issue and a timestamp
+  // (for example, a node_modules/ move and a worktree modules move in the same
+  // second). Only a fixed lowercase word is accepted, so it cannot change the
+  // path structure.
+  if (!/^(?:-[a-z]+)*$/.test(leafSuffix)) {
+    return refuse(
+      `destination suffix ${JSON.stringify(leafSuffix)} is not allowed`,
+    );
+  }
   // The issue number becomes a path component, so a value that is not a
   // positive integer at run time must not reach the path.
   if (!Number.isSafeInteger(issueNumber) || issueNumber < 1) {
@@ -329,7 +339,10 @@ export function inspectPreserveDestination(
   } catch {
     return refuse('the UTC destination timestamp is invalid');
   }
-  const destination = join(preserveDirectory, `${issueNumber}-${timestamp}`);
+  const destination = join(
+    preserveDirectory,
+    `${issueNumber}-${timestamp}${leafSuffix}`,
+  );
   if (deps.lstat(destination) !== 'absent') {
     return refuse(`destination already exists at ${destination}`);
   }
