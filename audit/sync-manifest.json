@@ -413,7 +413,7 @@
       "files": [
         ".github/instructions/lite/idd-pr-submit-lite.instructions.md"
       ],
-      "limitBytes": 27300
+      "limitBytes": 27600
     },
     {
       "id": "bundle-review-fix-lite",
@@ -503,9 +503,9 @@
       },
       {
         "bundle": "bundle-pr-submit-lite",
-        "limitBytes": 27300,
+        "limitBytes": 27600,
         "issue": 5092,
-        "reason": "The operator approved this raise in the #5092 takeover session so that lite D2 step 3 can publish a corrected-scope assessment SHA through claimed-push, as the lite B3 S-to-M correction requires. Before the change the bundle measured 25,397 of 26,000 bytes (97.7%), leaving 603 bytes, and only 83 bytes below the 98% enforcement ceiling (25,480), so the required step cannot fit without a raise. At the current head it measures 25,999 bytes, which is 95.24% of 27,300: above the 95% notice band but below the 98% enforcement ceiling."
+        "reason": "The operator approved this raise in the #5092 takeover session so that lite D2 step 3 can publish a corrected-scope assessment SHA through claimed-push, as the lite B3 S-to-M correction requires. Before the change the bundle measured 25,397 of 26,000 bytes (97.7%), leaving 603 bytes, and only 83 bytes below the 98% enforcement ceiling (25,480), so the required step cannot fit without a raise. At the time of that approval it measured 25,999 bytes, which is 95.24% of 27,300: above the 95% notice band but below the 98% enforcement ceiling. The operator approved a further interim raise on 2026-11-30 under issue #5418, from 27,300 to 27,600 bytes, so that the lite PR-submit file can state the per-host pre-push rule. At 27,600 bytes the 98% enforcement ceiling is 27,048 bytes."
       },
       {
         "bundle": "bundle-orchestrator-phase",
