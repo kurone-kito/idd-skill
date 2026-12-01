@@ -1114,7 +1114,8 @@ repository policy change, not a copy edit.
 ## CI and Command Placeholders
 
 The `commands` object of `.github/idd/config.json` holds the command values
-agents follow for all four entries, including `install-deps`. The `Project
+agents follow for the four required entries, including `install-deps`.
+The `Project
 commands` table in `.github/instructions/idd-overview-core.instructions.md`
 lists each entry name and refers to its key. During onboarding, replace the
 template placeholders in `.github/idd/config.json` with the target
@@ -1136,6 +1137,16 @@ repository's commands:
 Use `true` only when a command is intentionally a no-op for the target
 repository. If validation is expensive, prefer an explicit lightweight
 command over leaving the surface ambiguous.
+
+The optional `commands.pre-push-validate-windows` entry is read only on
+win32, and only from the repository's own `.github/idd/config.json`; the
+user-global tier never supplies it. The pre-push gate uses the entry
+when it is a non-empty string after trimming, has no `{{NAME}}`
+placeholder token, and does not start with `replace-me:`. Otherwise the
+gate runs `pre-push-validate`. The template config has no row for this
+entry, so an adopter who wants a different Windows command adds the row
+by hand in `.github/idd/config.json`. A forced re-import keeps an
+operator-set value.
 
 When WorkTrunk uses a pre-start install hook, that hook may satisfy
 `install-deps` automatically. The underlying command contract is the
