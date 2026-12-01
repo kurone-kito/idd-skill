@@ -134,9 +134,9 @@ refuses a changed scope. Pass this session's persisted `{agent-id}`;
 omitting it makes the assertion fail closed for a session-qualified claim
 (issue `#5000`).
 `--apply` runs the claim assert, the location check, the `scope` check,
-the configured gate (**pre-push-validate**), a second claim assert, and
+the configured gate (**pre-push-validate**, or on win32
+**pre-push-validate-windows**; see step 2), a second claim assert, and
 the push, in that order, so do not run the gate or push a second time.
-On win32, see step 2.
 The helper runs the gate through `idd-local-admission` itself (directly
 on Windows, where admission is off), so do not wrap the call in
 admission or admit the gate again.
