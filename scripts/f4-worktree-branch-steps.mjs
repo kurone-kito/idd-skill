@@ -361,6 +361,19 @@ function moveModulesAndRemove(deps, issueNumber, primary, worktree, refusal) {
       detail: `the helper did not move the worktree modules/ directory: ${created.hold}`,
     };
   }
+  // The parents were just verified or created. Their identities are checked
+  // again right before the rename, so a parent replaced in between is refused
+  // before anything moves (#5434).
+  const parentsChanged = checkPreservationParents(
+    deps,
+    new Map(created.parents.map(({ path, identity }) => [path, identity])),
+  );
+  if (parentsChanged !== null) {
+    return {
+      kind: 'refused',
+      detail: `the helper did not move the worktree modules/ directory: ${parentsChanged}`,
+    };
+  }
   try {
     if (
       deps.lstat(plan.source) !== 'directory' ||
