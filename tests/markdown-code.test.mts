@@ -1407,14 +1407,18 @@ test('findMarkdownCodeRanges: many unresolved link-like prefixes stay linear eve
   // specifically exercising that hasPlausibleLinkOpener's own
   // paragraph-start search is bounded to the trailing scan window, not
   // the whole document, on every one of the 20000 calls this makes.
+  // The bound only has to separate linear growth from quadratic growth at this
+  // size. This input takes about 95 ms on an idle host, and the test runs beside
+  // the rest of the suite (#5440), so the limit is generous enough that host
+  // load alone does not fail it.
   const body = '[x]('.repeat(20000);
   const start = Date.now();
   const ranges = findMarkdownCodeRanges(body);
   const elapsedMs = Date.now() - start;
   assert.deepEqual(ranges, []);
   assert.ok(
-    elapsedMs < 2000,
-    `expected a bounded scan to stay well under 2s, took ${elapsedMs}ms`,
+    elapsedMs < 10_000,
+    `expected a bounded scan to stay well under 10s, took ${elapsedMs}ms`,
   );
 });
 
