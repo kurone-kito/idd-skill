@@ -771,9 +771,14 @@ private, the removal fails with `worktree-remove-refused`, and its detail names
 the path. If the rename fails, or the directory's identity changes, the run
 holds with `modules-move-held` and names the path. If the second removal fails,
 the helper restores the directory when its original path is free and the
-identity still matches the one recorded before the move. Otherwise it locks the
-worktree and holds. The moved directory holds the submodule's git
-data, including any unpushed commits, so keep it until those commits are pushed
+identity still matches the one recorded before the move. Otherwise it attempts
+to lock the worktree and holds, and the hold reports the result of the lock. A
+locked worktree stays locked until the operator unlocks it with
+`git worktree unlock <worktree path>`, after the moved data is accounted for.
+Git refuses to remove a locked worktree without `--force`, and the helper never
+passes `--force`, so a rerun does not clear the lock. The moved directory holds
+the submodule's git data, including any unpushed commits, so keep it until those
+commits are pushed
 or recorded elsewhere. To read it without changing it, use this form, where
 `<submodule name>` is the submodule's own directory inside the moved `modules`
 directory:
