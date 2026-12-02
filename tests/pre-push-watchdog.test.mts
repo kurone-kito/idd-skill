@@ -20,6 +20,11 @@ const makeTempDir = trackTempDirectories();
 // only `node -e` so that the test does not depend on a particular toolchain.
 const NODE = `"${process.execPath}"`;
 
+// A short window can expire before a freshly started `node -e` child prints its
+// first line when the host is busy, so these tests use a window that covers
+// startup under parallel load. Stall detection still happens, only later.
+const STARTUP_STALL_WINDOW_MS = 3_000;
+
 function sandbox(): string {
   return makeTempDir(join(tmpdir(), 'pre-push-watchdog-'));
 }
@@ -29,7 +34,7 @@ test('a child that prints once and then stays silent is ended and reported as st
   const result = await runWatchdog({
     command: `${NODE} -e "console.log('last-line-before-stall'); setInterval(() => {}, 1000)"`,
     cwd,
-    stallWindowMs: 200,
+    stallWindowMs: STARTUP_STALL_WINDOW_MS,
   });
   assert.equal(result.kind, 'stalled');
   assert.equal(result.stalled, true);
@@ -154,7 +159,7 @@ test('output after the last newline is reported as incomplete, not as the last l
   const result = await runWatchdog({
     command: `${NODE} -e "process.stdout.write('ready\\npartial'); setInterval(() => {}, 1000)"`,
     cwd: sandbox(),
-    stallWindowMs: 200,
+    stallWindowMs: STARTUP_STALL_WINDOW_MS,
   });
   assert.equal(result.kind, 'stalled');
   assert.equal(result.lastOutputLine, 'ready');
@@ -165,7 +170,7 @@ test('a line completed after a fragment is no longer reported as incomplete outp
   const result = await runWatchdog({
     command: `${NODE} -e "process.stdout.write('done\\n'); setInterval(() => {}, 1000)"`,
     cwd: sandbox(),
-    stallWindowMs: 200,
+    stallWindowMs: STARTUP_STALL_WINDOW_MS,
   });
   assert.equal(result.kind, 'stalled');
   assert.equal(result.lastOutputLine, 'done');
@@ -176,7 +181,7 @@ test('a multi-byte character split across chunks is decoded whole (#5413)', asyn
   const result = await runWatchdog({
     command: `${NODE} -e "process.stdout.write(Buffer.from([0xe2, 0x82])); setTimeout(() => { process.stdout.write(Buffer.from([0xac, 0x0a])); setInterval(() => {}, 1000); }, 100)"`,
     cwd: sandbox(),
-    stallWindowMs: 300,
+    stallWindowMs: STARTUP_STALL_WINDOW_MS,
   });
   assert.equal(result.kind, 'stalled');
   assert.equal(result.lastOutputLine, '€');
@@ -199,7 +204,7 @@ test('a stalled direct gate reaches the caller as a stall with no exit status (#
     command: `${NODE} -e "console.log('stuck-here'); setInterval(() => {}, 1000)"`,
     cwd: sandbox(),
     admission: false,
-    stallWindowMs: 300,
+    stallWindowMs: STARTUP_STALL_WINDOW_MS,
   });
   assert.equal(result.stalled, true);
   assert.equal(result.status, null);
