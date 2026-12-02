@@ -4914,7 +4914,7 @@ const RULE_CASES: readonly RuleCase[] = [
     name: 'a test part step that drops the isolate-state import',
     path: PNPM_BOUNDARY,
     mutation: {
-      from: 'pnpm exec node --test --import ./tests/isolate-state.mts $TEST_FILES',
+      from: 'pnpm exec node --test --test-concurrency=8 --import ./tests/isolate-state.mts $TEST_FILES',
       to: 'pnpm exec node --test $TEST_FILES',
     },
     expected: [{ includes: 'in exactly one step with if:' }],
