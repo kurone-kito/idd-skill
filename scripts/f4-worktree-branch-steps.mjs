@@ -352,6 +352,23 @@ function restoreOrLockModules(
   return { restored: false, detail: `${reason}; ${note}; ${lockNote}` };
 }
 /**
+ * True when the moved directory's real path lies strictly inside the verified
+ * preserve root. A parent replaced before the rename would put it elsewhere,
+ * and a path check before the rename cannot see that (#5434).
+ */
+function placedUnderPreserveRoot(deps, plan) {
+  const root = plan.parents[plan.parents.length - 1]?.path;
+  if (root === undefined) return false;
+  const rootReal = deps.realpath(root);
+  const destinationReal = deps.realpath(plan.destination);
+  return (
+    rootReal !== null &&
+    destinationReal !== null &&
+    destinationReal !== rootReal &&
+    isWithinRoot(rootReal, destinationReal)
+  );
+}
+/**
  * After `git worktree remove` is refused with the submodule fatal, move the
  * worktree-private `modules/` directory to a preserved location with a rename,
  * then remove the worktree once more without `--force` (#5434). The helper
@@ -389,19 +406,6 @@ function moveModulesAndRemove(deps, issueNumber, primary, worktree, refusal) {
       detail: `the helper did not move the worktree modules/ directory: ${created.hold}`,
     };
   }
-  // The parents were just verified or created. Their identities are checked
-  // again right before the rename, so a parent replaced in between is refused
-  // before anything moves (#5434).
-  const parentsChanged = checkPreservationParents(
-    deps,
-    new Map(created.parents.map(({ path, identity }) => [path, identity])),
-  );
-  if (parentsChanged !== null) {
-    return {
-      kind: 'refused',
-      detail: `the helper did not move the worktree modules/ directory: ${parentsChanged}`,
-    };
-  }
   try {
     if (
       deps.lstat(plan.source) !== 'directory' ||
@@ -420,6 +424,20 @@ function moveModulesAndRemove(deps, issueNumber, primary, worktree, refusal) {
       return {
         kind: 'refused',
         detail: `the helper did not move the worktree modules/ directory: ${plan.destination} is occupied before the rename; nothing was renamed`,
+      };
+    }
+    // The parents are checked again immediately before the rename, after the
+    // leaf check, so a parent replaced since the preparation refuses before
+    // anything moves (#5434). A path check narrows the window but cannot close
+    // it; the landing check after the rename covers what it cannot see.
+    const parentsNow = checkPreservationParents(
+      deps,
+      new Map(created.parents.map(({ path, identity }) => [path, identity])),
+    );
+    if (parentsNow !== null) {
+      return {
+        kind: 'refused',
+        detail: `the helper did not move the worktree modules/ directory: ${parentsNow}`,
       };
     }
     deps.rename(plan.source, plan.destination);
@@ -456,7 +474,8 @@ function moveModulesAndRemove(deps, issueNumber, primary, worktree, refusal) {
     landed =
       deps.lstat(plan.destination) === 'directory' &&
       deps.directoryIdentity(plan.destination) === plan.identity &&
-      deps.lstat(plan.source) === 'absent';
+      deps.lstat(plan.source) === 'absent' &&
+      placedUnderPreserveRoot(deps, plan);
   } catch {
     landed = false;
   }
@@ -487,6 +506,26 @@ function moveModulesAndRemove(deps, issueNumber, primary, worktree, refusal) {
         plan.source,
         plan.identity,
         `the moved directory could not be secured: ${error instanceof Error ? error.message : String(error)}`,
+      ).detail,
+    };
+  }
+  // The parents are checked again before the second removal, so a replaced
+  // parent restores the directory or holds before anything is removed (#5434).
+  const parentsBeforeRetry = checkPreservationParents(
+    deps,
+    new Map(created.parents.map(({ path, identity }) => [path, identity])),
+  );
+  if (parentsBeforeRetry !== null) {
+    return {
+      kind: 'held',
+      detail: restoreOrLockModules(
+        deps,
+        primary,
+        worktree,
+        plan.destination,
+        plan.source,
+        plan.identity,
+        parentsBeforeRetry,
       ).detail,
     };
   }
