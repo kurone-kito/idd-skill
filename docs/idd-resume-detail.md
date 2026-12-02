@@ -800,6 +800,16 @@ modules directory remains, and it was removable only after that directory was
 moved aside. That is why this passage moves the directory. Holding a refused
 deinit and never using `-f` are preventive; no observed incident yet.
 
+Known residual risk, accepted by the operator for issue `#5434` on 2026-12-02,
+with no observed incident yet: the helper checks the parent directories of the
+preserved root by path immediately before the rename and again before the
+second removal, and it checks that the moved directory's real path lies under
+the verified root after the rename. A path check cannot close the window
+between the check and the rename. A process running as the same user that
+replaces a parent in that window could place the moved directory elsewhere. The
+move is a rename and never deletes the data, so the operator checks the moved
+directory before deleting anything.
+
 For step 6, use the profile-selected `delete-remote-branch` helper with
 `BRANCH_NAME` and the verified `PR_HEAD_SHA_F3`. The removal helper makes
 this call in its apply run. If it does not complete after step 5 and
