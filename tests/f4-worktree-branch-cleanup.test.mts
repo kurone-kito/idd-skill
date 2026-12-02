@@ -1774,6 +1774,35 @@ test('a failed rename of the modules directory holds with the path, and nothing 
   );
 });
 
+test('a dry run reports an unsafe modules path as held, since apply would refuse the removal (#5434)', {
+  skip: process.platform === 'win32',
+}, () => {
+  const fx = makeFixture();
+  const { worktreeModules } = deinitializedSubmoduleInWorktree(fx);
+  const elsewhere = join(fx.root, 'elsewhere');
+  mkdirSync(elsewhere);
+  rmSync(worktreeModules, { recursive: true, force: true });
+  symlinkSync(elsewhere, worktreeModules);
+  const { report, calls } = runCleanup(fx, {
+    apply: false,
+    branchTip: tipOf(fx.worktree, BRANCH),
+  });
+  assert.equal(
+    report.reason,
+    'worktree-remove-refused',
+    JSON.stringify(report.steps),
+  );
+  const detail =
+    report.steps.find((step) => step.step === 'step-5')?.detail ?? '';
+  assert.ok(detail.includes('is not a real directory'), detail);
+  assert.ok(detail.includes('would refuse the removal'), detail);
+  assert.equal(existsSync(fx.worktree), true);
+  assert.equal(
+    calls.some((args) => args.includes('--force')),
+    false,
+  );
+});
+
 test('a dry run names the modules move and writes nothing (#5434)', () => {
   const fx = makeFixture();
   const { worktreeModules } = deinitializedSubmoduleInWorktree(fx);

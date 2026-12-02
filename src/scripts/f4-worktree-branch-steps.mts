@@ -389,6 +389,9 @@ interface ModulesPlan {
 type ModulesPlanResult =
   | { readonly kind: 'none' }
   | { readonly kind: 'hold'; readonly detail: string }
+  // The git directory could not be read, so whether a modules/ directory
+  // exists is unknown. A dry run notes this; apply refuses (#5434).
+  | { readonly kind: 'unreadable'; readonly detail: string }
   | ({ readonly kind: 'plan' } & ModulesPlan);
 
 /**
@@ -427,6 +430,10 @@ function planModulesMoveUnguarded(
     kind: 'hold',
     detail: `the helper did not move the worktree modules/ directory: ${detail}`,
   });
+  const unreadable = (detail: string): ModulesPlanResult => ({
+    kind: 'unreadable',
+    detail: `the helper did not move the worktree modules/ directory: ${detail}`,
+  });
   let gitDir: GitResult;
   try {
     gitDir = deps.git(
@@ -434,18 +441,20 @@ function planModulesMoveUnguarded(
       primary,
     );
   } catch (error) {
-    return hold(
+    return unreadable(
       `its git directory could not be read: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
   if (gitDir.status !== 0) {
-    return hold(`its git directory could not be read: ${gitDir.stderr.trim()}`);
+    return unreadable(
+      `its git directory could not be read: ${gitDir.stderr.trim()}`,
+    );
   }
   const gitDirPath = gitDir.stdout.trim();
   // An empty or relative answer would make the source a path relative to the
   // working directory, so it is treated as unreadable (#5434).
   if (gitDirPath === '' || !isAbsolute(gitDirPath)) {
-    return hold(
+    return unreadable(
       `its git directory could not be read: git printed ${JSON.stringify(gitDirPath)}`,
     );
   }
@@ -604,7 +613,9 @@ function moveModulesAndRemove(
       detail: 'no worktree modules/ directory was found to move',
     };
   }
-  if (plan.kind === 'hold') return { kind: 'refused', detail: plan.detail };
+  if (plan.kind === 'hold' || plan.kind === 'unreadable') {
+    return { kind: 'refused', detail: plan.detail };
+  }
   // The leaf stays absent until the rename (#5434). A rename onto an existing
   // directory fails on Windows, so only the parents are prepared here.
   let created: ReturnType<typeof createPreserveDestination>;
@@ -2259,13 +2270,31 @@ function runStep4And5(
   if (!apply) {
     // Read-only: names the modules/ move that a refused removal would need
     // (#5434). Nothing is written in a dry run.
-    const modulesNote = (() => {
-      if (!inspected.worktreePresent) return '';
-      const plan = planModulesMove(deps, input.issueNumber, primary, worktree);
-      if (plan.kind === 'none') return '';
-      if (plan.kind === 'hold') return `; ${plan.detail}`;
-      return `; if the removal is refused with the submodule fatal, the worktree modules/ directory would move to ${plan.destination}`;
-    })();
+    const modulesPlan = inspected.worktreePresent
+      ? planModulesMove(deps, input.issueNumber, primary, worktree)
+      : null;
+    // A modules/ directory that cannot be moved makes the apply run refuse the
+    // removal, so the dry run is not runnable either (#5434).
+    if (modulesPlan !== null && modulesPlan.kind === 'hold') {
+      const detail = `${modulesPlan.detail}; the apply run would refuse the removal`;
+      steps.push(
+        stepRecord('step-5', 'held', {
+          reason: 'worktree-remove-refused',
+          detail,
+        }),
+      );
+      return {
+        hold: { code: 'worktree-remove-refused', detail },
+        error: null,
+        at: 'step-5',
+      };
+    }
+    const modulesNote =
+      modulesPlan === null || modulesPlan.kind === 'none'
+        ? ''
+        : modulesPlan.kind === 'unreadable'
+          ? `; ${modulesPlan.detail}`
+          : `; if the removal is refused with the submodule fatal, the worktree modules/ directory would move to ${modulesPlan.destination}`;
     steps.push(
       stepRecord('step-5', 'would-run', {
         detail: inspected.worktreePresent
