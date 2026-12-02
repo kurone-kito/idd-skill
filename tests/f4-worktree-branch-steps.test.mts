@@ -512,7 +512,7 @@ test('the healthy apply path completes every step in order', () => {
 });
 
 test('a dry run mutates nothing and reports the steps it would run', () => {
-  const h = harness({ autoDelete: false });
+  const h = harness({ autoDelete: false, routes: healthyWithGitDir() });
   const report = runF4WorktreeBranchSteps(input({ apply: false }), h.deps);
   assert.equal(report.status, 'dry-run');
   assert.equal(report.mode, 'dry-run');
@@ -987,6 +987,7 @@ test('an unsafe node_modules directory holds before creating the destination', (
 test('a dry run reports the node_modules destination without creating or moving it', () => {
   const h = harness({
     statusResults: [ok('!! node_modules/\n')],
+    routes: healthyWithGitDir(),
   });
   const report = runF4WorktreeBranchSteps(input({ apply: false }), h.deps);
   assert.equal(report.status, 'dry-run');
@@ -2452,6 +2453,17 @@ const WORKTREE_GIT_DIR = '/repo/.git/worktrees/issue-worktree';
 const SUBMODULE_FATAL =
   'fatal: working trees containing submodules cannot be moved or removed';
 
+/** The healthy routes with a readable worktree git directory (#5434). */
+function healthyWithGitDir(): Route[] {
+  return [
+    ...healthyRoutes(),
+    {
+      match: (a) => a[0] === '-C' && a[2] === 'rev-parse',
+      result: ok(`${WORKTREE_GIT_DIR}\n`),
+    },
+  ];
+}
+
 /** Healthy routes up to the removal, then a refused submodule removal (#5225). */
 function submoduleRemovalRoutes(revParse: GitResult): Route[] {
   return [
@@ -2480,18 +2492,23 @@ function removeStepDetail(report: {
   );
 }
 
-test('a submodule refusal names the modules directory and the operator route, with no --force (#5225)', () => {
+test('a submodule refusal names the modules directory and the preserved root, with no --force and no §LWR route (#5225, #5434)', () => {
+  // The fake filesystem keeps a source path after a rename, so the post-move
+  // check cannot pass here. Marking the modules path unsafe stops the move
+  // before any rename, which is the refusal this test is about (#5434).
   const h = harness({
     routes: submoduleRemovalRoutes(ok(`${WORKTREE_GIT_DIR}\n`)),
+    directoryPrivacy: (path) =>
+      path.endsWith('modules') ? 'unsafe' : 'private',
   });
   const report = runF4WorktreeBranchSteps(input(), h.deps);
   assert.equal(report.reason, 'worktree-remove-refused');
   const detail = removeStepDetail(report);
-  assert.ok(detail.includes(`remains at ${WORKTREE_GIT_DIR}/modules`), detail);
-  assert.ok(
-    detail.includes('§LWR step 4 of docs/idd-resume-detail.md'),
-    detail,
-  );
+  // The F4 path moves the modules/ directory itself (#5434). A refusal names the
+  // path it could not move and the preserved root it would have used.
+  assert.ok(detail.includes(`${WORKTREE_GIT_DIR}/modules`), detail);
+  assert.ok(detail.includes('f4-preserved'), detail);
+  assert.equal(detail.includes('§LWR'), false, detail);
   assert.equal(
     h.gitCalls.some((c) => c.args.includes('--force')),
     false,

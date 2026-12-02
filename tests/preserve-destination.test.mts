@@ -1330,3 +1330,45 @@ test('windows: the shared read paths cannot reach the ACL writer', () => {
     }
   }
 });
+
+test('a leaf suffix separates a modules destination from the node_modules leaf of the same issue and second', {
+  skip: !POSIX,
+}, () => {
+  const fx = fresh();
+  const plain = inspectPreserveDestination(
+    depsFor(fx),
+    'f4-preserved',
+    ISSUE,
+    fx.primary,
+    [],
+  );
+  const suffixed = inspectPreserveDestination(
+    depsFor(fx),
+    'f4-preserved',
+    ISSUE,
+    fx.primary,
+    [],
+    '-git-modules',
+  );
+  assert.equal(plain.hold, null);
+  assert.equal(suffixed.hold, null);
+  assert.equal(plain.destination, destinationFor('f4-preserved', fx.stateRoot));
+  assert.equal(suffixed.destination, `${plain.destination}-git-modules`);
+  assert.notEqual(suffixed.destination, plain.destination);
+});
+
+test('a leaf suffix outside the fixed lowercase form is refused before any path is built', () => {
+  const fx = fresh();
+  for (const suffix of ['/../escape', '-Git', 'x y', '-git/modules']) {
+    const result = inspectPreserveDestination(
+      depsFor(fx),
+      'f4-preserved',
+      ISSUE,
+      fx.primary,
+      [],
+      suffix,
+    );
+    assert.equal(result.destination, '', suffix);
+    assert.match(result.hold ?? '', /is not allowed/u, suffix);
+  }
+});

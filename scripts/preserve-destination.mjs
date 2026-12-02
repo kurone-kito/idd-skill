@@ -261,12 +261,22 @@ export function inspectPreserveDestination(
   issueNumber,
   primary,
   records,
+  leafSuffix = '',
 ) {
   const refuse = (detail) => ({
     destination: '',
     parents: [],
     hold: detail,
   });
+  // The suffix separates destinations that share an issue and a timestamp
+  // (for example, a node_modules/ move and a worktree modules move in the same
+  // second). Only a fixed lowercase word is accepted, so it cannot change the
+  // path structure.
+  if (!/^(?:-[a-z]+)*$/.test(leafSuffix)) {
+    return refuse(
+      `destination suffix ${JSON.stringify(leafSuffix)} is not allowed`,
+    );
+  }
   // The issue number becomes a path component, so a value that is not a
   // positive integer at run time must not reach the path.
   if (!Number.isSafeInteger(issueNumber) || issueNumber < 1) {
@@ -329,7 +339,10 @@ export function inspectPreserveDestination(
   } catch {
     return refuse('the UTC destination timestamp is invalid');
   }
-  const destination = join(preserveDirectory, `${issueNumber}-${timestamp}`);
+  const destination = join(
+    preserveDirectory,
+    `${issueNumber}-${timestamp}${leafSuffix}`,
+  );
   if (deps.lstat(destination) !== 'absent') {
     return refuse(`destination already exists at ${destination}`);
   }
@@ -419,8 +432,13 @@ export function checkPreservationParents(deps, parents) {
  * it. On success the new directory's identity joins the recorded parents, so
  * the consumer's recheck covers it before each write.
  */
-// audit:ignore-dead-export: the worktree-remnant and B1-leftover modes of #4957's children call this; F4 renames a staged node_modules/ and does not create a destination
-export function createPreserveDestination(deps, destination, parents) {
+// audit:ignore-dead-export: the worktree-remnant and B1-leftover modes of #4957's children call this; the F4 modules move (#5434) calls it with createLeaf: false
+export function createPreserveDestination(
+  deps,
+  destination,
+  parents,
+  options = {},
+) {
   const refuse = (detail) => ({ parents, hold: detail });
   const changed = checkPreservationParents(
     deps,
@@ -491,6 +509,12 @@ export function createPreserveDestination(deps, destination, parents) {
     new Map(recorded.map(({ path, identity }) => [path, identity])),
   );
   if (finalChange !== null) return refuse(finalChange);
+  // A consumer that renames a directory onto the destination needs the leaf
+  // absent, because a rename onto an existing directory fails on Windows. In
+  // that mode only the parents are prepared (#5434).
+  if (options.createLeaf === false) {
+    return { parents: recorded, hold: null };
+  }
   try {
     deps.mkdir(destination, 0o700);
   } catch (error) {
