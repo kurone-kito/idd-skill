@@ -581,6 +581,27 @@ test('primary recovery refuses malformed local config before default-branch look
   }
 });
 
+test('primary recovery refuses a regular .github before the live default-branch lookup (#5406)', () => {
+  const root = mkdtempSync(join(tmpdir(), 'idd-lwr-github-file-'));
+  try {
+    writeFileSync(join(root, '.github'), 'a regular file, not a directory');
+    const configPath = join(root, '.github', 'idd', 'config.json');
+    assert.throws(
+      () =>
+        resolveDevelopmentBranchProduction(
+          { owner: 'owner', repo: 'repo' },
+          root,
+        ),
+      (error: unknown) =>
+        error instanceof Error &&
+        error.message.includes('could not read') &&
+        error.message.includes(configPath),
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('primary recovery rejects an owner/repo override for another local repository', () => {
   assert.throws(
     () =>

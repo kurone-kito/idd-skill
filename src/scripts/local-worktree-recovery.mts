@@ -105,7 +105,10 @@ import {
   markCliUsageError,
   runHelperCli,
 } from './helper-cli-runner.mts';
-import type { TrustedAutoDecideSnapshot } from './idd-config.mts';
+import {
+  isPolicyPathBlockedByAncestor,
+  type TrustedAutoDecideSnapshot,
+} from './idd-config.mts';
 import {
   type LocalWorktreeRecord,
   parseLocalWorktreeList,
@@ -8638,7 +8641,14 @@ function loadRecoveryIddConfig(repositoryRoot: string): unknown | null {
     }
     return parsed;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      // Windows reports ENOENT under a regular `.github`, so an absent policy
+      // is only one reading. A blocked path is an unreadable policy: fail closed.
+      if (!isPolicyPathBlockedByAncestor(configPath)) return null;
+      throw new Error(
+        `could not read ${configPath}: a non-directory or unreadable ancestor blocks the path`,
+      );
+    }
     throw new Error(
       `could not read ${configPath}: ${errorMessageForProduction(error)}`,
     );
