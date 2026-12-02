@@ -789,6 +789,12 @@ A forced removal is not an F4 route: it unregisters the path, so the proof dry
 run and this helper cannot finish afterward. The F4 session never runs
 `git worktree remove --force`.
 
+Observed 2026-11-15 on issue `#5225`: a populated submodule's worktree stayed
+refused after deinit, because git refuses the removal while the worktree's
+modules directory remains, and it was removable only after that directory was
+moved aside. That is why this passage moves the directory. Holding a refused
+deinit and never using `-f` are preventive; no observed incident yet.
+
 For step 6, use the profile-selected `delete-remote-branch` helper with
 `BRANCH_NAME` and the verified `PR_HEAD_SHA_F3`. The removal helper makes
 this call in its apply run. If it does not complete after step 5 and
