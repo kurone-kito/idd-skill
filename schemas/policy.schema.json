@@ -206,7 +206,7 @@
         "pre-push-validate-windows": {
           "type": "string",
           "minLength": 1,
-          "description": "Optional shell command that the gate runs on win32 instead of `pre-push-validate` once the gate follow-up lands. Until then the gate still runs `pre-push-validate`. Leave it out to keep the full validation on Windows."
+          "description": "Optional shell command that the gate runs on win32 instead of `pre-push-validate` when it is non-empty after trimming, does not start with `replace-me:`, and has no upper-case token written in double braces. Otherwise the gate runs `pre-push-validate`. Leave it out to keep the full validation on Windows."
         }
       },
       "description": "Shell command values for the four lifecycle steps, plus one optional Windows entry. The four required entries are required; the overview's Project commands rows reference these entries, so this object is the single source of the command text."
