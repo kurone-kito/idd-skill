@@ -876,9 +876,10 @@
     "post-fix-validate": "replace-me: the post-fix-validate command"
     // Default: omitted. Leaving this entry out keeps pre-push-validate on Windows.
     // Optional. On win32 the gate runs this entry instead of pre-push-validate
-    // when it holds a real command. Uncommenting it needs a comma after the
-    // post-fix-validate line above, and a real command in place of the
-    // placeholder.
+    // when it is non-empty after trimming, does not start with replace-me:, and
+    // has no upper-case token written in double braces. Uncommenting it needs a
+    // comma after the post-fix-validate line above, and a real command in place
+    // of the placeholder.
     // "pre-push-validate-windows": "replace-me: the pre-push-validate-windows command"
   }
 }
