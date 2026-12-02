@@ -404,6 +404,25 @@ function planModulesMove(
   primary: string,
   worktree: string,
 ): ModulesPlanResult {
+  // Every read in the planner is inside this guard, so an unreadable or
+  // replaced path is a named hold, never an exception out of the cleanup
+  // (#5434).
+  try {
+    return planModulesMoveUnguarded(deps, issueNumber, primary, worktree);
+  } catch (error) {
+    return {
+      kind: 'hold',
+      detail: `the helper did not move the worktree modules/ directory: a read failed: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+}
+
+function planModulesMoveUnguarded(
+  deps: F4WorktreeBranchDeps,
+  issueNumber: number,
+  primary: string,
+  worktree: string,
+): ModulesPlanResult {
   const hold = (detail: string): ModulesPlanResult => ({
     kind: 'hold',
     detail: `the helper did not move the worktree modules/ directory: ${detail}`,
@@ -588,12 +607,19 @@ function moveModulesAndRemove(
   if (plan.kind === 'hold') return { kind: 'refused', detail: plan.detail };
   // The leaf stays absent until the rename (#5434). A rename onto an existing
   // directory fails on Windows, so only the parents are prepared here.
-  const created = createPreserveDestination(
-    deps,
-    plan.destination,
-    plan.parents,
-    { createLeaf: false },
-  );
+  let created: ReturnType<typeof createPreserveDestination>;
+  try {
+    created = createPreserveDestination(deps, plan.destination, plan.parents, {
+      createLeaf: false,
+    });
+  } catch (error) {
+    // A parent this call created stays in place, empty and owned by the user,
+    // and nothing has been renamed (#5434).
+    return {
+      kind: 'refused',
+      detail: `the helper did not move the worktree modules/ directory: the destination check failed: ${error instanceof Error ? error.message : String(error)}; any parent it created stays in place, empty`,
+    };
+  }
   if (created.hold !== null) {
     return {
       kind: 'refused',
@@ -623,6 +649,14 @@ function moveModulesAndRemove(
       return {
         kind: 'held',
         detail: `the helper did not move the worktree modules/ directory: ${plan.source} changed after inspection; nothing was renamed`,
+      };
+    }
+    // The leaf is rechecked immediately before the rename. If something now
+    // occupies it, nothing is renamed and the run refuses (#5434).
+    if (deps.lstat(plan.destination) !== 'absent') {
+      return {
+        kind: 'refused',
+        detail: `the helper did not move the worktree modules/ directory: ${plan.destination} is occupied before the rename; nothing was renamed`,
       };
     }
     deps.rename(plan.source, plan.destination);
