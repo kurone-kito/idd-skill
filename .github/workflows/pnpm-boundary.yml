@@ -436,7 +436,7 @@ jobs:
         if: ${{ startsWith(matrix.shard, 'test-') }}
         env:
           TEST_FILES: ${{ matrix.test-files }}
-        run: pnpm exec node --test --test-concurrency=8 --import ./tests/isolate-state.mts $TEST_FILES
+        run: pnpm exec node --test --import ./tests/isolate-state.mts $TEST_FILES
       - name: Check distributable pnpm boundary
         if: ${{ matrix.shard == 'distribution' }}
         run: ${{ inputs.boundary-command || 'node scripts/check-pnpm-boundary.mjs' }}

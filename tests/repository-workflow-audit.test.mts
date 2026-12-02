@@ -4914,7 +4914,7 @@ const RULE_CASES: readonly RuleCase[] = [
     name: 'a test part step that drops the isolate-state import',
     path: PNPM_BOUNDARY,
     mutation: {
-      from: 'pnpm exec node --test --test-concurrency=8 --import ./tests/isolate-state.mts $TEST_FILES',
+      from: 'pnpm exec node --test --import ./tests/isolate-state.mts $TEST_FILES',
       to: 'pnpm exec node --test $TEST_FILES',
     },
     expected: [{ includes: 'in exactly one step with if:' }],
@@ -6662,8 +6662,12 @@ test('the test part step runs the same command as the test:scripts script', () =
     (step) => typeof step.run === 'string' && step.run.includes('--test'),
   );
   assert.equal(steps.length, 1);
+  // The concurrency cap is host tuning for this repository's own local runs
+  // (#5440). CI test parts keep the runner default, so the step omits it.
   assert.equal(
     steps[0].run,
-    `pnpm exec ${String(script).replace('tests/*.test.mts', '$TEST_FILES')}`,
+    `pnpm exec ${String(script)
+      .replace(/ --test-concurrency=\d+/, '')
+      .replace('tests/*.test.mts', '$TEST_FILES')}`,
   );
 });

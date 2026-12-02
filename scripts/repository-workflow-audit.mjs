@@ -1750,7 +1750,7 @@ const PNPM_BOUNDARY_TEST_PART_ENV = {
 // package.json's `test:scripts` with its glob replaced by the part's files.
 // The list reaches the shell through TEST_FILES, never through the script.
 const PNPM_BOUNDARY_TEST_PART_RUN =
-  'pnpm exec node --test --test-concurrency=8 --import ./tests/isolate-state.mts $TEST_FILES';
+  'pnpm exec node --test --import ./tests/isolate-state.mts $TEST_FILES';
 const PNPM_BOUNDARY_TEST_FILE_PATTERN =
   /^tests\/[A-Za-z0-9][\w.-]*\.test\.mts$/;
 // The repository test that fails when any other test file is listed in no part.
