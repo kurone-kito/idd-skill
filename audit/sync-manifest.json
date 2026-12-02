@@ -329,7 +329,7 @@
         ".github/instructions/idd-overview-appendix.instructions.md",
         ".github/instructions/idd-overview-core.instructions.md"
       ],
-      "limitBytes": 29000
+      "limitBytes": 29300
     },
     {
       "id": "bundle-discovery-phase",
@@ -521,9 +521,9 @@
       },
       {
         "bundle": "bundle-core",
-        "limitBytes": 29000,
+        "limitBytes": 29300,
         "issue": 4674,
-        "reason": "Maintainer approved in issue #4674 comment 6394597936 on 2026-10-25 after E12 step 1: bundle-core measures 26,512 bytes. The 29,000-byte limit gives 2,488 bytes (9.38%) headroom over measured need and 91.42% utilization, replacing the #3840 approval at 26,500."
+        "reason": "Maintainer approved in issue #4674 comment 6394597936 on 2026-10-25 after E12 step 1: bundle-core measures 26,512 bytes. The 29,000-byte limit gives 2,488 bytes (9.38%) headroom over measured need and 91.42% utilization, replacing the #3840 approval at 26,500. The operator approved a further raise on 2026-12-02 under issue #5427 (option A): the overview now names the win32 pre-push command in its Full-profile validation paragraph. Before that note, bundle-core measured 97.92% of 29,000 bytes; the note alone would have taken it above the 98% enforcement ceiling. The limit rises to 29,300 bytes, where the audit measures 97.09% utilization, and the 98% ceiling of 28,714 bytes stays clear of the measured size."
       },
       {
         "bundle": "bundle-review-fix-phase",

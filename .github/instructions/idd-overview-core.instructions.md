@@ -325,8 +325,9 @@ blank/absent `testCommand` is unset. Route each full `commands.<gate>`
 value intact in one profile-selected
 `idd-local-admission -- <shell> -c <string>` call: `fix-validate`
 (B3/C5, E9, D1 conflict fix, code-caused recovery), D2
-`pre-push-validate`, E12/Esync `post-fix-validate`. Admit it separately
-after each listed command at B3/C5, D2, and E12; skip if included.
+`pre-push-validate` (win32: `pre-push-validate-windows` when usable),
+E12/Esync `post-fix-validate`. Admit it separately after each listed
+command at B3/C5, D2, and E12; skip if included.
 
 With helper runtime, use only it. Otherwise `enabled: false` runs directly;
 use the [helper-free fallback](../../docs/idd-helper-scripts.md#helper-free-fallback)
