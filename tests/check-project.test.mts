@@ -521,7 +521,7 @@ test('the package scripts wire check, lint:minimum, and lint to the canonical ru
   }
   assert.equal(
     scripts['test:scripts'],
-    'node --test --import ./tests/isolate-state.mts tests/*.test.mts',
+    'node --test --test-concurrency=8 --import ./tests/isolate-state.mts tests/*.test.mts',
   );
 });
 

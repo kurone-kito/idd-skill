@@ -825,7 +825,7 @@ test('SIGINT and SIGTERM sent to the packaged bin stop its owned process tree', 
       while (
         (readCalls(logPath).length === 0 ||
           !existsSync(`${heartbeatPath}.pid`) ||
-          !existsSync(heartbeatPath)) &&
+          !existsSync(`${heartbeatPath}.ready`)) &&
         performance.now() - start < 3_000
       ) {
         await new Promise((resolve) => setTimeout(resolve, 20));

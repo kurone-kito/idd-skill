@@ -218,9 +218,10 @@ function passingIds<K>(
 //
 // Populates shape1PassedEntryPaths for the static-scan test below. node:test
 // runs the test() calls declared in one file sequentially, in declaration
-// order, by default (no --test-concurrency configured anywhere in this
-// repository's test invocations) -- the static-scan test depends on this
-// ordering and is declared after both this test and shape 3's below.
+// order, by default. The test-file cap in package.json's test:scripts (#5440)
+// runs whole files in parallel and does not change the order inside a file, so
+// the static-scan test still depends on this ordering. It is declared after
+// both this test and shape 3's below.
 // ---------------------------------------------------------------------------
 
 let shape1PassedEntryPaths: Set<string> | undefined;
