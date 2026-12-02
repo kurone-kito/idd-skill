@@ -532,11 +532,12 @@ export function checkPreservationParents(
  * it. On success the new directory's identity joins the recorded parents, so
  * the consumer's recheck covers it before each write.
  */
-// audit:ignore-dead-export: the worktree-remnant and B1-leftover modes of #4957's children call this; F4 renames a staged node_modules/ and does not create a destination
+// audit:ignore-dead-export: the worktree-remnant and B1-leftover modes of #4957's children call this; the F4 modules move (#5434) calls it with createLeaf: false
 export function createPreserveDestination(
   deps: PreserveGuardDeps,
   destination: string,
   parents: readonly PreservationParent[],
+  options: { readonly createLeaf?: boolean } = {},
 ): {
   readonly parents: readonly PreservationParent[];
   readonly hold: string | null;
@@ -612,6 +613,12 @@ export function createPreserveDestination(
     new Map(recorded.map(({ path, identity }) => [path, identity])),
   );
   if (finalChange !== null) return refuse(finalChange);
+  // A consumer that renames a directory onto the destination needs the leaf
+  // absent, because a rename onto an existing directory fails on Windows. In
+  // that mode only the parents are prepared (#5434).
+  if (options.createLeaf === false) {
+    return { parents: recorded, hold: null };
+  }
 
   try {
     deps.mkdir(destination, 0o700);

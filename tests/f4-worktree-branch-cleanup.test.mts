@@ -212,6 +212,8 @@ interface RunOptions {
   readonly worktreeRemoveError?: boolean;
   /** Fails only the second `git worktree remove` (#5434). */
   readonly secondRemoveError?: boolean;
+  /** Fails the rename of the worktree modules/ directory (#5434). */
+  readonly modulesRenameError?: string;
   readonly claims?: readonly SpawnedResult[];
   readonly cleanupMode?: 'merged-pr' | 'released-claim';
   readonly attest?: boolean;
@@ -265,6 +267,16 @@ function runCleanup(
       ) {
         const error = new Error(options.renameError) as NodeJS.ErrnoException;
         error.code = options.renameError;
+        throw error;
+      }
+      if (
+        options.modulesRenameError !== undefined &&
+        destination.endsWith('-git-modules')
+      ) {
+        const error = new Error(
+          options.modulesRenameError,
+        ) as NodeJS.ErrnoException;
+        error.code = options.modulesRenameError;
         throw error;
       }
       options.beforeRename?.(source, destination);
@@ -1693,11 +1705,20 @@ test('a deinitialized submodule modules directory moves to the preserved root, a
     existsSync(join(worktreeModules, 'vendor', 'lib', 'HEAD')),
     true,
   );
+  // The destination leaf must be absent when the rename runs: a rename onto an
+  // existing directory fails on Windows (#5434).
+  const leafPresentAtRename: boolean[] = [];
   const { report, calls } = runCleanup(fx, {
     apply: true,
     branchTip: tipOf(fx.worktree, BRANCH),
+    beforeRename: (_source, destination) => {
+      if (destination.endsWith('-git-modules')) {
+        leafPresentAtRename.push(existsSync(destination));
+      }
+    },
   });
   assert.equal(report.status, 'complete', JSON.stringify(report.steps));
+  assert.deepEqual(leafPresentAtRename, [false]);
   const leaf = modulesPreservedPath(fx);
   assert.equal(
     existsSync(join(leaf, 'vendor', 'lib', 'HEAD')),
@@ -1719,6 +1740,37 @@ test('a deinitialized submodule modules directory moves to the preserved root, a
   assert.ok(
     detail.includes(`the worktree modules/ directory was preserved at ${leaf}`),
     detail,
+  );
+});
+
+test('a failed rename of the modules directory holds with the path, and nothing is removed (#5434)', () => {
+  const fx = makeFixture();
+  const { worktreeModules } = deinitializedSubmoduleInWorktree(fx);
+  const { report, calls } = runCleanup(fx, {
+    apply: true,
+    branchTip: tipOf(fx.worktree, BRANCH),
+    modulesRenameError: 'EXDEV',
+  });
+  assert.equal(
+    report.reason,
+    'modules-move-held',
+    JSON.stringify(report.steps),
+  );
+  const detail =
+    report.steps.find((step) => step.reason === 'modules-move-held')?.detail ??
+    '';
+  assert.ok(detail.includes(worktreeModules), detail);
+  assert.ok(detail.includes('f4-preserved'), detail);
+  assert.equal(
+    existsSync(join(worktreeModules, 'vendor', 'lib', 'HEAD')),
+    true,
+    'the source stays where it was',
+  );
+  assert.equal(existsSync(modulesPreservedPath(fx)), false);
+  assert.equal(existsSync(fx.worktree), true);
+  assert.equal(
+    calls.some((args) => args.includes('--force')),
+    false,
   );
 });
 
