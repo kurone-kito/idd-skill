@@ -1407,18 +1407,28 @@ test('findMarkdownCodeRanges: many unresolved link-like prefixes stay linear eve
   // specifically exercising that hasPlausibleLinkOpener's own
   // paragraph-start search is bounded to the trailing scan window, not
   // the whole document, on every one of the 20000 calls this makes.
-  // The bound only has to separate linear growth from quadratic growth at this
-  // size. This input takes about 95 ms on an idle host, and the test runs beside
-  // the rest of the suite (#5440), so the limit is generous enough that host
-  // load alone does not fail it.
+  // Linear growth should make a 4x larger input about 4x slower, and a
+  // quadratic scan about 16x slower. Both sizes are measured in this process,
+  // each as the median of five runs, so host load moves both measurements
+  // alike, and a threshold of 8 separates the two growth rates (#5440).
+  const medianMs = (input: string): number => {
+    const samples: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      const start = performance.now();
+      findMarkdownCodeRanges(input);
+      samples.push(performance.now() - start);
+    }
+    samples.sort((a, b) => a - b);
+    return samples[2];
+  };
+  const smallMs = medianMs('[x]('.repeat(5000));
   const body = '[x]('.repeat(20000);
-  const start = Date.now();
-  const ranges = findMarkdownCodeRanges(body);
-  const elapsedMs = Date.now() - start;
-  assert.deepEqual(ranges, []);
+  const largeMs = medianMs(body);
+  assert.deepEqual(findMarkdownCodeRanges(body), []);
+  const ratio = largeMs / Math.max(smallMs, 1);
   assert.ok(
-    elapsedMs < 10_000,
-    `expected a bounded scan to stay well under 10s, took ${elapsedMs}ms`,
+    ratio < 8,
+    `expected about 4x growth for a 4x input, measured ${ratio.toFixed(2)}x (${smallMs.toFixed(1)}ms -> ${largeMs.toFixed(1)}ms)`,
   );
 });
 
