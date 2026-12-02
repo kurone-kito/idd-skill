@@ -320,8 +320,10 @@ blank/absent `testCommand` is unset. Route each full `commands.<gate>`
 value intact in one profile-selected
 `idd-local-admission -- <shell> -c <string>` call: `fix-validate`
 (B3/C5, E9, D1 conflict fix, code-caused recovery), D2
-`pre-push-validate`, E12/Esync `post-fix-validate`. Admit it separately
-after each listed command at B3/C5, D2, and E12; skip if included.
+`pre-push-validate` (win32: `pre-push-validate-windows` when non-empty
+and not a placeholder), E12/Esync `post-fix-validate`. Admit it
+separately after each listed command at B3/C5, D2, and E12; skip if
+included.
 
 With helper runtime, use only it. Otherwise `enabled: false` runs directly;
 use the [helper-free fallback](../../docs/idd-helper-scripts.md#helper-free-fallback)
@@ -333,9 +335,9 @@ Report; never rerun, push manually, or mark pass/flaky. Bare `69`/`75` is
 command status. Skip `#1391` flakiness reruns and Discover incomplete-result
 retries.
 
-If `pre-push-validate` lint fails, run `fix-validate`, then rerun
-`pre-push-validate`. Inspect, stage, and commit `fix-validate` or
-`post-fix-validate` formatter output before push.
+If the D2 gate's lint fails, run `fix-validate`, then rerun that gate.
+Inspect, stage, and commit `fix-validate` or `post-fix-validate`
+formatter output before push.
 
 `install-deps` must not add tracked changes.
 
