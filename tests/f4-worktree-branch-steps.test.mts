@@ -512,7 +512,7 @@ test('the healthy apply path completes every step in order', () => {
 });
 
 test('a dry run mutates nothing and reports the steps it would run', () => {
-  const h = harness({ autoDelete: false });
+  const h = harness({ autoDelete: false, routes: healthyWithGitDir() });
   const report = runF4WorktreeBranchSteps(input({ apply: false }), h.deps);
   assert.equal(report.status, 'dry-run');
   assert.equal(report.mode, 'dry-run');
@@ -987,6 +987,7 @@ test('an unsafe node_modules directory holds before creating the destination', (
 test('a dry run reports the node_modules destination without creating or moving it', () => {
   const h = harness({
     statusResults: [ok('!! node_modules/\n')],
+    routes: healthyWithGitDir(),
   });
   const report = runF4WorktreeBranchSteps(input({ apply: false }), h.deps);
   assert.equal(report.status, 'dry-run');
@@ -2451,6 +2452,17 @@ test('the path helpers keep the walk inside the root', () => {
 const WORKTREE_GIT_DIR = '/repo/.git/worktrees/issue-worktree';
 const SUBMODULE_FATAL =
   'fatal: working trees containing submodules cannot be moved or removed';
+
+/** The healthy routes with a readable worktree git directory (#5434). */
+function healthyWithGitDir(): Route[] {
+  return [
+    ...healthyRoutes(),
+    {
+      match: (a) => a[0] === '-C' && a[2] === 'rev-parse',
+      result: ok(`${WORKTREE_GIT_DIR}\n`),
+    },
+  ];
+}
 
 /** Healthy routes up to the removal, then a refused submodule removal (#5225). */
 function submoduleRemovalRoutes(revParse: GitResult): Route[] {

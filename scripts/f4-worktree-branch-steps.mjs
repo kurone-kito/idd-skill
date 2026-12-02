@@ -1814,8 +1814,13 @@ function runStep4And5(
       : null;
     // A modules/ directory that cannot be moved makes the apply run refuse the
     // removal, so the dry run is not runnable either (#5434).
-    if (modulesPlan !== null && modulesPlan.kind === 'hold') {
-      const detail = `${modulesPlan.detail}; the apply run would refuse the removal`;
+    // An unreadable git directory leaves open whether a modules/ directory
+    // exists, so the dry run does not report the step as runnable either (#5434).
+    if (
+      modulesPlan !== null &&
+      (modulesPlan.kind === 'hold' || modulesPlan.kind === 'unreadable')
+    ) {
+      const detail = `${modulesPlan.detail}; the apply run would refuse the removal if git refuses it`;
       steps.push(
         stepRecord('step-5', 'held', {
           reason: 'worktree-remove-refused',
@@ -1831,9 +1836,7 @@ function runStep4And5(
     const modulesNote =
       modulesPlan === null || modulesPlan.kind === 'none'
         ? ''
-        : modulesPlan.kind === 'unreadable'
-          ? `; ${modulesPlan.detail}`
-          : `; if the removal is refused with the submodule fatal, the worktree modules/ directory would move to ${modulesPlan.destination}`;
+        : `; if the removal is refused with the submodule fatal, the worktree modules/ directory would move to ${modulesPlan.destination}`;
     steps.push(
       stepRecord('step-5', 'would-run', {
         detail: inspected.worktreePresent
