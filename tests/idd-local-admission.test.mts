@@ -701,7 +701,9 @@ test('a repository without a policy file uses the defaults and never calls the l
   });
   assert.equal(status, 0);
   assert.equal(calls, 0);
-  assert.equal(existsSync(join(h.state, LOCK_RELATIVE)), true);
+  // The lock exists only where admission takes it (#5444). On win32, and on a
+  // POSIX host without flock(1), runFlockAdmission runs the command directly.
+  assert.equal(existsSync(join(h.state, LOCK_RELATIVE)), REAL_LOCK);
 });
 
 test('a caller with no .git ancestor uses the defaults without the loader', async () => {
