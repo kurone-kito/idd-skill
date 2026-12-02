@@ -19,7 +19,7 @@
 // {@link F4WorktreeBranchDeps}, so the flow runs against fakes in tests. The
 // production wiring lives in f4-worktree-branch-cleanup.mts.
 
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import type { RemoteBranchDeleteVerdict } from './delete-remote-branch.mts';
 import type { Reason } from './f4-head-proof-verdict.mts';
 import {
@@ -28,6 +28,7 @@ import {
 } from './local-worktree-occupancy.mts';
 import {
   checkPreservationParents,
+  createPreserveDestination,
   type DirectoryPrivacy,
   inspectPreserveDestination,
   isWithinRoot,
@@ -109,6 +110,7 @@ export type HoldCode =
   | 'branch-tip-mismatch'
   | 'local-branch-unmerged-commits'
   | 'worktree-remove-refused'
+  | 'modules-move-held'
   | 'worktree-holder'
   | 'worktree-unknown'
   | 'delete-setting-unreadable'
@@ -317,6 +319,8 @@ export const NEXT_ACTIONS: Readonly<
     'Hold. The primary worktree update failed for a reason this helper does not classify. Nothing was removed. The operator inspects the primary worktree. Do not reset or stash.',
   'inconsistent-worktree-state':
     'Hold. The worktree path, its git registration, and the claim branch disagree, or git could not read them. Nothing was removed. The operator checks git worktree list and the claim.',
+  'modules-move-held':
+    'Hold. The worktree modules/ directory may already be at its preserved destination, or back at its original path, and the worktree may still be registered. The helper did not finish the removal. Keep any moved data, and do not delete it. The operator checks the destination and the detail, then reruns the helper.',
   'dirty-worktree':
     'Hold. The worktree holds untracked, modified, or ignored files. Nothing was removed. The helper moves only a lone ignored node_modules/ directory; when the detail says it did not move node_modules/, the F4 session preserves that directory by hand too. Preserve all other content outside the worktree, including reproducible configured-command output, then rerun.',
   'submodule-worktree':
@@ -368,6 +372,432 @@ interface Hold {
 /** The fatal `git worktree remove` prints for a populated submodule (#5225). */
 const SUBMODULE_REMOVAL_FATAL =
   'working trees containing submodules cannot be moved or removed';
+
+/**
+ * The leaf suffix that keeps a worktree `modules/` move apart from a
+ * `node_modules/` move of the same issue and second (#5434).
+ */
+const MODULES_LEAF_SUFFIX = '-git-modules';
+
+interface ModulesPlan {
+  readonly source: string;
+  readonly identity: string;
+  readonly destination: string;
+  readonly parents: readonly PreservationParent[];
+}
+
+type ModulesPlanResult =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'hold'; readonly detail: string }
+  // The git directory could not be read, so whether a modules/ directory
+  // exists is unknown. A dry run notes this; apply refuses (#5434).
+  | { readonly kind: 'unreadable'; readonly detail: string }
+  | ({ readonly kind: 'plan' } & ModulesPlan);
+
+/**
+ * Read-only plan for the worktree-private `modules` directory of a
+ * deinitialized submodule: `<worktree git dir>/modules` (#5434). Nothing is
+ * written. `none` means the directory is absent, `hold` names why a move would
+ * not be safe, and `plan` carries the verified source, its identity, and the
+ * destination.
+ */
+function planModulesMove(
+  deps: F4WorktreeBranchDeps,
+  issueNumber: number,
+  primary: string,
+  worktree: string,
+): ModulesPlanResult {
+  // Every read in the planner is inside this guard, so an unreadable or
+  // replaced path is a named hold, never an exception out of the cleanup
+  // (#5434).
+  try {
+    return planModulesMoveUnguarded(deps, issueNumber, primary, worktree);
+  } catch (error) {
+    return {
+      kind: 'hold',
+      detail: `the helper did not move the worktree modules/ directory: a read failed: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+}
+
+function planModulesMoveUnguarded(
+  deps: F4WorktreeBranchDeps,
+  issueNumber: number,
+  primary: string,
+  worktree: string,
+): ModulesPlanResult {
+  const hold = (detail: string): ModulesPlanResult => ({
+    kind: 'hold',
+    detail: `the helper did not move the worktree modules/ directory: ${detail}`,
+  });
+  const unreadable = (detail: string): ModulesPlanResult => ({
+    kind: 'unreadable',
+    detail: `the helper did not move the worktree modules/ directory: ${detail}`,
+  });
+  let gitDir: GitResult;
+  try {
+    gitDir = deps.git(
+      ['-C', worktree, 'rev-parse', '--absolute-git-dir'],
+      primary,
+    );
+  } catch (error) {
+    return unreadable(
+      `its git directory could not be read: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  if (gitDir.status !== 0) {
+    return unreadable(
+      `its git directory could not be read: ${gitDir.stderr.trim()}`,
+    );
+  }
+  const gitDirPath = gitDir.stdout.trim();
+  // An empty or relative answer would make the source a path relative to the
+  // working directory, so it is treated as unreadable (#5434).
+  if (gitDirPath === '' || !isAbsolute(gitDirPath)) {
+    return unreadable(
+      `its git directory could not be read: git printed ${JSON.stringify(gitDirPath)}`,
+    );
+  }
+  const source = join(gitDirPath, 'modules');
+  let kind: LstatKind;
+  try {
+    kind = deps.lstat(source);
+  } catch (error) {
+    return hold(
+      `${source} could not be inspected: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  if (kind === 'absent') return { kind: 'none' };
+  if (kind !== 'directory') return hold(`${source} is not a real directory`);
+  // A read that throws is an unsafe move, not an exception out of the cleanup
+  // (#5434). The identity is read here, before any write.
+  let identity: string | null;
+  try {
+    identity = deps.directoryIdentity(source);
+  } catch (error) {
+    return hold(
+      `the directory identity of ${source} could not be read: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  if (identity === null) {
+    return hold(`the directory identity of ${source} could not be verified`);
+  }
+  try {
+    if (deps.inspectDirectoryPrivacy(source) === 'unsafe') {
+      return hold(`${source} is not owned and private`);
+    }
+  } catch {
+    return hold(`${source} could not be checked for ownership and privacy`);
+  }
+  const listing = deps.git(['worktree', 'list', '--porcelain', '-z'], primary);
+  if (listing.status !== 0) {
+    return hold('git worktree list could not be read');
+  }
+  let records: LocalWorktreeRecord[];
+  try {
+    records = parseLocalWorktreeList(listing.stdout);
+  } catch (error) {
+    return hold(
+      `the worktree list is malformed: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  const sourceReal = deps.realpath(source) ?? resolve(source);
+  const inside = records.find((entry) =>
+    isWithinRoot(sourceReal, deps.realpath(entry.path) ?? resolve(entry.path)),
+  );
+  if (inside !== undefined) {
+    return hold(
+      `registered worktree ${inside.path} lies at or inside ${source}`,
+    );
+  }
+  const destination = inspectPreserveDestination(
+    deps,
+    'f4-preserved',
+    issueNumber,
+    primary,
+    records,
+    MODULES_LEAF_SUFFIX,
+  );
+  if (destination.hold !== null) return hold(destination.hold);
+  return {
+    kind: 'plan',
+    source,
+    identity,
+    destination: destination.destination,
+    parents: destination.parents,
+  };
+}
+
+/**
+ * Restore a moved `modules/` directory to its original path when that path is
+ * free and the identity still matches. Otherwise lock the worktree so that a
+ * later cleanup cannot remove the recovery state (#5434). Never copies, never
+ * deletes.
+ */
+function restoreOrLockModules(
+  deps: F4WorktreeBranchDeps,
+  primary: string,
+  worktree: string,
+  moved: string,
+  source: string,
+  identity: string,
+  reason: string,
+): { readonly restored: boolean; readonly detail: string } {
+  let restored = false;
+  let note: string;
+  try {
+    if (
+      deps.lstat(moved) === 'directory' &&
+      deps.directoryIdentity(moved) === identity &&
+      deps.lstat(source) === 'absent'
+    ) {
+      deps.rename(moved, source);
+      restored =
+        deps.lstat(source) === 'directory' &&
+        deps.directoryIdentity(source) === identity &&
+        deps.lstat(moved) === 'absent';
+      note = restored
+        ? `the modules/ directory was restored to ${source}`
+        : `the modules/ directory was moved back to ${source}, but that could not be verified`;
+    } else {
+      note = `the modules/ directory remains at ${moved}, because its original path is not free or its identity no longer matches`;
+    }
+  } catch (error) {
+    note = `automatic restoration failed (${error instanceof Error ? error.message : String(error)}); the directory remains at ${moved}`;
+  }
+  if (restored) return { restored: true, detail: `${reason}; ${note}` };
+  let lock: GitResult | null = null;
+  try {
+    lock = deps.git(
+      [
+        'worktree',
+        'lock',
+        '--reason',
+        `F4 modules recovery required for worktree ${worktree}`,
+        worktree,
+      ],
+      primary,
+    );
+  } catch {
+    lock = null;
+  }
+  const lockNote =
+    lock !== null && lock.status === 0
+      ? 'the worktree was locked to keep the recovery state'
+      : `the helper could not lock the worktree${lock === null ? '' : `: ${lock.stderr.trim()}`}`;
+  return { restored: false, detail: `${reason}; ${note}; ${lockNote}` };
+}
+
+/**
+ * True when the moved directory's real path lies strictly inside the verified
+ * preserve root. A parent replaced before the rename would put it elsewhere,
+ * and a path check before the rename cannot see that (#5434).
+ */
+function placedUnderPreserveRoot(
+  deps: F4WorktreeBranchDeps,
+  plan: ModulesPlan,
+): boolean {
+  const root = plan.parents[plan.parents.length - 1]?.path;
+  if (root === undefined) return false;
+  const rootReal = deps.realpath(root);
+  const destinationReal = deps.realpath(plan.destination);
+  return (
+    rootReal !== null &&
+    destinationReal !== null &&
+    destinationReal !== rootReal &&
+    isWithinRoot(rootReal, destinationReal)
+  );
+}
+
+type ModulesMoveOutcome =
+  | { readonly kind: 'removed'; readonly destination: string }
+  | { readonly kind: 'refused'; readonly detail: string }
+  | { readonly kind: 'held'; readonly detail: string };
+
+/**
+ * After `git worktree remove` is refused with the submodule fatal, move the
+ * worktree-private `modules/` directory to a preserved location with a rename,
+ * then remove the worktree once more without `--force` (#5434). The helper
+ * never copies, never deletes, and never touches `.git/modules`.
+ */
+function moveModulesAndRemove(
+  deps: F4WorktreeBranchDeps,
+  issueNumber: number,
+  primary: string,
+  worktree: string,
+  refusal: string,
+): ModulesMoveOutcome {
+  const plan = planModulesMove(deps, issueNumber, primary, worktree);
+  if (plan.kind === 'none') {
+    return {
+      kind: 'refused',
+      detail: 'no worktree modules/ directory was found to move',
+    };
+  }
+  if (plan.kind === 'hold' || plan.kind === 'unreadable') {
+    return { kind: 'refused', detail: plan.detail };
+  }
+  // The leaf stays absent until the rename (#5434). A rename onto an existing
+  // directory fails on Windows, so only the parents are prepared here.
+  let created: ReturnType<typeof createPreserveDestination>;
+  try {
+    created = createPreserveDestination(deps, plan.destination, plan.parents, {
+      createLeaf: false,
+    });
+  } catch (error) {
+    // A parent this call created stays in place, empty and owned by the user,
+    // and nothing has been renamed (#5434).
+    return {
+      kind: 'refused',
+      detail: `the helper did not move the worktree modules/ directory: the destination check failed: ${error instanceof Error ? error.message : String(error)}; any parent it created stays in place, empty`,
+    };
+  }
+  if (created.hold !== null) {
+    return {
+      kind: 'refused',
+      detail: `the helper did not move the worktree modules/ directory: ${created.hold}`,
+    };
+  }
+  try {
+    if (
+      deps.lstat(plan.source) !== 'directory' ||
+      deps.directoryIdentity(plan.source) !== plan.identity
+    ) {
+      // Nothing was renamed, but the directory no longer matches the inspection,
+      // so the run holds and names the path (#5434).
+      return {
+        kind: 'held',
+        detail: `the helper did not move the worktree modules/ directory: ${plan.source} changed after inspection; nothing was renamed`,
+      };
+    }
+    // The leaf is rechecked immediately before the rename. If something now
+    // occupies it, nothing is renamed and the run refuses (#5434).
+    if (deps.lstat(plan.destination) !== 'absent') {
+      return {
+        kind: 'refused',
+        detail: `the helper did not move the worktree modules/ directory: ${plan.destination} is occupied before the rename; nothing was renamed`,
+      };
+    }
+    // The parents are checked again immediately before the rename, after the
+    // leaf check, so a parent replaced since the preparation refuses before
+    // anything moves (#5434). A path check narrows the window but cannot close
+    // it; the landing check after the rename covers what it cannot see.
+    const parentsNow = checkPreservationParents(
+      deps,
+      new Map(created.parents.map(({ path, identity }) => [path, identity])),
+    );
+    if (parentsNow !== null) {
+      return {
+        kind: 'refused',
+        detail: `the helper did not move the worktree modules/ directory: ${parentsNow}`,
+      };
+    }
+    deps.rename(plan.source, plan.destination);
+  } catch (error) {
+    let stillThere: boolean;
+    try {
+      stillThere =
+        deps.lstat(plan.source) === 'directory' &&
+        deps.directoryIdentity(plan.source) === plan.identity;
+    } catch {
+      stillThere = false;
+    }
+    if (stillThere) {
+      // The rename failed and the source is still in place, so nothing moved.
+      // That is a hold that names the path, not a plain removal refusal (#5434).
+      return {
+        kind: 'held',
+        detail: `the helper did not move the worktree modules/ directory: the rename of ${plan.source} to ${plan.destination} failed:${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
+    const restoration = restoreOrLockModules(
+      deps,
+      primary,
+      worktree,
+      plan.destination,
+      plan.source,
+      plan.identity,
+      `rename to ${plan.destination} failed after the source left its path`,
+    );
+    return { kind: 'held', detail: restoration.detail };
+  }
+  let landed: boolean;
+  try {
+    landed =
+      deps.lstat(plan.destination) === 'directory' &&
+      deps.directoryIdentity(plan.destination) === plan.identity &&
+      deps.lstat(plan.source) === 'absent' &&
+      placedUnderPreserveRoot(deps, plan);
+  } catch {
+    landed = false;
+  }
+  if (!landed) {
+    return {
+      kind: 'held',
+      detail: restoreOrLockModules(
+        deps,
+        primary,
+        worktree,
+        plan.destination,
+        plan.source,
+        plan.identity,
+        'the moved directory did not verify at its destination',
+      ).detail,
+    };
+  }
+  try {
+    deps.ensurePrivateDirectory(plan.destination);
+  } catch (error) {
+    return {
+      kind: 'held',
+      detail: restoreOrLockModules(
+        deps,
+        primary,
+        worktree,
+        plan.destination,
+        plan.source,
+        plan.identity,
+        `the moved directory could not be secured: ${error instanceof Error ? error.message : String(error)}`,
+      ).detail,
+    };
+  }
+  // The parents are checked again before the second removal, so a replaced
+  // parent restores the directory or holds before anything is removed (#5434).
+  const parentsBeforeRetry = checkPreservationParents(
+    deps,
+    new Map(created.parents.map(({ path, identity }) => [path, identity])),
+  );
+  if (parentsBeforeRetry !== null) {
+    return {
+      kind: 'held',
+      detail: restoreOrLockModules(
+        deps,
+        primary,
+        worktree,
+        plan.destination,
+        plan.source,
+        plan.identity,
+        parentsBeforeRetry,
+      ).detail,
+    };
+  }
+  const retry = deps.git(['worktree', 'remove', worktree], primary);
+  if (retry.status === 0) {
+    return { kind: 'removed', destination: plan.destination };
+  }
+  const restoration = restoreOrLockModules(
+    deps,
+    primary,
+    worktree,
+    plan.destination,
+    plan.source,
+    plan.identity,
+    `the second git worktree remove was refused: ${retry.stderr.trim()} (after: ${refusal.trim()})`,
+  );
+  return restoration.restored
+    ? { kind: 'refused', detail: restoration.detail }
+    : { kind: 'held', detail: restoration.detail };
+}
 
 /**
  * The detail for a refused `git worktree remove` (#5225). After a populated
@@ -1881,12 +2311,42 @@ function runStep4And5(
     return { hold: inspected.hold, error: null, at: 'step-5' };
   }
   if (!apply) {
+    // Read-only: names the modules/ move that a refused removal would need
+    // (#5434). Nothing is written in a dry run.
+    const modulesPlan = inspected.worktreePresent
+      ? planModulesMove(deps, input.issueNumber, primary, worktree)
+      : null;
+    // A modules/ directory that cannot be moved makes the apply run refuse the
+    // removal, so the dry run is not runnable either (#5434).
+    // An unreadable git directory leaves open whether a modules/ directory
+    // exists, so the dry run does not report the step as runnable either (#5434).
+    if (
+      modulesPlan !== null &&
+      (modulesPlan.kind === 'hold' || modulesPlan.kind === 'unreadable')
+    ) {
+      const detail = `${modulesPlan.detail}; the apply run would refuse the removal if git refuses it`;
+      steps.push(
+        stepRecord('step-5', 'held', {
+          reason: 'worktree-remove-refused',
+          detail,
+        }),
+      );
+      return {
+        hold: { code: 'worktree-remove-refused', detail },
+        error: null,
+        at: 'step-5',
+      };
+    }
+    const modulesNote =
+      modulesPlan === null || modulesPlan.kind === 'none'
+        ? ''
+        : `; if the removal is refused with the submodule fatal, the worktree modules/ directory would move to ${modulesPlan.destination}`;
     steps.push(
       stepRecord('step-5', 'would-run', {
         detail: inspected.worktreePresent
           ? inspected.preserveNodeModules === null
-            ? 'the worktree and branch would be removed'
-            : `node_modules/ would move to ${inspected.preserveNodeModules.destination}; the worktree and branch would be removed`
+            ? `the worktree and branch would be removed${modulesNote}`
+            : `node_modules/ would move to ${inspected.preserveNodeModules.destination}; the worktree and branch would be removed${modulesNote}`
           : 'the worktree is already absent; only the branch would be removed',
       }),
     );
@@ -1907,6 +2367,9 @@ function runStep4And5(
     };
   }
   let preservedDestination: string | null = null;
+  // Where the worktree-private modules/ directory went, if the step 5 removal
+  // needed the move after a refusal (#5434).
+  let modulesPreservedAt: string | null = null;
   if (inspected.preserveNodeModules !== null) {
     const moved = moveNodeModules(
       deps,
@@ -2012,15 +2475,54 @@ function runStep4And5(
     }
     const removed = deps.git(['worktree', 'remove', worktree], primary);
     if (removed.status !== 0) {
-      return {
-        hold: null,
-        error: {
-          kind: 'failed',
-          code: 'worktree-remove-refused',
-          detail: `${worktreeRemoveRefusalDetail(deps, worktree, primary, removed.stderr)}${preservedDestination === null ? '' : `; node_modules/ was preserved at ${preservedDestination}`}`,
-        },
-        at: 'step-5',
-      };
+      const nodeModulesNote =
+        preservedDestination === null
+          ? ''
+          : `; node_modules/ was preserved at ${preservedDestination}`;
+      if (!removed.stderr.includes(SUBMODULE_REMOVAL_FATAL)) {
+        return {
+          hold: null,
+          error: {
+            kind: 'failed',
+            code: 'worktree-remove-refused',
+            detail: `${worktreeRemoveRefusalDetail(deps, worktree, primary, removed.stderr)}${nodeModulesNote}`,
+          },
+          at: 'step-5',
+        };
+      }
+      // A populated submodule's modules/ directory is the only thing left to
+      // move (#5434). The F4 path moves it here and removes the worktree once
+      // more without --force. The preserved root is named in every refusal.
+      const preservedRoot = join(deps.stateRoot, 'idd-skill', 'f4-preserved');
+      const outcome = moveModulesAndRemove(
+        deps,
+        input.issueNumber,
+        primary,
+        worktree,
+        removed.stderr,
+      );
+      if (outcome.kind === 'held') {
+        return {
+          hold: {
+            code: 'modules-move-held',
+            detail: `${outcome.detail}; preserved moves go under ${preservedRoot}${nodeModulesNote}`,
+          },
+          error: null,
+          at: 'step-5',
+        };
+      }
+      if (outcome.kind === 'refused') {
+        return {
+          hold: null,
+          error: {
+            kind: 'failed',
+            code: 'worktree-remove-refused',
+            detail: `git worktree remove refused: ${removed.stderr.trim()}; ${outcome.detail}; preserved moves go under ${preservedRoot}${nodeModulesNote}`,
+          },
+          at: 'step-5',
+        };
+      }
+      modulesPreservedAt = outcome.destination;
     }
   }
   if (inspected.branchPresent) {
@@ -2031,7 +2533,7 @@ function runStep4And5(
         return {
           hold: {
             code: 'local-branch-unmerged-commits',
-            detail: `git branch -d refused, and the tip ${tip ?? 'unknown'} is not the proof head ${proof.head}${preservedDestination === null ? '' : `; node_modules/ was preserved at ${preservedDestination}`}`,
+            detail: `git branch -d refused, and the tip ${tip ?? 'unknown'} is not the proof head ${proof.head}${preservedDestination === null ? '' : `; node_modules/ was preserved at ${preservedDestination}`}${modulesPreservedAt === null ? '' : `; the worktree modules/ directory was preserved at ${modulesPreservedAt}`}`,
           },
           error: null,
           at: 'step-5',
@@ -2039,18 +2541,25 @@ function runStep4And5(
       }
       steps.push(
         stepRecord('step-5', 'done', {
-          detail: `git branch -d kept the branch, whose tip equals the proof head. Comment on the issue before any git branch -D, as merge doc F4 step 5 asks${preservedDestination === null ? '' : `; node_modules/ was preserved at ${preservedDestination}`}`,
+          detail: `git branch -d kept the branch, whose tip equals the proof head. Comment on the issue before any git branch -D, as merge doc F4 step 5 asks${preservedDestination === null ? '' : `; node_modules/ was preserved at ${preservedDestination}`}${modulesPreservedAt === null ? '' : `; the worktree modules/ directory was preserved at ${modulesPreservedAt}`}`,
         }),
       );
       return { hold: null, error: null, at: 'step-5' };
     }
   }
+  const preservedSummary = [
+    preservedDestination === null
+      ? null
+      : `node_modules/ was preserved at ${preservedDestination}`,
+    modulesPreservedAt === null
+      ? null
+      : `the worktree modules/ directory was preserved at ${modulesPreservedAt}`,
+  ]
+    .filter((part): part is string => part !== null)
+    .join('; ');
   steps.push(
     stepRecord('step-5', 'done', {
-      detail:
-        preservedDestination === null
-          ? null
-          : `node_modules/ was preserved at ${preservedDestination}`,
+      detail: preservedSummary === '' ? null : preservedSummary,
     }),
   );
   return { hold: null, error: null, at: 'step-5' };

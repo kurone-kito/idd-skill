@@ -749,13 +749,66 @@ including reproducible output, and secrets such as `.env`, to a verified path
 outside the repository; never commit or push them. Save uncommitted tracked
 edits as a patch outside the repository, then revert those paths. A backup ref
 holds commits only, so it does not clear the check. Make the helper's own
-`git status` check print nothing, then rerun. For a populated submodule, the
-operator runs `git -C <issue-worktree-path> submodule deinit --all` after
-preservation, with the worktree still registered, and then the helper is
-rerun. A later run does not remove the worktree while the modules directory of
-its git directory remains. A forced removal is not an F4 route: it unregisters
-the path, so the proof dry run and this helper cannot finish afterward. The F4
-session never runs `git worktree remove --force`.
+`git status` check print nothing, then rerun. For a populated submodule, the F4
+session first preserves its ignored and untracked content by hand, outside the
+repository, before deinit. The operator checks the primary checkout for a
+submodule with the same name, because deinit in a linked worktree also removes
+the shared `submodule.<name>` registration from the common config. If the
+primary checkout registers one, the operator stops before deinit and does not
+run it. The operator then runs
+`git -C <issue-worktree-path> submodule deinit --all` with the
+worktree still registered. A refused deinit, for example one caused by local
+modifications or unrecorded commits, is resolved by hand, and neither the
+operator nor the helper uses `-f`. The helper then runs `git worktree remove`
+without `--force`. When git refuses it with `working trees containing submodules
+cannot be moved or removed`, the helper moves only the worktree's `modules`
+directory (`.git/worktrees/<name>/modules`) with a rename, not a copy, to
+`<state>/idd-skill/f4-preserved/<issue>-<UTC timestamp>-git-modules`, under the
+clone-scoped lock, and removes the worktree once more without `--force`. The
+common `.git/modules` directory is never moved. If the move is not safe to
+start, for example because the directory is a symbolic link or is not owned and
+private, the removal fails with `worktree-remove-refused`, and its detail names
+the path. If the rename fails, or the directory's identity changes, the run
+holds with `modules-move-held` and names the path. If the second removal fails,
+the helper restores the directory when its original path is free and the
+identity still matches the one recorded before the move. Otherwise it attempts
+to lock the worktree and holds, and the hold reports the result of the lock. A
+locked worktree stays locked until the operator unlocks it with
+`git worktree unlock <worktree path>`, after the moved data is accounted for.
+Git refuses to remove a locked worktree without `--force`, and the helper never
+passes `--force`, so a rerun does not clear the lock. The moved directory holds
+the submodule's git data, including any unpushed commits, so keep it until those
+commits are pushed
+or recorded elsewhere. To read it without changing it, use this form, where
+`<submodule name>` is the submodule's own directory inside the moved `modules`
+directory:
+
+```sh
+git --git-dir=<moved directory>/<submodule name> --work-tree=<empty directory outside the repository> log --oneline -1
+```
+
+Use only a read-only subcommand such as `log`, `show`, or `rev-parse`, and quote
+each substituted path.
+
+A forced removal is not an F4 route: it unregisters the path, so the proof dry
+run and this helper cannot finish afterward. The F4 session never runs
+`git worktree remove --force`.
+
+Observed 2026-11-15 on issue `#5225`: a populated submodule's worktree stayed
+refused after deinit, because git refuses the removal while the worktree's
+modules directory remains, and it was removable only after that directory was
+moved aside. That is why this passage moves the directory. Holding a refused
+deinit and never using `-f` are preventive; no observed incident yet.
+
+Known residual risk, accepted by the operator for issue `#5434` on 2026-12-02,
+with no observed incident yet: the helper checks the parent directories of the
+preserved root by path immediately before the rename and again before the
+second removal, and it checks that the moved directory's real path lies under
+the verified root after the rename. A path check cannot close the window
+between the check and the rename. A process running as the same user that
+replaces a parent in that window could place the moved directory elsewhere. The
+move is a rename and never deletes the data, so the operator checks the moved
+directory before deleting anything.
 
 For step 6, use the profile-selected `delete-remote-branch` helper with
 `BRANCH_NAME` and the verified `PR_HEAD_SHA_F3`. The removal helper makes
