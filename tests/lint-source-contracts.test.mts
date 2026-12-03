@@ -155,7 +155,7 @@ test('standalone guard contract scans the complete diagnostic expression', () =>
         'Node version satisfying',
     );
     const afterPhrase = source.replace(
-      message + '\\n' + tick,
+      `${message}\\n${tick}`,
       message +
         ' ' +
         tick +
@@ -167,8 +167,8 @@ test('standalone guard contract scans the complete diagnostic expression', () =>
         tick,
     );
     const afterTerminator = source.replace(
-      message + '\\n' + tick + ',',
-      message + '\\n' + tick + ' +\n        ' + tick + copiedRange + tick + ',',
+      `${message}\\n${tick},`,
+      `${message}\\n${tick} +\n        ${tick}${copiedRange}${tick},`,
     );
     assert.notEqual(beforePhrase, source);
     assert.notEqual(afterPhrase, source);
@@ -211,7 +211,7 @@ test('standalone guard contract reports a guard block outside the expected shape
     );
     const sinkBeforeGuard = source.replace(
       guardCall,
-      "    console.error('diagnostic');\n" + guardCall,
+      `    console.error('diagnostic');\n${guardCall}`,
     );
     assert.notEqual(otherSink, source);
     assert.notEqual(spacedCall, source);

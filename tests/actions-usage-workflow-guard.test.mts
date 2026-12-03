@@ -103,7 +103,7 @@ test('the shared setup-node pin reader accepts one uniform pin and rejects malfo
     () =>
       sharedSetupNodePinFromSources([
         source('invalid.yml', [
-          '      -uses: actions/setup-node@' + currentPin + ' # v1.2.3',
+          `      -uses: actions/setup-node@${currentPin} # v1.2.3`,
         ]),
       ]),
     /same-line semver comment/,

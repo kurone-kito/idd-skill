@@ -51,7 +51,7 @@ test('provisional-decision result schema validates all four states', () => {
     assert.deepEqual(
       validate(result, schema),
       [],
-      'result ' + index + ' should satisfy its state variant',
+      `result ${index} should satisfy its state variant`,
     );
   }
 });

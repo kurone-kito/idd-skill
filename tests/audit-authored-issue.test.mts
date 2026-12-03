@@ -8313,8 +8313,7 @@ test('a fenced example inside Options does not add an option (#5022)', () => {
 });
 
 test('required confirmation sections inside an HTML comment are hidden (#5022)', () => {
-  const body =
-    confirmationBody().replace('## Stop\n', '<!--\n## Stop\n') + '\n-->';
+  const body = `${confirmationBody().replace('## Stop\n', '<!--\n## Stop\n')}\n-->`;
   const report = confirmationAudit(body);
   assert.ok(failingIds(report).includes('confirmation-headings'));
   assert.equal(
