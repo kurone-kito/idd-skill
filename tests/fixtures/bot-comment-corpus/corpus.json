@@ -640,5 +640,53 @@
         "suppressedCount": 1
       }
     }
+  },
+  {
+    "id": "dependabot-labels-note-5432",
+    "botLogin": "dependabot[bot]",
+    "source": {
+      "pr": 5432,
+      "reviewId": null,
+      "commentId": 7315088562,
+      "editedAt": null
+    },
+    "surface": "pr comment",
+    "body": "### Labels\n\nThe following labels could not be found: `dependencies`. Please create it before Dependabot can add it to a pull request.\n\n\nPlease fix the above issues or remove invalid values from `dependabot.yml`.",
+    "note": "Real sample: comment 7315088562 on PR 5432, unedited, body verbatim from the GitHub API.",
+    "expectedLabels": {
+      "dependabot-labels-note": true
+    }
+  },
+  {
+    "id": "dependabot-labels-note-5408",
+    "botLogin": "dependabot[bot]",
+    "source": {
+      "pr": 5408,
+      "reviewId": null,
+      "commentId": 7254023828,
+      "editedAt": null
+    },
+    "surface": "pr comment",
+    "body": "### Labels\n\nThe following labels could not be found: `dependencies`. Please create it before Dependabot can add it to a pull request.\n\n\nPlease fix the above issues or remove invalid values from `dependabot.yml`.",
+    "note": "Real sample: comment 7254023828 on PR 5408, unedited, body verbatim from the GitHub API.",
+    "expectedLabels": {
+      "dependabot-labels-note": true
+    }
+  },
+  {
+    "id": "dependabot-labels-note-5272",
+    "botLogin": "dependabot[bot]",
+    "source": {
+      "pr": 5272,
+      "reviewId": null,
+      "commentId": 6937181429,
+      "editedAt": null
+    },
+    "surface": "pr comment",
+    "body": "### Labels\n\nThe following labels could not be found: `dependencies`. Please create it before Dependabot can add it to a pull request.\n\n\nPlease fix the above issues or remove invalid values from `dependabot.yml`.",
+    "note": "Real sample: comment 6937181429 on PR 5272, unedited, body verbatim from the GitHub API.",
+    "expectedLabels": {
+      "dependabot-labels-note": true
+    }
   }
 ]

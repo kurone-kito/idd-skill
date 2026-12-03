@@ -6002,6 +6002,10 @@ export const BOT_WORDING_CLASSIFIERS: BotWordingClassifierEntry[] = [
     id: 'codex-no-find-result',
     apply: (fixture) => isCodexNoFindResult(fixture.body),
   },
+  {
+    id: 'dependabot-labels-note',
+    apply: (fixture) => isDependabotLabelsNote(fixture.login, fixture.body),
+  },
 ];
 
 // A trusted IDD disposition of a non-review notice: the canonical
@@ -6209,6 +6213,21 @@ export function advisoryBotIdentityToken(login: unknown): string {
     .trim()
     .toLowerCase()
     .replace(/\[bot\]$/, '');
+}
+
+// #5449: Dependabot's labels note, posted when a label named in dependabot.yml
+// does not exist. It carries no finding and no feedback, so the merged-PR sweep
+// does not count it. Only the single-label form matches, because no sample of a
+// multi-label form exists yet. The trimmed body must equal the template exactly,
+// so any extra text leaves the comment counted.
+const DEPENDABOT_LABELS_NOTE_RE =
+  /^### Labels\n\nThe following labels could not be found: `[^`\n]+`\. Please create it before Dependabot can add it to a pull request\.\n\n\nPlease fix the above issues or remove invalid values from `dependabot\.yml`\.$/;
+
+export function isDependabotLabelsNote(login: unknown, body: unknown): boolean {
+  return (
+    advisoryBotIdentityToken(login) === 'dependabot' &&
+    DEPENDABOT_LABELS_NOTE_RE.test(String(body ?? '').trim())
+  );
 }
 
 // Captures the span where a bot login structurally appears in each canonical
