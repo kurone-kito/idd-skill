@@ -5,8 +5,8 @@
 // docs/typescript-sources.md.
 
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { join, posix, resolve, win32 } from 'node:path';
+import { readFileSync, statSync } from 'node:fs';
+import { dirname, join, posix, resolve, win32 } from 'node:path';
 
 /** Policy keys owned by repository policy rather than operator-global defaults. */
 export const REPOSITORY_POLICY_FIELDS = Object.freeze({
@@ -209,6 +209,32 @@ export interface ResolveLayeredPolicyInput {
 
 export type GitTextRunner = (args: string[], cwd: string) => string;
 
+/**
+ * Whether the nearest existing ancestor of `path` is not a directory, or cannot
+ * be inspected. The walk starts at the parent of `path` and calls `statSync`,
+ * which follows symbolic links, at each ancestor: ENOENT continues upward, a
+ * directory returns false, a non-directory returns true, and any other error
+ * returns true. The walk returns false when no ancestor exists. A `true` result
+ * means the path cannot be shown to be absent, so the name covers both the
+ * regular-file case and the uninspectable case. A dangling ancestor link reads
+ * as ENOENT and the walk continues upward. That is the accepted residual R1 in
+ * roadmap #5402. Moved here from `idd-config.mts` so the layered reader can use
+ * it without a cycle; `idd-config.mts` re-exports it.
+ */
+export function isPolicyPathBlockedByAncestor(path: string): boolean {
+  let current = dirname(path);
+  for (;;) {
+    try {
+      return !statSync(current).isDirectory();
+    } catch (error) {
+      if (!isEnoent(error)) return true;
+    }
+    const parent = dirname(current);
+    if (parent === current) return false;
+    current = parent;
+  }
+}
+
 /** Read canonical policy first; use the legacy filename only after ENOENT. */
 // audit:ignore-dead-export: public layered-policy API introduced by #3818 for downstream roadmap consumers
 export function loadRepositoryPolicyDocument(
@@ -224,7 +250,18 @@ export function loadRepositoryPolicyDocument(
     try {
       text = readFileSync(path, 'utf8');
     } catch (error) {
-      if (index === 0 && isEnoent(error)) continue;
+      if (index === 0 && isEnoent(error)) {
+        // #5448: Windows reports ENOENT for an entry below a regular `.github`,
+        // where POSIX reports ENOTDIR. A blocked ancestor is therefore a
+        // diagnostic on both platforms, never an absent policy, and the legacy
+        // file is not read in its place. An absent `.github` falls through.
+        if (!isPolicyPathBlockedByAncestor(path)) continue;
+        return {
+          exists: true,
+          path,
+          diagnostic: `cannot read repository policy ${path}: a non-directory or unreadable ancestor blocks the path`,
+        };
+      }
       if (index === 1 && isEnoent(error)) return { exists: false };
       return {
         exists: true,
