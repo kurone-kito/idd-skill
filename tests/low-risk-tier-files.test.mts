@@ -177,6 +177,26 @@ test('a pull request across two pages is complete only after the second', () => 
   assert.equal(rest.calls.length, 0);
 });
 
+test('a path repeated across pages is files-unknown, not complete', () => {
+  const server = createFakeGraphql({
+    5001: {
+      pages: [
+        [{ path: 'docs/a.md' }, { path: 'docs/b.md' }],
+        [{ path: 'docs/b.md' }],
+      ],
+      changedFiles: 3,
+    },
+  });
+  const rest = createRenamedStub();
+  const result = readChangedFilesForWindow(OWNER, REPO, [5001], {
+    graphql: server.graphql,
+    renamedFiles: rest.renamedFiles,
+  });
+  assert.equal(result.length, 1);
+  assert.equal(result[0]?.number, 5001);
+  assert.equal(result[0]?.state, 'files-unknown');
+});
+
 test('a changedFiles mismatch is files-unknown', () => {
   const server = createFakeGraphql({
     5001: {

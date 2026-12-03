@@ -258,6 +258,15 @@ function collectFiles(
     page = next;
     pagesRead += 1;
   }
+  // A file appears once in a pull request's list. A repeated path means a page
+  // overlapped, so a count that matches could still hide a missing file.
+  const seen = new Set<string>();
+  for (const file of files) {
+    if (seen.has(file.path)) {
+      return null;
+    }
+    seen.add(file.path);
+  }
   return files;
 }
 
