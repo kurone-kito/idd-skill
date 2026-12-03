@@ -42,6 +42,7 @@ import {
   hasFreshDisposition,
   isAdvisoryNonReviewNotice,
   isCopilotReviewerLogin,
+  isDependabotLabelsNote,
   isDispositionComment,
   isKnownReviewBot,
   isReviewSummaryComment,
@@ -639,6 +640,11 @@ function collectUnaddressedComments(
       isReviewSummaryComment(comment.body) &&
       !isAdvisoryNonReviewNotice(comment.body)
     ) {
+      continue;
+    }
+    // #5449: the Dependabot labels note carries no finding. Only this top-level
+    // comment form is excluded; review threads are collected separately.
+    if (isDependabotLabelsNote(author, comment.body)) {
       continue;
     }
     if (

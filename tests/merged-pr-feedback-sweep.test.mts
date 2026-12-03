@@ -3733,3 +3733,839 @@ test('main passes the enumerated count, not the merged count, to the summary bod
   );
   assert.match(source, /enumeratedCount: targets\.length,/);
 });
+
+// #5449: verbatim bodies of the Dependabot labels note and of the CodeRabbit
+// notices the sweep must keep counting. Fetched from the GitHub API on 2026-12-03.
+// The CodeRabbit body is a verbatim copy, and it contains truncated words, so
+// cspell is told to accept those fragments.
+// cspell:ignore matc coun
+const DEPENDABOT_LABELS_NOTE = `### Labels
+
+The following labels could not be found: \`dependencies\`. Please create it before Dependabot can add it to a pull request.
+
+
+Please fix the above issues or remove invalid values from \`dependabot.yml\`.`;
+
+const CODERABBIT_REVIEW_SKIPPED_7254024670 = `<!-- coderabbit-ai-generated:v1 -->
+
+<!-- This is an auto-generated comment: summarize by coderabbit.ai -->
+<!-- This is an auto-generated comment: skip review by coderabbit.ai -->
+
+> [!IMPORTANT]
+> ## Review skipped
+> 
+> Bot user detected.
+> 
+> To trigger a single review, invoke the \`@coderabbitai review\` command.
+> 
+> <details>
+> <summary><strong><picture><source media="(prefers-color-scheme: dark)" srcset="https://storage.googleapis.com/coderabbit_public_assets/review-comment-icons-v1/cog-dark.svg"><img src="https://storage.googleapis.com/coderabbit_public_assets/review-comment-icons-v1/cog.svg" width="16" height="16" align="absmiddle" alt=""></picture> Run configuration</strong></summary>
+> <dl>
+> <dd>
+> <br>
+> 
+> - **Source mode**: Auto
+> - **Repository**: [kurone-kito/idd-skill](<https://github.com/kurone-kito/idd-skill>)
+> - **Branch**: [main](<https://github.com/kurone-kito/idd-skill/tree/main>)
+> - **File**: [.coderabbit.yaml](<https://github.com/kurone-kito/idd-skill/blob/212fa515bc4b2e78f22d38ff9e05c827d4ec794b/.coderabbit.yaml>)
+> - **Commit**: [212fa51](<https://github.com/kurone-kito/idd-skill/commit/212fa515bc4b2e78f22d38ff9e05c827d4ec794b>)
+> - **Layers**: Repository YAML
+> - **Review profile**: CHILL
+> - **Plan**: Advanced
+> - **Run ID**: \`4af60729-f4f4-4275-9817-2a9587318d42\`
+> 
+> </dd>
+> </dl>
+> </details>
+> 
+> You can disable this status message by setting the \`reviews.review_status\` to \`false\` in the CodeRabbit configuration file.
+> 
+> Use the checkbox below for a quick retry:
+> - [ ] <!-- {"checkboxId":"e9bb8d72-00e8-4f67-9cb2-caf3b22574fe"} --> Trigger review
+
+<!-- end of auto-generated comment: skip review by coderabbit.ai -->
+
+<!-- autopilot:start -->
+- [ ] <!-- {"checkboxId":"2708ad07-9f24-4260-9c11-7dc76a49f2e3"} --> <strong title="Keep fixing CodeRabbit findings and required CI, and resolving merge conflicts">Autofix</strong> · Keep fixing CodeRabbit findings and required CI, and resolving merge conflicts
+<!-- autopilot:end -->
+> [!WARNING]
+> Billing warning: we have not been able to collect payment for this subscription for more than 72 hours. Please update the payment method or pay any pending invoices in Billing to avoid service interruption.
+<!-- tips_start -->
+
+
+
+Thanks for using [CodeRabbit](https://coderabbit.ai?utm_source=oss&utm_medium=github&utm_campaign=kurone-kito/idd-skill&utm_content=5408)! It's free for OSS, and your support helps us grow. If you like it, consider giving us a shout-out.
+
+<details>
+<summary><strong>Share</strong></summary>
+<dl>
+<dd>
+<br>
+
+- [X](https://twitter.com/intent/tweet?text=I%20just%20used%20%40coderabbitai%20for%20my%20code%20review%2C%20and%20it%27s%20fantastic%21%20It%27s%20free%20for%20OSS%20and%20offers%20a%20free%20trial%20for%20the%20proprietary%20code.%20Check%20it%20out%3A&url=https%3A//coderabbit.ai)
+- [Mastodon](https://mastodon.social/share?text=I%20just%20used%20%40coderabbitai%20for%20my%20code%20review%2C%20and%20it%27s%20fantastic%21%20It%27s%20free%20for%20OSS%20and%20offers%20a%20free%20trial%20for%20the%20proprietary%20code.%20Check%20it%20out%3A%20https%3A%2F%2Fcoderabbit.ai)
+- [Reddit](https://www.reddit.com/submit?title=Great%20tool%20for%20code%20review%20-%20CodeRabbit&text=I%20just%20used%20CodeRabbit%20for%20my%20code%20review%2C%20and%20it%27s%20fantastic%21%20It%27s%20free%20for%20OSS%20and%20offers%20a%20free%20trial%20for%20proprietary%20code.%20Check%20it%20out%3A%20https%3A//coderabbit.ai)
+- [LinkedIn](https://www.linkedin.com/sharing/share-offsite/?url=https%3A%2F%2Fcoderabbit.ai&mini=true&title=Great%20tool%20for%20code%20review%20-%20CodeRabbit&summary=I%20just%20used%20CodeRabbit%20for%20my%20code%20review%2C%20and%20it%27s%20fantastic%21%20It%27s%20free%20for%20OSS%20and%20offers%20a%20free%20trial%20for%20proprietary%20code)
+
+</dd>
+</dl>
+</details>
+
+<!-- tips_end -->`;
+
+const CODERABBIT_RATE_LIMIT_7165246628 = `<!-- coderabbit-ai-generated:v1 -->
+
+<!-- This is an auto-generated comment: summarize by coderabbit.ai -->
+<!-- review_stack_entry_start -->
+
+<a href="https://app.coderabbit.ai/change-stack/kurone-kito/idd-skill/pull/5385?scope=ghh_OusAJGA4HG8ljoOV0wJvVx8NmnZIjc2DdjmxOu0xZWA&amp;cs_source=review_comment"><picture><source media="(prefers-color-scheme: dark)" srcset="https://storage.googleapis.com/coderabbit_public_assets/review-stack-buttons-v1/explain-change-dark.svg"><source media="(prefers-color-scheme: light)" srcset="https://storage.googleapis.com/coderabbit_public_assets/review-stack-buttons-v1/explain-change.svg"><img src="https://storage.googleapis.com/coderabbit_public_assets/review-stack-buttons-v1/explain-change.svg" alt="Explain Change →" height="32"></picture></a>
+
+<!-- review_stack_entry_end -->
+<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->
+
+> [!WARNING]
+> ## Review limit reached
+> 
+> You've used all free OSS reviews for now. Wait for the free limit to reset to keep reviewing this public repository.
+> 
+> **Next included review available in 44 minutes.**
+> 
+> [Check out review usage here](https://app.coderabbit.ai/dashboard/review-capacity?orgId=b976cff0-cd60-11ee-b97f-e5c7061d793e).
+> 
+> <details>
+> <summary><strong>View limit details</strong></summary>
+> <dl>
+> <dd>
+> <br>
+> 
+> **Limit details:** You’ve used the included review currently available.
+> 
+> [Learn how review limits work](https://docs.coderabbit.ai/management/rate-limits).
+> 
+> **Review configuration:**
+> 
+> <details>
+> <summary><strong><picture><source media="(prefers-color-scheme: dark)" srcset="https://storage.googleapis.com/coderabbit_public_assets/review-comment-icons-v1/cog-dark.svg"><img src="https://storage.googleapis.com/coderabbit_public_assets/review-comment-icons-v1/cog.svg" width="16" height="16" align="absmiddle" alt=""></picture> Run configuration</strong></summary>
+> <dl>
+> <dd>
+> <br>
+> 
+> - **Source mode**: Auto
+> - **Repository**: [kurone-kito/idd-skill](<https://github.com/kurone-kito/idd-skill>)
+> - **Branch**: [issue/5382-fix-critique-telemetry-end-hook](<https://github.com/kurone-kito/idd-skill/tree/issue%2F5382-fix-critique-telemetry-end-hook>)
+> - **File**: [.coderabbit.yaml](<https://github.com/kurone-kito/idd-skill/blob/8c0e5760f578716c2969fe9cfbc1ef0aceb2ee59/.coderabbit.yaml>)
+> - **Commit**: [8c0e576](<https://github.com/kurone-kito/idd-skill/commit/8c0e5760f578716c2969fe9cfbc1ef0aceb2ee59>)
+> - **Layers**: Repository YAML
+> - **Review profile**: CHILL
+> - **Plan**: Advanced
+> - **Run ID**: \`793275ea-d611-4865-aa55-f7b88046c457\`
+> 
+> </dd>
+> </dl>
+> </details>
+> 
+> <details>
+> <summary><strong><picture><source media="(prefers-color-scheme: dark)" srcset="https://storage.googleapis.com/coderabbit_public_assets/review-comment-icons-v1/git-commit-horizontal-dark.svg"><img src="https://storage.googleapis.com/coderabbit_public_assets/review-comment-icons-v1/git-commit-horizontal.svg" width="16" height="16" align="absmiddle" alt=""></picture> Commits</strong></summary>
+> <dl>
+> <dd>
+> <br>
+> 
+> Reviewing files that changed from the base of the PR and between 9e0523861233c5e655f0bbf80f7b7c18dd2663e5 and 8c0e5760f578716c2969fe9cfbc1ef0aceb2ee59.
+> 
+> </dd>
+> </dl>
+> </details>
+> 
+> <details>
+> <summary><strong><picture><source media="(prefers-color-scheme: dark)" srcset="https://storage.googleapis.com/coderabbit_public_assets/review-comment-icons-v1/file-plus-corner-dark.svg"><img src="https://storage.googleapis.com/coderabbit_public_assets/review-comment-icons-v1/file-plus-corner.svg" width="16" height="16" align="absmiddle" alt=""></picture> Files selected for processing: 1</strong></summary>
+> <dl>
+> <dd>
+> <br>
+> 
+> * \`tests/idd-critique-telemetry-hook.test.mts\`
+> 
+> </dd>
+> </dl>
+> </details>
+> 
+> </dd>
+> </dl>
+> </details>
+
+<!-- end of auto-generated comment: rate limited by coderabbit.ai -->
+
+<!-- walkthrough_start -->
+
+<details>
+<summary><strong>Walkthrough</strong></summary>
+<dl>
+<dd>
+<br>
+
+The win32 watchdog now handles taskkill startup failures by checking relay liveness, listing processes, and terminating relay descendants deepest-first before the relay. The process-list command is shared with the awaited-path collector. Tests cover fallback behavior, bounded waits, kill ordering, and preservation of unrelated processes.
+
+**Changes: Win32 watchdog fallback**
+
+|Layer / File(s)|Summary|
+|:---|:---|
+|**Shared process-list command** <br> \`scripts/idd-critique-telemetry-hook.mjs\`, \`src/scripts/idd-critique-telemetry-hook.mts\`|Both script variants export and use the shared PowerShell process-list command. The process-list and taskkill-start wait bounds remain 5,000 ms and 1,000 ms.|
+|**Watchdog fallback workflow** <br> \`scripts/idd-critique-telemetry-hook.mjs\`, \`src/scripts/idd-critique-telemetry-hook.mts\`|If taskkill throws or emits an error, the watchdog checks relay liveness, lists processes, checks liveness again, and kills valid descendants deepest-first before the relay. A successful spawn event or no event within the start-wait bound counts as started.|
+|**Fallback harness and validation** <br> \`tests/idd-critique-telemetry-hook.test.mts\`|Tests cover taskkill outcomes, liveness probes, listing failures and timeouts, kill failures, descendant ordering, and parity with the awaited path. Native-Windows coverage verifies that the relay and hook descendants end while a bystander remains running.|
+
+<!-- change_assessment_start -->
+
+
+**Estimated code review effort:** 4 (Complex) | ~45 minutes
+
+<!-- change_assessment_commit:"9e0523861233c5e655f0bbf80f7b7c18dd2663e5" -->
+<!-- change_assessment_priority:{"version":1,"urgency":"p2","manual":false} -->
+**Change:** Bug fix · **Severity of issue fixed:** Medium
+<!-- change_assessment_end -->
+
+### Sequence Diagram(s)
+
+\`\`\`mermaid
+sequenceDiagram
+  participant Win32Watchdog
+  participant taskkill
+  participant PowerShell
+  participant ProcessProbe
+  participant ProcessKill
+  Win32Watchdog->>taskkill: Start tree kill
+  taskkill-->>Win32Watchdog: Startup error
+  Win32Watchdog->>ProcessProbe: Check relay liveness
+  Win32Watchdog->>PowerShell: List processes with 5000 ms bound
+  PowerShell-->>Win32Watchdog: Return process listing
+  Win32Watchdog->>ProcessProbe: Check relay liveness again
+  Win32Watchdog->>ProcessKill: Kill descendants deepest-first, then relay
+\`\`\`
+
+**Possibly related issues**
+
+- Issue 5365: The issue’s working-directory decision names a win32 fallback that ends hook descendants as a criterion. This PR adds that fallback but does not change the working directory.
+- Issue 5360: The roadmap requires that hook processes do not survive a timeout while the relay is alive. This PR implements the detached watchdog fallback for that criterion.
+
+**Possibly related PRs**
+
+- [kurone-kito/idd-skill#5376](https://github.com/kurone-kito/idd-skill/pull/5376): That PR adds the descendant-ending fallback to the awaited win32 path; this PR adds it to the detached watchdog path.
+
+</dd>
+</dl>
+</details>
+
+<!-- walkthrough_end -->
+<details>
+<summary><strong>Merge Risk:</strong> <strong><picture><img src="https://storage.googleapis.com/coderabbit_public_assets/review-comment-icons-v1/risk-low-16.svg" width="16" height="16" align="absmiddle" alt=""></picture> Low</strong> · previous review <code>9e052</code></summary>
+<dl>
+<dd>
+<br>
+
+<!-- final_review_risk_start -->
+<!-- final_review_risk_label
+**Merge Risk:** **🔵 Low** · up to \`9e052\`
+-->
+<!-- final_review_risk_coverage:{"sourceCommitId":"9e0523861233c5e655f0bbf80f7b7c18dd2663e5","coveredCommitId":"9e0523861233c5e655f0bbf80f7b7c18dd2663e5","kind":"reviewed"} -->
+
+The Windows watchdog gains a fallback for when taskkill cannot start. That fallback only runs in a rare failure case. In that case, PID reuse could occasionally end an unrelated process, or a process listing could outlive its intended timeout. A parity test could also fail rarely by coincidence. These are bounded edge cases, and the change is safe to merge if the owners are aware of them.
+<!-- final_review_risk_end -->
+
+</dd>
+</dl>
+</details>
+<!-- pre_merge_checks_walkthrough_start -->
+
+<details>
+<summary><strong>Pre-merge checks: <sup><picture><img src="https://storage.googleapis.com/coderabbit_public_assets/pre-merge-checks-counter-passed-14-v2.svg" width="14" height="14" align="middle" alt="Passed" title="Passed"></picture></sup> 4</strong></summary>
+<dl>
+<dd>
+<br>
+
+|         Check name         |                                             Status                                             | Explanation                                                                                                                                                                                               |
+| :------------------------ | :--------------------------------------------------------------------------------------------: | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|         Title check        | ![Passed](https://storage.googleapis.com/coderabbit_public_assets/pre-merge-checks-passed.svg) | The title "fix(critique-telemetry): end hook descendants in the win32 watchdog" names the main change. The changeset adds a fallback to the Windows watchdog that ends the relay's descendants when the … |
+|      Description check     | ![Passed](https://storage.googleapis.com/coderabbit_public_assets/pre-merge-checks-passed.svg) | The description follows the template's main sections: Summary, Linked issue (Closes \`#5382\`), Follow-up issues, Background / rationale, IDD impact, Verification, and Safety. It explains the problem, the… |
+|     Linked Issues check    | ![Passed](https://storage.googleapis.com/coderabbit_public_assets/pre-merge-checks-passed.svg) | Directly linked issue \`#5382\` is open and active, so its coding requirements apply. The PR summary and the head file src/scripts/idd-critique-telemetry-hook.mts (read in part) show these changes: (1) Wh… |
+| Out of Scope Changes check | ![Passed](https://storage.googleapis.com/coderabbit_public_assets/pre-merge-checks-passed.svg) | The PR changes three files: scripts/idd-critique-telemetry-hook.mjs (the generated copy), src/scripts/idd-critique-telemetry-hook.mts (the source), and tests/idd-critique-telemetry-hook.test.mts. The … |
+
+<details>
+<summary><strong>Full details: Title check</strong></summary>
+<dl>
+<dd>
+<br>
+
+**Explanation**
+
+The title "fix(critique-telemetry): end hook descendants in the win32 watchdog" names the main change. The changeset adds a fallback to the Windows watchdog that ends the relay's descendants when the taskkill tree kill cannot start. The title is specific and follows a conventional commit style. It is 67 characters, within a reasonable length.
+
+</dd>
+</dl>
+</details>
+
+<details>
+<summary><strong>Full details: Description check</strong></summary>
+<dl>
+<dd>
+<br>
+
+**Explanation**
+
+The description follows the template's main sections: Summary, Linked issue (Closes \`#5382\`), Follow-up issues, Background / rationale, IDD impact, Verification, and Safety. It explains the problem, the fallback behavior, and the test approach. It records verification outcomes, mutation checks, and known limits. Some template items remain unchecked, such as the pnpm run check box, but the author explains why. The Background and IDD impact sections are filled in. The description is mostly complete.
+
+</dd>
+</dl>
+</details>
+
+<details>
+<summary><strong>Full details: Linked Issues check</strong></summary>
+<dl>
+<dd>
+<br>
+
+**Explanation**
+
+Directly linked issue \`#5382\` is open and active, so its coding requirements apply. The PR summary and the head file src/scripts/idd-critique-telemetry-hook.mts (read in part) show these changes: (1) When the watchdog's taskkill tree kill fails to start, the watchdog probes relay liveness, runs one bounded listing (WIN32_PROCESS_LIST_TIMEOUT_MS, 5 s), probes the relay again, then ends descendants deepest first with parent checks, and ends the relay last. (2) The taskkill start path keeps its arguments and its 1 s start wait (WIN32_TASKKILL_START_WAIT_MS) and does not list processes. (3) The PowerShell listing is one exported constant, WIN32_PROCESS_LIST_COMMAND, used by both the watchdog and collectWin32RelayDescendants. (4) The watchdog stays an inline string constant, and the POSIX path and awaited path are not changed by the summary. (5) Doc comments are updated. (6) tests/idd-critique-telemetry-hook.test.mts adds harness tests for fallback ordering, failure modes, and cleanup, plus a Windows real-process test. The author reports 78 of 79 tests pass, with 1 POSIX-only skip. Residual uncertainty: the full watchdog script body and the test bodies were not read in full, because the diff read was unavailable and the file read was truncated. The real-process test has not run on windows-latest CI. Neither gap contradicts the requirements.
+
+</dd>
+</dl>
+</details>
+
+<details>
+<summary><strong>Full details: Out of Scope Changes check</strong></summary>
+<dl>
+<dd>
+<br>
+
+**Explanation**
+
+The PR changes three files: scripts/idd-critique-telemetry-hook.mjs (the generated copy), src/scripts/idd-critique-telemetry-hook.mts (the source), and tests/idd-critique-telemetry-hook.test.mts. The issue names these three as candidate files, and the PR adds no other files per the summary. Every change maps to the fallback objective of \`#5382\`: the watchdog fallback, the shared listing constant, the comments and documentation, and the supporting tests. The known limits are stated and do not add scope. No unrelated change is identified in the evidence available.
+
+</dd>
+</dl>
+</details>
+
+</dd>
+</dl>
+</details>
+
+<!-- pre_merge_checks_walkthrough_end -->
+<!-- finishing_touch_checkbox_start -->
+
+<details>
+<summary><strong>Finishing Touches</strong></summary>
+<dl>
+<dd>
+<br>
+
+<details open>
+<summary><strong>Generate unit tests (beta)</strong></summary>
+<dl>
+<dd>
+<br>
+
+- [ ] <!-- {"checkboxId": "6ba7b810-9dad-11d1-80b4-00c04fd430c8", "radioGroupId": "utg-output-choice-group-unknown_comment_id"} --> Commit to this branch
+- [ ] <!-- {"checkboxId": "f47ac10b-58cc-4372-a567-0e02b2c3d479", "radioGroupId": "utg-output-choice-group-unknown_comment_id"} --> Create a new PR
+
+</dd>
+</dl>
+</details>
+
+</dd>
+</dl>
+</details>
+
+<!-- finishing_touch_checkbox_end -->
+
+<!-- autopilot:start -->
+- [ ] <!-- {"checkboxId":"2708ad07-9f24-4260-9c11-7dc76a49f2e3"} --> <strong title="Keep fixing CodeRabbit findings and required CI, and resolving merge conflicts">Autofix</strong> · Keep fixing CodeRabbit findings and required CI, and resolving merge conflicts
+<!-- autopilot:end -->
+> [!WARNING]
+> Billing warning: we have not been able to collect payment for this subscription for more than 72 hours. Please update the payment method or pay any pending invoices in Billing to avoid service interruption.
+<!-- tips_start -->
+
+
+
+Thanks for using [CodeRabbit](https://coderabbit.ai?utm_source=oss&utm_medium=github&utm_campaign=kurone-kito/idd-skill&utm_content=5385)! It's free for OSS, and your support helps us grow. If you like it, consider giving us a shout-out.
+
+<details>
+<summary><strong>Share</strong></summary>
+<dl>
+<dd>
+<br>
+
+- [X](https://twitter.com/intent/tweet?text=I%20just%20used%20%40coderabbitai%20for%20my%20code%20review%2C%20and%20it%27s%20fantastic%21%20It%27s%20free%20for%20OSS%20and%20offers%20a%20free%20trial%20for%20the%20proprietary%20code.%20Check%20it%20out%3A&url=https%3A//coderabbit.ai)
+- [Mastodon](https://mastodon.social/share?text=I%20just%20used%20%40coderabbitai%20for%20my%20code%20review%2C%20and%20it%27s%20fantastic%21%20It%27s%20free%20for%20OSS%20and%20offers%20a%20free%20trial%20for%20the%20proprietary%20code.%20Check%20it%20out%3A%20https%3A%2F%2Fcoderabbit.ai)
+- [Reddit](https://www.reddit.com/submit?title=Great%20tool%20for%20code%20review%20-%20CodeRabbit&text=I%20just%20used%20CodeRabbit%20for%20my%20code%20review%2C%20and%20it%27s%20fantastic%21%20It%27s%20free%20for%20OSS%20and%20offers%20a%20free%20trial%20for%20proprietary%20code.%20Check%20it%20out%3A%20https%3A//coderabbit.ai)
+- [LinkedIn](https://www.linkedin.com/sharing/share-offsite/?url=https%3A%2F%2Fcoderabbit.ai&mini=true&title=Great%20tool%20for%20code%20review%20-%20CodeRabbit&summary=I%20just%20used%20CodeRabbit%20for%20my%20code%20review%2C%20and%20it%27s%20fantastic%21%20It%27s%20free%20for%20OSS%20and%20offers%20a%20free%20trial%20for%20proprietary%20code)
+
+</dd>
+</dl>
+</details>
+
+<!-- tips_end -->`;
+
+const CODERABBIT_RATE_LIMIT_7095360769 = `<!-- coderabbit-ai-generated:v1 -->
+
+<!-- This is an auto-generated comment: summarize by coderabbit.ai -->
+<!-- review_stack_entry_start -->
+
+<a href="https://app.coderabbit.ai/change-stack/kurone-kito/idd-skill/pull/5353?scope=ghh_OusAJGA4HG8ljoOV0wJvVx8NmnZIjc2DdjmxOu0xZWA&amp;cs_source=review_comment"><picture><source media="(prefers-color-scheme: dark)" srcset="https://storage.googleapis.com/coderabbit_public_assets/review-stack-buttons-v1/explain-change-dark.svg"><source media="(prefers-color-scheme: light)" srcset="https://storage.googleapis.com/coderabbit_public_assets/review-stack-buttons-v1/explain-change.svg"><img src="https://storage.googleapis.com/coderabbit_public_assets/review-stack-buttons-v1/explain-change.svg" alt="Explain Change →" height="32"></picture></a>
+
+<!-- review_stack_entry_end -->
+<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->
+
+> [!WARNING]
+> ## Review limit reached
+> 
+> You've used all free OSS reviews for now. Wait for the free limit to reset to keep reviewing this public repository.
+> 
+> **Next included review available in 45 minutes.**
+> 
+> [Check out review usage here](https://app.coderabbit.ai/dashboard/review-capacity?orgId=b976cff0-cd60-11ee-b97f-e5c7061d793e).
+> 
+> <details>
+> <summary><strong>View limit details</strong></summary>
+> <dl>
+> <dd>
+> <br>
+> 
+> **Limit details:** You’ve used the included review currently available.
+> 
+> [Learn how review limits work](https://docs.coderabbit.ai/management/rate-limits).
+> 
+> **Review configuration:**
+> 
+> <details>
+> <summary><strong><picture><source media="(prefers-color-scheme: dark)" srcset="https://storage.googleapis.com/coderabbit_public_assets/review-comment-icons-v1/cog-dark.svg"><img src="https://storage.googleapis.com/coderabbit_public_assets/review-comment-icons-v1/cog.svg" width="16" height="16" align="absmiddle" alt=""></picture> Run configuration</strong></summary>
+> <dl>
+> <dd>
+> <br>
+> 
+> - **Source mode**: Auto
+> - **Repository**: [kurone-kito/idd-skill](<https://github.com/kurone-kito/idd-skill>)
+> - **Branch**: [issue/5352-test-discover-check-roadmap-graph](<https://github.com/kurone-kito/idd-skill/tree/issue%2F5352-test-discover-check-roadmap-graph>)
+> - **File**: [.coderabbit.yaml](<https://github.com/kurone-kito/idd-skill/blob/2b931a996ca342b1b14a95eda899224525946058/.coderabbit.yaml>)
+> - **Commit**: [2b931a9](<https://github.com/kurone-kito/idd-skill/commit/2b931a996ca342b1b14a95eda899224525946058>)
+> - **Layers**: Repository YAML
+> - **Review profile**: CHILL
+> - **Plan**: Advanced
+> - **Run ID**: \`eeb3392a-c283-4f92-8dcb-2e9ea32e706b\`
+> 
+> </dd>
+> </dl>
+> </details>
+> 
+> <details>
+> <summary><strong><picture><source media="(prefers-color-scheme: dark)" srcset="https://storage.googleapis.com/coderabbit_public_assets/review-comment-icons-v1/git-commit-horizontal-dark.svg"><img src="https://storage.googleapis.com/coderabbit_public_assets/review-comment-icons-v1/git-commit-horizontal.svg" width="16" height="16" align="absmiddle" alt=""></picture> Commits</strong></summary>
+> <dl>
+> <dd>
+> <br>
+> 
+> Reviewing files that changed from the base of the PR and between 7d79073860a7f0c330f739f5e86079e72eae4f29 and 2b931a996ca342b1b14a95eda899224525946058.
+> 
+> </dd>
+> </dl>
+> </details>
+> 
+> <details>
+> <summary><strong><picture><source media="(prefers-color-scheme: dark)" srcset="https://storage.googleapis.com/coderabbit_public_assets/review-comment-icons-v1/file-plus-corner-dark.svg"><img src="https://storage.googleapis.com/coderabbit_public_assets/review-comment-icons-v1/file-plus-corner.svg" width="16" height="16" align="absmiddle" alt=""></picture> Files selected for processing: 1</strong></summary>
+> <dl>
+> <dd>
+> <br>
+> 
+> * \`tests/discover-roadmap-graph.test.mts\`
+> 
+> </dd>
+> </dl>
+> </details>
+> 
+> </dd>
+> </dl>
+> </details>
+
+<!-- end of auto-generated comment: rate limited by coderabbit.ai -->
+
+<!-- recent_review_status_start -->
+
+No actionable comments were generated in the recent review.
+
+<!-- recent_review_status_end -->
+<!-- walkthrough_start -->
+
+<details>
+<summary><strong>Walkthrough</strong></summary>
+<dl>
+<dd>
+<br>
+
+The keyword-reference extractor now accepts an optional work counter object. Scaling tests use its five counters to compare work across input sizes instead of measuring CPU time.
+
+**Changes: Keyword-reference scaling**
+
+|Layer / File(s)|Summary|
+|:---|:---|
+|**Add optional work counters** <br> \`src/scripts/discover-roadmap-graph.mts\`, \`scripts/discover-roadmap-graph.mjs\`|The extractor and its negation helper count keyword matches, token steps, scanned segments, negation-window characters, and closing-declaration characters when a counter object is supplied.|
+|**Assert scaling with counted work** <br> \`tests/discover-roadmap-graph.test.mts\`|The tests replace CPU-time sampling with work-count comparisons. They check expected reference counts and assert that the larger input's total counted work is less than 3.0 times the smaller input's.|
+
+<!-- change_assessment_start -->
+
+
+**Estimated code review effort:** 2 (Simple) | ~10 minutes
+
+<!-- change_assessment_commit:"7d79073860a7f0c330f739f5e86079e72eae4f29" -->
+<!-- change_assessment_priority:{"version":1,"urgency":"p3","manual":false} -->
+**Change:** Other
+<!-- change_assessment_end -->
+
+**Possibly related issues**
+
+- \`kurone-kito/idd-skill#5332\`: The issue describes replacing the CPU-time ratio assertion with a deterministic work-count check, which this change implements.
+
+</dd>
+</dl>
+</details>
+
+<!-- walkthrough_end -->
+<details>
+<summary><strong>Merge Risk:</strong> <strong><picture><img src="https://storage.googleapis.com/coderabbit_public_assets/review-comment-icons-v1/risk-unassessed-16.svg" width="16" height="16" align="absmiddle" alt=""></picture> Minimal</strong> · previous review <code>7d790</code></summary>
+<dl>
+<dd>
+<br>
+
+<!-- final_review_risk_start -->
+<!-- final_review_risk_label
+**Merge Risk:** **⚪ Minimal** · up to \`7d790\`
+-->
+<!-- final_review_risk_coverage:{"sourceCommitId":"7d79073860a7f0c330f739f5e86079e72eae4f29","coveredCommitId":"7d79073860a7f0c330f739f5e86079e72eae4f29","kind":"reviewed"} -->
+
+This change replaces timing-based scaling tests with deterministic work-count checks, so a loaded host should no longer cause spurious failures. Extraction results are unchanged when the optional counter object is omitted. No actionable merge risk remains.
+<!-- final_review_risk_end -->
+
+</dd>
+</dl>
+</details>
+<!-- pre_merge_checks_walkthrough_start -->
+
+<details>
+<summary><strong>Pre-merge checks: <sup><picture><img src="https://storage.googleapis.com/coderabbit_public_assets/pre-merge-checks-counter-passed-14-v2.svg" width="14" height="14" align="middle" alt="Passed" title="Passed"></picture></sup> 4</strong></summary>
+<dl>
+<dd>
+<br>
+
+|         Check name         |                                             Status                                             | Explanation                                                                                                                                                                                               |
+| :------------------------ | :--------------------------------------------------------------------------------------------: | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|         Title check        | ![Passed](https://storage.googleapis.com/coderabbit_public_assets/pre-merge-checks-passed.svg) | The title names the test change: it replaces CPU-time scaling checks with work-count checks for roadmap-graph scaling. The changeset matches this. The title is specific and concise, and it reads as a … |
+|      Description check     | ![Passed](https://storage.googleapis.com/coderabbit_public_assets/pre-merge-checks-passed.svg) | The description covers the problem, the change, verification, and risk, and links issue \`#5352\`. It does not follow the repository template. The IDD impact section, the Follow-up issues section, and the… |
+|     Linked Issues check    | ![Passed](https://storage.googleapis.com/coderabbit_public_assets/pre-merge-checks-passed.svg) | Issue \`#5352\` requirements are implemented at the reviewed head. (1) \`extractKeywordReferences\` in \`src/scripts/discover-roadmap-graph.mts\` accepts an optional \`work\` option with the five counters \`matc… |
+| Out of Scope Changes check | ![Passed](https://storage.googleapis.com/coderabbit_public_assets/pre-merge-checks-passed.svg) | Every changed hunk in the reviewed source and test diffs maps to \`#5352\`. The source changes add the optional \`work\` option and its guarded increments. The test changes replace CPU-timing with work-coun… |
+
+<details>
+<summary><strong>Full details: Title check</strong></summary>
+<dl>
+<dd>
+<br>
+
+**Explanation**
+
+The title names the test change: it replaces CPU-time scaling checks with work-count checks for roadmap-graph scaling. The changeset matches this. The title is specific and concise, and it reads as a conventional commit.
+
+</dd>
+</dl>
+</details>
+
+<details>
+<summary><strong>Full details: Description check</strong></summary>
+<dl>
+<dd>
+<br>
+
+**Explanation**
+
+The description covers the problem, the change, verification, and risk, and links issue \`#5352\`. It does not follow the repository template. The IDD impact section, the Follow-up issues section, and the Safety checklist are missing. The Verification section lists commands but does not mark the template checkbox. The Linked issue line uses 'Closes \`#5352\`', which matches the template. The description is mostly complete, so the check passes, but the missing template sections should be added.
+
+</dd>
+</dl>
+</details>
+
+<details>
+<summary><strong>Full details: Linked Issues check</strong></summary>
+<dl>
+<dd>
+<br>
+
+**Explanation**
+
+Issue \`#5352\` requirements are implemented at the reviewed head. (1) \`extractKeywordReferences\` in \`src/scripts/discover-roadmap-graph.mts\` accepts an optional \`work\` option with the five counters \`matches\`, \`tokenSteps\`, \`segmentChars\`, \`negationChars\`, and \`closingChars\`. Every counter update is guarded by \`if (work)\`, so callers that omit \`work\` are unaffected. (2) \`negationChars\` is incremented in \`isNegatedKeywordMatch\` after the whitespace short-circuit and before the slice, as the issue requires. (3) No export is added; the diff changes only the function signature and an internal helper parameter. (4) In \`tests/discover-roadmap-graph.test.mts\`, \`assertKeywordReferenceScaling\` sums the five counters per size, asserts a ratio below 3.0, and reports each kind for both sizes. The \`process.cpuUsage\` calls and \`iterationsPerSample\` options are removed. The three call sites keep their sizes (10000/20000, 4000/8000 twice). The reference-count assertion is kept. Not verified in this review: the regenerated \`scripts/discover-roadmap-graph.mjs\`, \`pnpm run build:check\`, Biome, and the test runs. The PR description reports these, but I did not re-execute them or inspect the generated file.
+
+</dd>
+</dl>
+</details>
+
+<details>
+<summary><strong>Full details: Out of Scope Changes check</strong></summary>
+<dl>
+<dd>
+<br>
+
+**Explanation**
+
+Every changed hunk in the reviewed source and test diffs maps to \`#5352\`. The source changes add the optional \`work\` option and its guarded increments. The test changes replace CPU-timing with work-count assertions. The generated \`scripts/discover-roadmap-graph.mjs\` is listed as a candidate file in \`#5352\` and is described as regenerated output. No unrelated behavior change was found in the inspected diffs. The generated \`.mjs\` file was not inspected directly, so its match to the source is an unverified assumption, not a finding.
+
+</dd>
+</dl>
+</details>
+
+</dd>
+</dl>
+</details>
+
+<!-- pre_merge_checks_walkthrough_end -->
+<!-- finishing_touch_checkbox_start -->
+
+<details>
+<summary><strong>Finishing Touches</strong></summary>
+<dl>
+<dd>
+<br>
+
+<details open>
+<summary><strong>Generate unit tests (beta)</strong></summary>
+<dl>
+<dd>
+<br>
+
+- [ ] <!-- {"checkboxId": "6ba7b810-9dad-11d1-80b4-00c04fd430c8", "radioGroupId": "utg-output-choice-group-unknown_comment_id"} --> Commit to this branch
+- [ ] <!-- {"checkboxId": "f47ac10b-58cc-4372-a567-0e02b2c3d479", "radioGroupId": "utg-output-choice-group-unknown_comment_id"} --> Create a new PR
+
+</dd>
+</dl>
+</details>
+
+</dd>
+</dl>
+</details>
+
+<!-- finishing_touch_checkbox_end -->
+
+<!-- autopilot:start -->
+- [ ] <!-- {"checkboxId":"2708ad07-9f24-4260-9c11-7dc76a49f2e3"} --> <strong title="Keep fixing CodeRabbit findings and required CI, and resolving merge conflicts">Autofix</strong> · Keep fixing CodeRabbit findings and required CI, and resolving merge conflicts
+<!-- autopilot:end -->
+> [!WARNING]
+> Billing warning: we have not been able to collect payment for this subscription for more than 72 hours. Please update the payment method or pay any pending invoices in Billing to avoid service interruption.
+<!-- tips_start -->
+
+
+
+Thanks for using [CodeRabbit](https://coderabbit.ai?utm_source=oss&utm_medium=github&utm_campaign=kurone-kito/idd-skill&utm_content=5353)! It's free for OSS, and your support helps us grow. If you like it, consider giving us a shout-out.
+
+<details>
+<summary><strong>Share</strong></summary>
+<dl>
+<dd>
+<br>
+
+- [X](https://twitter.com/intent/tweet?text=I%20just%20used%20%40coderabbitai%20for%20my%20code%20review%2C%20and%20it%27s%20fantastic%21%20It%27s%20free%20for%20OSS%20and%20offers%20a%20free%20trial%20for%20the%20proprietary%20code.%20Check%20it%20out%3A&url=https%3A//coderabbit.ai)
+- [Mastodon](https://mastodon.social/share?text=I%20just%20used%20%40coderabbitai%20for%20my%20code%20review%2C%20and%20it%27s%20fantastic%21%20It%27s%20free%20for%20OSS%20and%20offers%20a%20free%20trial%20for%20the%20proprietary%20code.%20Check%20it%20out%3A%20https%3A%2F%2Fcoderabbit.ai)
+- [Reddit](https://www.reddit.com/submit?title=Great%20tool%20for%20code%20review%20-%20CodeRabbit&text=I%20just%20used%20CodeRabbit%20for%20my%20code%20review%2C%20and%20it%27s%20fantastic%21%20It%27s%20free%20for%20OSS%20and%20offers%20a%20free%20trial%20for%20proprietary%20code.%20Check%20it%20out%3A%20https%3A//coderabbit.ai)
+- [LinkedIn](https://www.linkedin.com/sharing/share-offsite/?url=https%3A%2F%2Fcoderabbit.ai&mini=true&title=Great%20tool%20for%20code%20review%20-%20CodeRabbit&summary=I%20just%20used%20CodeRabbit%20for%20my%20code%20review%2C%20and%20it%27s%20fantastic%21%20It%27s%20free%20for%20OSS%20and%20offers%20a%20free%20trial%20for%20proprietary%20code)
+
+</dd>
+</dl>
+</details>
+
+<!-- tips_end -->
+<!-- recent_review_start -->
+
+<h6>
+<details>
+<summary><strong><picture><img src="https://storage.googleapis.com/coderabbit_public_assets/review-comment-icons-v1/info.svg" width="12" height="12" align="absmiddle" alt=""></picture> Recent review info</strong></summary>
+<dl>
+<dd>
+<br>
+
+<!-- review_info_content -->
+<details>
+<summary><strong><picture><source media="(prefers-color-scheme: dark)" srcset="https://storage.googleapis.com/coderabbit_public_assets/review-comment-icons-v1/cog-dark.svg"><img src="https://storage.googleapis.com/coderabbit_public_assets/review-comment-icons-v1/cog.svg" width="16" height="16" align="absmiddle" alt=""></picture> Run configuration</strong></summary>
+<dl>
+<dd>
+<br>
+
+- **Source mode**: Auto
+- **Repository**: [kurone-kito/idd-skill](<https://github.com/kurone-kito/idd-skill>)
+- **Branch**: [issue/5352-test-discover-check-roadmap-graph](<https://github.com/kurone-kito/idd-skill/tree/issue%2F5352-test-discover-check-roadmap-graph>)
+- **File**: [.coderabbit.yaml](<https://github.com/kurone-kito/idd-skill/blob/7d79073860a7f0c330f739f5e86079e72eae4f29/.coderabbit.yaml>)
+- **Commit**: [7d79073](<https://github.com/kurone-kito/idd-skill/commit/7d79073860a7f0c330f739f5e86079e72eae4f29>)
+- **Layers**: Repository YAML
+- **Review profile**: CHILL
+- **Plan**: Advanced
+- **Run ID**: \`6e205715-b5e2-46e3-a070-f47a6dff0dd0\`
+
+</dd>
+</dl>
+</details>
+
+<details>
+<summary><strong><picture><source media="(prefers-color-scheme: dark)" srcset="https://storage.googleapis.com/coderabbit_public_assets/review-comment-icons-v1/git-commit-horizontal-dark.svg"><img src="https://storage.googleapis.com/coderabbit_public_assets/review-comment-icons-v1/git-commit-horizontal.svg" width="16" height="16" align="absmiddle" alt=""></picture> Commits</strong></summary>
+<dl>
+<dd>
+<br>
+
+Reviewing files that changed from the base of the PR and between 7ecfabb7039fe25e32468be128cad11f2310b4f8 and 7d79073860a7f0c330f739f5e86079e72eae4f29.
+
+</dd>
+</dl>
+</details>
+
+<details>
+<summary><strong><picture><source media="(prefers-color-scheme: dark)" srcset="https://storage.googleapis.com/coderabbit_public_assets/review-comment-icons-v1/file-plus-corner-dark.svg"><img src="https://storage.googleapis.com/coderabbit_public_assets/review-comment-icons-v1/file-plus-corner.svg" width="16" height="16" align="absmiddle" alt=""></picture> Files selected for processing: 3</strong></summary>
+<dl>
+<dd>
+<br>
+
+* \`scripts/discover-roadmap-graph.mjs\`
+* \`src/scripts/discover-roadmap-graph.mts\`
+* \`tests/discover-roadmap-graph.test.mts\`
+
+</dd>
+</dl>
+</details>
+
+**Included review availability:** This review used your included allowance. Your plan provides up to 1 included review per hour; 0 remain after this review.
+
+</dd>
+</dl>
+</details>
+</h6>
+
+<!-- recent_review_end -->`;
+
+// #5449: the Dependabot labels note carries no finding, so the sweep does not
+// count it. The CodeRabbit notices on the same PRs stay counted.
+test('#5449: the Dependabot labels note is not counted', () => {
+  const result = buildMergedPrFeedbackSweep(
+    [
+      {
+        number: 5408,
+        comments: [
+          {
+            id: 7254023828,
+            body: DEPENDABOT_LABELS_NOTE,
+            createdAt: '2026-11-29T09:49:40Z',
+            updatedAt: '2026-11-29T09:49:40Z',
+            author: { login: 'dependabot[bot]' },
+          },
+        ],
+      },
+    ],
+    OPTIONS,
+  );
+  assert.equal(result.prs.length, 0);
+});
+
+test('#5449: the labels note with one extra sentence is still counted', () => {
+  const result = buildMergedPrFeedbackSweep(
+    [
+      {
+        number: 5408,
+        comments: [
+          {
+            id: 7254023828,
+            body: `${DEPENDABOT_LABELS_NOTE} An extra sentence.`,
+            createdAt: '2026-11-29T09:49:40Z',
+            updatedAt: '2026-11-29T09:49:40Z',
+            author: { login: 'dependabot[bot]' },
+          },
+        ],
+      },
+    ],
+    OPTIONS,
+  );
+  assert.equal(result.prs.length, 1);
+  assert.equal(result.prs[0].unaddressedComments.length, 1);
+});
+
+test('#5449: the labels note from the bare dependabot login is not counted', () => {
+  const result = buildMergedPrFeedbackSweep(
+    [
+      {
+        number: 5408,
+        comments: [
+          {
+            id: 7254023828,
+            body: DEPENDABOT_LABELS_NOTE,
+            createdAt: '2026-11-29T09:49:40Z',
+            updatedAt: '2026-11-29T09:49:40Z',
+            author: { login: 'dependabot' },
+          },
+        ],
+      },
+    ],
+    OPTIONS,
+  );
+  assert.equal(result.prs.length, 0);
+});
+
+test('#5449: the CodeRabbit "Review skipped" notice on PR 5408 is still counted', () => {
+  const result = buildMergedPrFeedbackSweep(
+    [
+      {
+        number: 5408,
+        comments: [
+          {
+            id: 7254024670,
+            body: CODERABBIT_REVIEW_SKIPPED_7254024670,
+            createdAt: '2026-11-29T09:49:44Z',
+            updatedAt: '2026-11-29T09:49:44Z',
+            author: { login: 'coderabbitai[bot]' },
+          },
+        ],
+      },
+    ],
+    OPTIONS,
+  );
+  assert.equal(result.prs.length, 1);
+  assert.equal(result.prs[0].unaddressedComments.length, 1);
+});
+
+test('#5449: the CodeRabbit "Review limit reached" notice on PR 5385 is still counted', () => {
+  const result = buildMergedPrFeedbackSweep(
+    [
+      {
+        number: 5385,
+        comments: [
+          {
+            id: 7165246628,
+            body: CODERABBIT_RATE_LIMIT_7165246628,
+            createdAt: '2026-11-25T14:25:06Z',
+            updatedAt: '2026-11-25T14:55:56Z',
+            author: { login: 'coderabbitai[bot]' },
+          },
+        ],
+      },
+    ],
+    OPTIONS,
+  );
+  assert.equal(result.prs.length, 1);
+  assert.equal(result.prs[0].unaddressedComments.length, 1);
+});
+
+test('#5449: the CodeRabbit "Review limit reached" notice on PR 5353 is still counted', () => {
+  const result = buildMergedPrFeedbackSweep(
+    [
+      {
+        number: 5353,
+        comments: [
+          {
+            id: 7095360769,
+            body: CODERABBIT_RATE_LIMIT_7095360769,
+            createdAt: '2026-11-23T08:21:51Z',
+            updatedAt: '2026-11-23T08:51:29Z',
+            author: { login: 'coderabbitai[bot]' },
+          },
+        ],
+      },
+    ],
+    OPTIONS,
+  );
+  assert.equal(result.prs.length, 1);
+  assert.equal(result.prs[0].unaddressedComments.length, 1);
+});
