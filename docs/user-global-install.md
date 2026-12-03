@@ -132,6 +132,47 @@ to the `instructions` array. The rest of the file stays as it was. When an entry
 file does not exist, the installer creates it as a whole file that the receipt
 lists.
 
+## Receipt ownership on chezmoi-managed homes
+
+The installer writes `receipt.json` in the data root when it runs
+`--install-user-global`. Chezmoi does not deploy that file by default. A home
+whose payload chezmoi applies therefore has no receipt, and activation reports
+`migration-required` with receipt status `absent`.
+
+Decision (issue #5469, option 1): the installer owns the receipt on each
+machine, chezmoi deploys it there, and each re-import regenerates it.
+
+The receipt is bound to the machine that wrote it. Its entries are absolute
+paths under that machine's data root, and its `current` link entry names a
+version directory under the same root. Do not copy one machine's receipt to
+another machine or home, and do not template it across machines. A receipt from
+another home is not expected to validate. This is read from the receipt parser,
+which checks each path against the data root; copying across homes was not
+tested.
+
+Consumer steps for each machine, as part of the re-import procedure:
+
+1. Run `node scripts/idd-onboard.mjs --install-user-global` from the released
+   checkout. It writes the payload, the `current` link, and `receipt.json`.
+2. Put the generated `receipt.json` under chezmoi management for that machine
+   only. Chezmoi must be told to manage it, because it does not do so by
+   default.
+3. Refresh the receipt on every re-import. Regenerate it with step 1 and
+   redeploy it with step 2, because the receipt records the hash of each
+   installed file and the version link. A conflicting receipt is reported as
+   `not-verified-usable`; see [Skill dispatch and migration](#skill-dispatch-and-migration).
+4. In each repository session, activation reports `binding-required` once the
+   receipt is in place. Run `node scripts/idd-onboard.mjs --distribution bind
+   --session-id <id>`, then rerun activation, which reports `ready`.
+
+Verification on the released tag `v0.19.0` (isolated `HOME` and
+`XDG_DATA_HOME`, WSL, no real home touched): with the receipt present,
+activation reports `binding-required` (unpinned route: `coherent-candidate`;
+pinned route: `pin-preserved`). With the receipt absent it reports
+`migration-required`. After the receipt is restored and bind runs, both routes
+report `ready` with verdict `session-bound`. The pinned route used the
+`ephemeral-npx` helper runtime with `packageSpec` set to the `v0.19.0` commit.
+
 ## Skill dispatch and migration
 
 Each installed skill's `SKILL.md` keeps its original `name` and `description`
