@@ -106,6 +106,7 @@ scripts/live-status-digest.mjs linguist-generated=true
 scripts/local-validation-evidence.mjs linguist-generated=true
 scripts/local-worktree-occupancy.mjs linguist-generated=true
 scripts/local-worktree-recovery.mjs linguist-generated=true
+scripts/low-risk-tier.mjs linguist-generated=true
 scripts/markdown-code.mjs linguist-generated=true
 scripts/markdown-link-audit.mjs linguist-generated=true
 scripts/markdown-structure.mjs linguist-generated=true

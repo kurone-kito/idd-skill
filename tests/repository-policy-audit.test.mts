@@ -40,6 +40,17 @@ const AUDIT_HELP_PROBE_PATHS = [
   'scripts/resume-claim-routing.mjs',
   'scripts/suitability-close-execute.mjs',
 ];
+
+// positive.json is a historical snapshot, not a mirror of the root files, so
+// never sync it to the repository root.
+// Its package.json value carries only name and version. The value is
+// read for version by the package-config-version-alignment policy rule and
+// read for name by the audit-docs run.
+// The version must equal the iddVersion of the fixture's own config.json
+// entries, not the root package version.
+// Root changes to dependencies, pnpm, or scripts need no sync here.
+// The audit-docs test overwrites name so that the copy is not treated as the
+// source package.
 const POSITIVE_FIXTURE = new URL(
   './fixtures/repository-policy-audit/positive.json',
   import.meta.url,
@@ -78,8 +89,7 @@ function readPositiveFixture(): Map<string, string> {
       return [path, contents];
     }),
   );
-  // Keep the historical fixture file outside this issue's Candidate files;
-  // overlay the repository-only Pueue opt-in for each in-memory snapshot.
+  // Overlay the repository-only Pueue opt-in for each in-memory snapshot.
   const configPath = '.github/idd/config.json';
   const configContents = documents.get(configPath);
   assert.ok(configContents);
