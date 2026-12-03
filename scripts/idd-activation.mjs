@@ -6,10 +6,13 @@
 // Read-only activation gate for the user-global IDD entry text (#3821).
 // It makes no network calls and writes nothing.
 import { execFileSync } from 'node:child_process';
-import { statSync } from 'node:fs';
+import { lstatSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseCliArgs } from './cli-args.mjs';
-import { inspectDistributionRouting } from './distribution-selection.mjs';
+import {
+  inspectDistributionRouting,
+  inspectRepositoryOptInSelection,
+} from './distribution-selection.mjs';
 import {
   applyHelperCliOutcomeWhenDisabled,
   isHelperErrorEnvelopeEnabled,
@@ -24,9 +27,12 @@ import {
   deriveRepositoryIdentity,
   resolveLayeredPolicy,
 } from './layered-policy.mjs';
+import { resolveInstructionsSource } from './policy-helpers.mjs';
 
 const INSTRUCTION_ENTRY =
   '.github/instructions/idd-overview-core.instructions.md';
+const INSTRUCTIONS_DIR = '.github/instructions';
+const DEFAULT_CONFIG_PATH = '.github/idd/config.json';
 /**
  * Resolve the installed payload directory. `XDG_DATA_HOME` wins when it is a
  * qualified root; otherwise `$HOME/.local/share`. A relative value is ignored
@@ -138,6 +144,146 @@ function computeActivationOptIn(options) {
   }
   return inactive('no-activation-rule');
 }
+/**
+ * Walk `relDir` under `topLevel` without following links. Every ancestor must
+ * be a real directory, and every entry must be a real directory or a regular
+ * file. Any other kind, a missing directory, or an unreadable entry throws or
+ * returns `null`, which the caller reads as no opt-in.
+ */
+function walkRegularFiles(topLevel, relDir) {
+  let current = topLevel;
+  for (const part of relDir.split('/')) {
+    current = join(current, part);
+    if (!lstatSync(current).isDirectory()) return null;
+  }
+  const files = new Set();
+  const visit = (dir, rel) => {
+    for (const name of readdirSync(dir).sort()) {
+      const path = join(dir, name);
+      const relPath = `${rel}/${name}`;
+      const kind = lstatSync(path);
+      if (kind.isDirectory()) {
+        if (!visit(path, relPath)) return false;
+      } else if (kind.isFile()) {
+        files.add(relPath);
+      } else {
+        return false;
+      }
+    }
+    return true;
+  };
+  return visit(current, relDir) ? files : null;
+}
+/**
+ * Step 1 of the repository instructions opt-in (#5467). The default branch's
+ * repository configuration must resolve to `repository-local`, and its
+ * instruction tree must match the checkout file for file, by object ID. Every
+ * git call runs from the repository top level with `--no-lazy-fetch`, so a
+ * blobless clone never fetches. Any failure is a no-opt-in answer.
+ */
+function defaultBranchOptsIn(runGit, topLevel) {
+  try {
+    const ref = runGit(
+      [
+        '--no-lazy-fetch',
+        'symbolic-ref',
+        '--quiet',
+        'refs/remotes/origin/HEAD',
+      ],
+      topLevel,
+    ).replace(/\n$/u, '');
+    if (!/^refs\/remotes\/origin\/\S+$/u.test(ref)) return false;
+    // Resolve the ref once, so the configuration and the tree come from the
+    // same commit even if a fetch moves the ref between two reads.
+    const commit = runGit(
+      [
+        '--no-lazy-fetch',
+        'rev-parse',
+        '--verify',
+        '--quiet',
+        `${ref}^{commit}`,
+      ],
+      topLevel,
+    ).trim();
+    if (!/^[0-9a-f]{40,64}$/u.test(commit)) return false;
+    const config = JSON.parse(
+      runGit(
+        ['--no-lazy-fetch', 'show', `${commit}:${DEFAULT_CONFIG_PATH}`],
+        topLevel,
+      ),
+    );
+    if (resolveInstructionsSource(config) !== 'repository-local') return false;
+    const tracked = new Map();
+    // `-z` keeps each path raw: without it, Git quotes names that hold
+    // non-ASCII bytes, quotes, or backslashes.
+    const listing = runGit(
+      [
+        '--no-lazy-fetch',
+        'ls-tree',
+        '-r',
+        '-z',
+        commit,
+        '--',
+        INSTRUCTIONS_DIR,
+      ],
+      topLevel,
+    );
+    for (const entry of listing.split('\0')) {
+      if (entry === '') continue;
+      const match = /^(\d{6}) (\w+) ([0-9a-f]+)\t([\s\S]+)$/u.exec(entry);
+      if (
+        match === null ||
+        match[2] !== 'blob' ||
+        (match[1] !== '100644' && match[1] !== '100755')
+      ) {
+        return false;
+      }
+      tracked.set(match[4], match[3]);
+    }
+    if (!tracked.has(INSTRUCTION_ENTRY)) return false;
+    const checkout = walkRegularFiles(topLevel, INSTRUCTIONS_DIR);
+    if (checkout === null || checkout.size !== tracked.size) return false;
+    for (const [path, oid] of tracked) {
+      if (!checkout.has(path)) return false;
+      const actual = runGit(
+        ['--no-lazy-fetch', 'hash-object', '--no-filters', '--', path],
+        topLevel,
+      ).trim();
+      if (actual !== oid) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+/**
+ * Both steps of the repository instructions opt-in (#5467): the default-branch
+ * reads, and then the receipt status and policy diagnostic. Only a verified or
+ * absent receipt, with no diagnostic and a resolved data root, satisfies the
+ * opt-in. Every other outcome keeps today's output.
+ */
+function repositoryInstructionsOptIn(options, sessionId, topLevel) {
+  const runGit = options.runGit ?? defaultGitRunner;
+  if (!defaultBranchOptsIn(runGit, topLevel)) return false;
+  let selection;
+  try {
+    selection = inspectRepositoryOptInSelection({
+      cwd: options.cwd,
+      sessionId,
+      ...(options.env === undefined ? {} : { env: options.env }),
+      ...(options.homedir === undefined ? {} : { homedir: options.homedir }),
+      ...(options.runGit === undefined ? {} : { runGit: options.runGit }),
+    });
+  } catch {
+    return false;
+  }
+  return (
+    selection !== null &&
+    selection.policyDiagnostic === null &&
+    (selection.receiptStatus === 'verified' ||
+      selection.receiptStatus === 'absent')
+  );
+}
 /** Preserve the legacy payload-served result for existing read-only callers. */
 export function computeActivation(options) {
   const activation = computeActivationOptIn(options);
@@ -168,6 +314,20 @@ export function computeActivationForSession(options) {
         status: 'not-ready',
         recovery: 'inspect',
         reason: 'session-id-required',
+      },
+    };
+  }
+  if (
+    activation.reason === 'repository-instruction-files' &&
+    activation.instructionsRoot !== null &&
+    repositoryInstructionsOptIn(options, sessionId, activation.instructionsRoot)
+  ) {
+    return {
+      ...activation,
+      selection: {
+        status: 'ready',
+        recovery: 'none',
+        reason: 'repository-instructions-opt-in',
       },
     };
   }
