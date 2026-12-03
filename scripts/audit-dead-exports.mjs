@@ -274,7 +274,7 @@ const IMPORT_FROM_AFTER_BRACE_PATTERN = /^\s*from\s*['"](\.[^'"]+)['"]/;
  * itself only ever captures the FIRST identifier -- a no-`from` item
  * re-exporting a LATER declarator never found its real line at all,
  * falling back to the export-list line and letting the const
- * statement's own (unexcluded) mention of the name register as a false
+ * statement's own (un-excluded) mention of the name register as a false
  * self-reference. Scans the declarator list starting at
  * `declaratorListStart` (the absolute offset into `strippedText` right
  * after the `const ` keyword) and bounded to `scanEnd` (the CURRENT
@@ -520,7 +520,7 @@ function parseFile(absPath, originalText) {
       // `b` under an alias (`export { b as PublicB };`) would otherwise
       // never find `b`'s real declaration offset in
       // `declarationOffsetsByLocalName` and fall back to the export-list
-      // item's own offset, letting this const statement's own unexcluded
+      // item's own offset, letting this const statement's own un-excluded
       // mention of `b` register as a false self-reference -- the same
       // defect Copilot found for the BARE case, just on the EXPORTED
       // branch. Only `declarationOffsetsByLocalName` gets every
@@ -807,7 +807,7 @@ function toPosixRelative(root, absPath) {
  * pre-#3498 behavior (reproduced against the pre-#3498 commit: those
  * exact fixtures correctly read `production` there, for the wrong
  * reason -- the OLD code's own declarationLine bug left the real
- * declaration line unexcluded too, so ITS OWN mention masked whether the
+ * declaration line un-excluded too, so ITS OWN mention masked whether the
  * real usage was ever separately detected). Matching each occurrence's
  * absolute character offset instead of its line number closes this
  * whole class at once: only the exact declaration/item occurrence is

@@ -748,7 +748,7 @@ test('a no-`from` export list re-exporting the SECOND declarator of a bare, sing
         'SECOND declarator (`helper`) never got a real declaration ' +
         'line at all, so the no-`from` item fell back to the ' +
         "export-list's own line and the const statement's own " +
-        '(unexcluded) mention of `helper` registered as a false ' +
+        '(un-excluded) mention of `helper` registered as a false ' +
         'self-reference, masking a genuinely unimported export as ' +
         'production',
     );
