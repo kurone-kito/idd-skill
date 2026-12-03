@@ -14,6 +14,86 @@ discipline and has no tag.
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-03
+
+Release cut after the Windows hardening of the merge, recovery, and pre-push
+gate paths. Several of these changes alter behavior on Windows, and one
+refusal also applies to POSIX, so read the default changes below before
+re-syncing. The signed tag is the separate operator-gated step that follows.
+
+### Added
+
+- Add the optional `commands.pre-push-validate-windows` entry for the win32
+  pre-push gate. The gate reads it only on Windows, runs it in place of
+  `pre-push-validate` when its value is usable, and falls back to
+  `pre-push-validate` when the value is not usable (#5421, #5423).
+
+### Changed
+
+- Default changes, read these before re-syncing:
+  - Merge readiness reads repository files through the raw route. A repository
+    file above 104,857,600 bytes (100 MiB) that the readiness audit reads
+    becomes a `repository-file-too-large` blocker. A file whose raw bytes do not
+    match its listed blob sha raises an error, and a file that a listing of 1000
+    or more entries omits, but that its path request still returns, raises an
+    error because the listing may be truncated. A failed raw read names the
+    repository path (#5348, #5354, #5383). Migration: keep the audited files under
+    the limit, out of Git LFS, and out of directories with 1000 or more entries,
+    and resolve any named blocker before merging.
+  - On win32, the worktree remnant check decides condition 5 from process
+    records, so condition 5 can now be met on Windows, where it was always unmet
+    before. A live 32-bit process, or a record that cannot be resolved or read,
+    keeps it unmet with a printed reason (#5356, #5357, #5371). Migration: a
+    Windows recovery that always stopped at condition 5 can now pass it, so
+    review the printed reason on each recovery before relying on the result.
+  - On win32, the merged-PR cleanup of F4 stops before any mutation when a live
+    64-bit process has its working directory inside the merged worktree, or when
+    the check cannot decide (#5377). Migration: close the holding process and
+    rerun the cleanup; for an absent worktree or any other `worktree-unknown`
+    report, the report names the cause, and the operator decides how to clear it.
+  - On win32, a timed-out hook waits for its tree kill, and on the descendant
+    fallback it ends the hook's descendant processes, which the previous version
+    left running. The critique telemetry watchdog no longer opens terminal
+    windows or runs with `NODE_OPTIONS` in its environment, and a hook timeout
+    above the Node timer limit is clamped to that limit (#5350, #5376, #5385).
+    Migration: a descendant of a timed-out win32 hook now ends on the fallback
+    path, a timeout may settle later by a bounded wait, and any local
+    `NODE_OPTIONS` setting that the watchdog relied on needs a re-check.
+  - An `iddVersion`-only change to `.github/idd/config.json` passes the F2.5
+    check in the standard merge handoff and in the lite tier-object branch, and
+    on the lite path a file-mode change alongside it passes as well (#5370).
+    Migration: none, because that value grants no merge authority.
+  - On both platforms, local admission refuses a `.github` that is a regular
+    file. On win32, the repository-policy readers and primary worktree recovery
+    refuse it too, where they previously read the policy as absent and applied
+    the defaults (#5407, #5409, #5412, #5443). Migration: replace the regular
+    file with the `.github` directory that holds the policy, or remove it when no
+    repository policy is intended, because the refusal names the path.
+  - On win32, the direct pre-push gate runs under a stall watchdog. A gate that
+    prints nothing for sixty minutes is ended with its process tree, and the
+    result names the time and the last line of output. The gate's output is now
+    shown on the terminal (#5414). Migration: a gate that is silent for sixty
+    minutes now stops, so rerun it or find the step that hangs.
+  - A populated submodule's worktree-private `modules/` directory no longer holds
+    F4 step 5. The helper renames only that directory under `f4-preserved`,
+    removes the worktree without `--force`, and never touches the common
+    `.git/modules` directory (#5436). Migration: the preserved directory stays
+    under `f4-preserved`, and the run no longer stops at this step.
+- Document the per-host split of the pre-push gate in the PR-submit, overview,
+  customization, and design-rationale guidance, and say that the win32 entry is
+  read from the repository's own config (#5425, #5430, #5431, #5437, #5439).
+- Cap the completed-draft review of issue authoring at two rounds with a
+  follow-up route, add a premise check that reproduces test results, and stop
+  before drafting a change that spans several call sites or modules (#5415).
+- Add the iddVersion exception to the lite config-match and onboarding text, add
+  the repository file size blockers to the readiness docs, and document
+  per-process SSH signing for the tag helper (#5366, #5372, #5374, #5375).
+
+### Fixed
+
+- Keep an operator-set `commands.pre-push-validate-windows` value on a forced
+  re-import of `.github/idd/config.json` (#5424).
+
 ## [0.18.0] - 2026-11-23
 
 Release cut after the auto-decide, provisional-decision, standing-approval,
