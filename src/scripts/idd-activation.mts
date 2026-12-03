@@ -241,25 +241,53 @@ function walkRegularFiles(
 function defaultBranchOptsIn(runGit: GitTextRunner, topLevel: string): boolean {
   try {
     const ref = runGit(
-      ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'],
+      [
+        '--no-lazy-fetch',
+        'symbolic-ref',
+        '--quiet',
+        'refs/remotes/origin/HEAD',
+      ],
       topLevel,
     ).replace(/\n$/u, '');
     if (!/^refs\/remotes\/origin\/\S+$/u.test(ref)) return false;
+    // Resolve the ref once, so the configuration and the tree come from the
+    // same commit even if a fetch moves the ref between two reads.
+    const commit = runGit(
+      [
+        '--no-lazy-fetch',
+        'rev-parse',
+        '--verify',
+        '--quiet',
+        `${ref}^{commit}`,
+      ],
+      topLevel,
+    ).trim();
+    if (!/^[0-9a-f]{40,64}$/u.test(commit)) return false;
     const config: unknown = JSON.parse(
       runGit(
-        ['--no-lazy-fetch', 'show', `${ref}:${DEFAULT_CONFIG_PATH}`],
+        ['--no-lazy-fetch', 'show', `${commit}:${DEFAULT_CONFIG_PATH}`],
         topLevel,
       ),
     );
     if (resolveInstructionsSource(config) !== 'repository-local') return false;
     const tracked = new Map<string, string>();
+    // `-z` keeps each path raw: without it, Git quotes names that hold
+    // non-ASCII bytes, quotes, or backslashes.
     const listing = runGit(
-      ['--no-lazy-fetch', 'ls-tree', '-r', ref, '--', INSTRUCTIONS_DIR],
+      [
+        '--no-lazy-fetch',
+        'ls-tree',
+        '-r',
+        '-z',
+        commit,
+        '--',
+        INSTRUCTIONS_DIR,
+      ],
       topLevel,
     );
-    for (const line of listing.split('\n')) {
-      if (line === '') continue;
-      const match = /^(\d{6}) (\w+) ([0-9a-f]+)\t(.+)$/u.exec(line);
+    for (const entry of listing.split('\0')) {
+      if (entry === '') continue;
+      const match = /^(\d{6}) (\w+) ([0-9a-f]+)\t([\s\S]+)$/u.exec(entry);
       if (
         match === null ||
         match[2] !== 'blob' ||

@@ -871,7 +871,11 @@ function optInRealGit(args: string[], cwd: string): string {
   });
 }
 
-/** Records each call and fails the test on a subcommand outside the allowance. */
+/**
+ * Records each call and fails the test on a subcommand outside the allowance.
+ * Every opt-in read must carry `--no-lazy-fetch` as its first argument, so the
+ * recorded argument lists, not only the subcommands, are checked.
+ */
 function optInSpy(calls: string[][]) {
   return (args: string[], cwd: string): string => {
     const sub = args[0] === '--no-lazy-fetch' ? args[1] : args[0];
@@ -880,6 +884,17 @@ function optInSpy(calls: string[][]) {
       OPT_IN_ALLOWED.has(sub as string),
       `unexpected git subcommand: ${args.join(' ')}`,
     );
+    const optInRead =
+      ['symbolic-ref', 'show', 'ls-tree', 'hash-object'].includes(
+        sub as string,
+      ) || args.includes('--verify');
+    if (optInRead) {
+      assert.equal(
+        args[0],
+        '--no-lazy-fetch',
+        `opt-in read without --no-lazy-fetch: ${args.join(' ')}`,
+      );
+    }
     return optInRealGit(args, cwd);
   };
 }
@@ -1098,6 +1113,45 @@ test('#5467 6a: an opted-in checkout with a verified receipt reports ready at th
     },
   });
   assert.ok(calls.length > 0);
+});
+
+test('#5467 non-ASCII instruction filenames still match the checkout', () => {
+  const root = mkdtempSync(join(tmpdir(), 'b5467u-'));
+  try {
+    const repo = join(root, 'repo');
+    mkdirSync(repo, { recursive: true });
+    optInGit(repo, ['init', '--quiet']);
+    optInGit(repo, ['commit', '--allow-empty', '--quiet', '-m', 'init']);
+    writeText(join(repo, OPT_IN_CORE), '# core\n');
+    writeText(join(repo, '.github/instructions/é.instructions.md'), 'e\n');
+    writeText(join(repo, '.github/idd/config.json'), OPT_IN_CONFIG);
+    optInGit(repo, ['add', '-A']);
+    optInGit(repo, ['commit', '--quiet', '-m', 'content']);
+    optInGit(repo, ['update-ref', 'refs/remotes/origin/main', 'HEAD']);
+    optInGit(repo, [
+      'symbolic-ref',
+      'refs/remotes/origin/HEAD',
+      'refs/remotes/origin/main',
+    ]);
+    const xdg = join(root, 'data');
+    writeText(join(xdg, 'idd-skill', 'current', OPT_IN_CORE), '# core\n');
+    const home = join(root, 'home');
+    mkdirSync(home, { recursive: true });
+    const result = computeActivationForSession({
+      cwd: realpathSync(repo),
+      env: {
+        HOME: home,
+        XDG_CONFIG_HOME: join(root, 'config'),
+        XDG_DATA_HOME: xdg,
+      },
+      homedir: home,
+      sessionId: OPT_IN_SESSION,
+    });
+    assert.equal(result.selection?.status, 'ready');
+    assert.equal(result.selection?.reason, 'repository-instructions-opt-in');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('#5467 6b: an opted-in checkout with an absent receipt reports ready', () => {
