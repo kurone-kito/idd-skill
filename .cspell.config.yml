@@ -5,6 +5,12 @@ cache:
   cacheLocation: node_modules/.cache/cspell/.cspell.cache
   cacheStrategy: metadata
   useCache: true
+dictionaries:
+  - al
+  - cpp-compound-words
+  - cpp-legacy
+  - python
+  - python-common
 language: en,ja
 version: '0.2'
 # #3288: vendored real (and synthetic-gap) GitHub issue prose, quoted
@@ -17,6 +23,7 @@ version: '0.2'
 # grandfathered exception, its own `note` field says so, has no fetchable
 # id at all); none of this is this repository's own prose to fix.
 ignorePaths:
+  - .cspell.config.yml
   - tests/fixtures/issue-body-corpus/**
   - tests/fixtures/bot-comment-corpus/**
   # #3754: the policy-audit positive snapshot keeps only targeted document
@@ -26,84 +33,47 @@ ignorePaths:
   # #3623: real `icacls /save` output (UTF-16LE), quoted as captured; the SDDL
   # flag tokens in it are not this repository's own prose.
   - tests/fixtures/windows-acl/**
-words:
-  - DACL
-  - desync
-  - desynced
-  - idd
-  - includ
-  - isort
-  - Kiro
-  - kurone
-  - ntdll
-  - ONNX
-  - octocat
-  - OGDS
-  - Igarbage
-  - OICI
-  - OICIID
-  - OICIIOID
-  - PAIAR
-  - pnpmfile
-  - pueue
-  - pylint
-  - pytest
-  - pyproject
-  - qwen
-  - requir
-  - SAFA
-  - SDDL
-  - tmpfs
-  - TOCTOU
-  - tsfile
-  - undispositioned
-  - unexcluded
-  - unheld
-  - unioned
-  - unmigrated
-  - unmirrored
-  - unpushed
-  - unreplied
-  - unrouted
-  - unscored
-  - unwaived
-  - Esync
-  - minimizable
-  - waivable
-  - nohup
-  - rollup
-  - GHEC
-  - GHES
-  - ghinstance
-  - WHATWG
-  - dedented
-  - dedup
-  - deinitialized
-  - demotability
-  - deprioritize
-  - dofork
-  - ministral
-  - nektos
-  - nvmrc
-  - remediations
-  - ification
-  - expir
-  - uration
-  - ation
-  - ying
-  - reauthentication
-  - untriggerable
-  - rethrew
-  - resumability
-  - vrchat
-  - blockedby
-  - unfetched
+ignoreRegExpList:
   # #3269: fragments of real GraphQL review-thread/comment node ids
   # (PullRequestReviewThread/-Comment, base64-like opaque suffixes),
   # quoted verbatim from live kurone-kito/idd-skill PR #3160/#3154/#3196
   # data in test fixtures -- not invented words.
-  - PRRC
-  - PRRT
-  - Wpaqs
-  - Iwjk
-  - xzgrt
+  - PRR[CT]_[a-zA-Z0-9]*
+  - D:PAI
+  - OICI[A-Z]*
+words:
+  - ation
+  - dacl
+  - dedented
+  - deinitialized
+  - demotability
+  - ghes
+  - ghinstance
+  - idd
+  - ification
+  - includ
+  - kiro
+  - ministral
+  - nektos
+  - ntdll
+  - nohup
+  - octocat
+  - ogds
+  - pnpmfile
+  - pueue
+  - reauthentication
+  - requir
+  - resumability
+  - rethrew
+  - safa
+  - sddl
+  - tmpfs
+  - tsfile
+  - unexcluded
+  - unfetched
+  - unmirrored
+  - unrouted
+  - untriggerable
+  - uration
+  - ying
+  - vrchat
