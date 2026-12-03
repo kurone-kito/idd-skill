@@ -93,6 +93,11 @@ re-syncing. The signed tag is the separate operator-gated step that follows.
 
 - Keep an operator-set `commands.pre-push-validate-windows` value on a forced
   re-import of `.github/idd/config.json` (#5424).
+- Ship `claim-orchestrator.instructions.md` in the core import. The template
+  had the file, but no core import path carried it, so a re-sync did not
+  install it for orchestrator sessions. Its opening paragraph also said that
+  the claim instructions linked to it, which they did not, and that sentence is
+  removed (#5451).
 
 ## [0.18.0] - 2026-11-23
 
