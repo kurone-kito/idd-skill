@@ -566,7 +566,7 @@ export function collectRoutingInput({
   // list, so a null here means the PR closed/vanished between the two
   // calls -- a genuine TOCTOU race, not a routine state; the generic
   // stdout-on-failure recovery the pre-migration ghJson wrapper also
-  // applied here is dropped as untriggerable (gh pr view --json is not
+  // applied here is dropped as un-trigger-able (gh pr view --json is not
   // documented to exit non-zero while still emitting valid JSON, unlike
   // gh pr checks).
   const mergeState = port.getChangeRequest(issuePr.number);

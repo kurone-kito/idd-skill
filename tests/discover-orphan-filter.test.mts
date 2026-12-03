@@ -2002,7 +2002,7 @@ test('filterOrphanIssues applies the effort hint as a soft tie-breaker within a 
   assert.equal(result.orphans.find((o) => o.number === 4)?.effort, 'L');
 });
 
-test('filterOrphanIssues leaves orphans unrouted when suitability is disabled', async () => {
+test('filterOrphanIssues leaves orphans un-routed when suitability is disabled', async () => {
   const m = (n: number) => `<!-- idd-skill-autopilot-suitability: ${n} -->`;
   const issues = [
     { number: 1, title: 'low', state: 'OPEN', body: `task\n${m(1)}` },

@@ -8283,7 +8283,7 @@ test('#3269 negative: a history whose totalCount exceeds the fetched revisions i
           body: edits[0].diff,
           // The real edit count (5) exceeds the fetched page (2 nodes) --
           // an incomplete history must fail closed, never assume the
-          // unfetched earlier revisions were also cosmetic.
+          // un-fetched earlier revisions were also cosmetic.
           userContentEdits: { totalCount: 5, edits },
         },
         {
