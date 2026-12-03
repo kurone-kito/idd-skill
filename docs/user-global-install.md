@@ -474,7 +474,8 @@ branch, through the local object of `refs/remotes/origin/HEAD`, with no network
 call. The value and the instruction-file tree come from that commit, and the
 working tree is compared with it, never trusted as is. A default branch that has
 not been fetched is seen as it was at the last fetch. Any unresolved read means
-no opt-in. An opted-in checkout whose instruction files match the default-branch
+no opt-in; this fail-closed rule is a precaution (preventive; no observed
+incident yet). An opted-in checkout whose instruction files match the default-branch
 tree by Git object ID, and whose session ID is non-empty, reports `ready` with
 `instructionsRoot` set to the checkout root and `selection.reason` set to
 `repository-instructions-opt-in`. It needs no bind and no prepare. Such a
