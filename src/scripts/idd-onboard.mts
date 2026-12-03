@@ -682,7 +682,7 @@ function insertAfterPostFixValidate(
   const indent = /^[ \t]*/u.exec(text.slice(lineStart))?.[0] ?? '';
   const eol = text.includes('\r\n') ? '\r\n' : '\n';
   const row = `"${key}": "${escapeJsonStringContent(value)}"`;
-  return text.slice(0, end) + ',' + eol + indent + row + text.slice(end);
+  return `${text.slice(0, end)},${eol}${indent}${row}${text.slice(end)}`;
 }
 
 /**

@@ -14,7 +14,11 @@
   },
   "linter": {
     "rules": {
+      "complexity": {
+        "useIndexOf": "warn"
+      },
       "style": {
+        "useTemplate": "warn",
         "noRestrictedImports": {
           "level": "error",
           "options": {
