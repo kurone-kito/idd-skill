@@ -888,6 +888,7 @@ test('helper runtime inspection rejects a shell-metacharacter packageSpec and ac
 test('policy normalization provides default-safe values and supports aliases', () => {
   assert.deepEqual(normalizePolicyConfig(null), {
     issueScope: 'roadmap-first',
+    instructionsSource: 'distribution',
     orchestrator: {
       maxWorkers: 2,
       hostLoadClearStreak: 3,
@@ -1141,6 +1142,7 @@ test('policy normalization provides default-safe values and supports aliases', (
     }),
     {
       issueScope: 'orphan-first',
+      instructionsSource: 'distribution',
       orchestrator: {
         maxWorkers: 2,
         hostLoadClearStreak: 3,

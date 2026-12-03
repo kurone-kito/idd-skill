@@ -304,6 +304,7 @@ interface PolicyConfigFile {
       | 'user-global';
   };
   issueScope?: 'roadmap' | 'roadmap-first' | 'orphan-first';
+  instructionsSource?: 'distribution' | 'repository-local';
   orphanFirstPolicy?: 'none' | 'maintainer-approved' | 'public-disabled';
   skipIssueAuthorApprovalGate?: boolean;
   standingApprovals?: {
@@ -819,6 +820,7 @@ export const policyConfigKeys = [
   'commands',
   'helperRuntime',
   'issueScope',
+  'instructionsSource',
   'orphanFirstPolicy',
   'skipIssueAuthorApprovalGate',
   'standingApprovals',

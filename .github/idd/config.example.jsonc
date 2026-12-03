@@ -276,6 +276,12 @@
   //   "confirmationLabelName": "status:needs-confirmation"
   // },
 
+  // Which instruction files a checkout of this repository uses.
+  // - "distribution" (default): the distributed instruction files.
+  // - "repository-local": the checkout's own instruction files. This exact
+  //   value is the only opt-in; any value other than these two is invalid.
+  // "instructionsSource": "distribution",
+
   // Free text that names the selected critique-loop profile, for people. No
   // helper reads it. Default: omitted.
   // "critiqueLoopProfile": "default",

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { classifyLiveConfigSchemaFinding } from '../src/scripts/idd-doctor.mts';
 import {
   AUTHORING_JOURNAL_REFERENCE_PATTERN,
   AUTO_DECIDE_CLASSES,
@@ -30,6 +31,7 @@ import {
   resolveEffectiveDevelopmentBranch,
   resolveEffectiveIssueAuthoringDelegate,
   resolveEffectiveProvider,
+  resolveInstructionsSource,
   resolveIssueAuthoringAdversarialWaitCeiling,
   resolveMergePolicy,
   selectDesyncedIndex,
@@ -56,6 +58,206 @@ test('issueScope defaults to roadmap-first and accepts all values', () => {
     normalizePolicyConfig({ issueScope: 'bogus' }).issueScope,
     'roadmap-first',
   );
+});
+
+test('instructionsSource defaults to distribution and only the exact repository-local value opts in', () => {
+  assert.equal(POLICY_DEFAULTS.instructionsSource, 'distribution');
+  assert.equal(normalizePolicyConfig({}).instructionsSource, 'distribution');
+  assert.equal(
+    normalizePolicyConfig({ instructionsSource: 'distribution' })
+      .instructionsSource,
+    'distribution',
+  );
+  assert.equal(
+    normalizePolicyConfig({ instructionsSource: 'repository-local' })
+      .instructionsSource,
+    'repository-local',
+  );
+  for (const value of [
+    'bogus',
+    'Repository-Local',
+    ' repository-local',
+    'repository-local ',
+    '',
+    true,
+    1,
+    null,
+    ['repository-local'],
+    { value: 'repository-local' },
+  ]) {
+    assert.equal(
+      normalizePolicyConfig({ instructionsSource: value }).instructionsSource,
+      'distribution',
+      `${JSON.stringify(value)} must resolve to distribution`,
+    );
+  }
+});
+
+test('instructionsSource leaves every other resolved setting unchanged', () => {
+  const withoutSetting = (policy: object) =>
+    Object.fromEntries(
+      Object.entries(policy).filter(([key]) => key !== 'instructionsSource'),
+    );
+  const baseline = withoutSetting(normalizePolicyConfig(null));
+  for (const value of ['distribution', 'repository-local', 'bogus', 7]) {
+    assert.deepEqual(
+      withoutSetting(normalizePolicyConfig({ instructionsSource: value })),
+      baseline,
+      `${JSON.stringify(value)}`,
+    );
+  }
+});
+
+test('resolveInstructionsSource returns repository-local only for the exact own string value', () => {
+  assert.equal(resolveInstructionsSource({}), 'distribution');
+  assert.equal(
+    resolveInstructionsSource({ instructionsSource: 'distribution' }),
+    'distribution',
+  );
+  assert.equal(
+    resolveInstructionsSource({ instructionsSource: 'repository-local' }),
+    'repository-local',
+  );
+  for (const value of [
+    'bogus',
+    'Repository-Local',
+    ' repository-local',
+    'repository-local ',
+    '',
+    true,
+    1,
+    null,
+    undefined,
+    ['repository-local'],
+    { value: 'repository-local' },
+    Object('repository-local'),
+  ]) {
+    assert.equal(
+      resolveInstructionsSource({ instructionsSource: value }),
+      'distribution',
+      `${String(JSON.stringify(value))} must resolve to distribution`,
+    );
+  }
+});
+
+test('resolveInstructionsSource falls back to distribution for a document that is not a plain object', () => {
+  for (const document of [
+    null,
+    undefined,
+    ['repository-local'],
+    [{ instructionsSource: 'repository-local' }],
+    Object.assign(['x'], { instructionsSource: 'repository-local' }),
+    'repository-local',
+    7,
+    true,
+  ]) {
+    assert.equal(
+      resolveInstructionsSource(document),
+      'distribution',
+      `${String(JSON.stringify(document))} must resolve to distribution`,
+    );
+  }
+});
+
+test('resolveInstructionsSource rejects a class instance and any other non-plain object', () => {
+  class Holder {
+    instructionsSource = 'repository-local';
+  }
+  const date = Object.assign(new Date(0), {
+    instructionsSource: 'repository-local',
+  });
+  const map = Object.assign(new Map(), {
+    instructionsSource: 'repository-local',
+  });
+  const resetArray = Object.setPrototypeOf(
+    Object.assign(['x'], { instructionsSource: 'repository-local' }),
+    null,
+  );
+  for (const [label, document] of [
+    ['class instance', new Holder()],
+    ['Date', date],
+    ['Map', map],
+    ['array with a reset prototype', resetArray],
+  ] as const) {
+    assert.equal(resolveInstructionsSource(document), 'distribution', label);
+  }
+  assert.equal(
+    resolveInstructionsSource(
+      Object.assign(Object.create(Object.prototype), {
+        instructionsSource: 'repository-local',
+      }),
+    ),
+    'repository-local',
+  );
+});
+
+test('resolveInstructionsSource reads own properties only', () => {
+  // A plain-prototype object that answers every read still has no own property.
+  const answersEveryRead = new Proxy(
+    {},
+    { get: () => 'repository-local' },
+  ) as object;
+  assert.equal(resolveInstructionsSource(answersEveryRead), 'distribution');
+  const inherited = Object.create({ instructionsSource: 'repository-local' });
+  assert.equal(resolveInstructionsSource(inherited), 'distribution');
+  const bare = Object.create(null) as Record<string, unknown>;
+  bare.instructionsSource = 'repository-local';
+  assert.equal(resolveInstructionsSource(bare), 'repository-local');
+  assert.equal(
+    resolveInstructionsSource(
+      JSON.parse('{"__proto__":{"instructionsSource":"repository-local"}}'),
+    ),
+    'distribution',
+  );
+});
+
+test('resolveInstructionsSource agrees with normalizePolicyConfig on every JSON-reachable input', () => {
+  for (const document of [
+    {},
+    { instructionsSource: 'distribution' },
+    { instructionsSource: 'repository-local' },
+    { instructionsSource: 'bogus' },
+    { instructionsSource: 3 },
+    { instructionsSource: null },
+    { instructionsSource: {} },
+    { instructionsSource: [] },
+    null,
+    [],
+    Object.assign(['x'], { instructionsSource: 'repository-local' }),
+    'text',
+    0,
+  ]) {
+    assert.equal(
+      resolveInstructionsSource(document),
+      normalizePolicyConfig(document).instructionsSource,
+      JSON.stringify(document),
+    );
+  }
+});
+
+test('the policy schema accepts both instructionsSource values and rejects anything else', () => {
+  const schema = loadJson('schemas/policy.schema.json');
+  const base = loadJson('fixtures/schemas/policy.valid.json') as Record<
+    string,
+    unknown
+  >;
+  assert.deepEqual(validate(base, schema), []);
+  for (const value of ['distribution', 'repository-local']) {
+    const config = { ...base, instructionsSource: value };
+    assert.deepEqual(validate(config, schema), [], value);
+    assert.equal(classifyLiveConfigSchemaFinding(config, schema), null, value);
+  }
+  for (const value of ['bogus', 'Repository-Local', '', 1, true, null, []]) {
+    const config = { ...base, instructionsSource: value };
+    const errors = validate(config, schema);
+    assert.ok(
+      errors.some((error) => error.includes('$.instructionsSource')),
+      `${JSON.stringify(value)} must be reported at $.instructionsSource: ${errors.join('; ')}`,
+    );
+    const finding = classifyLiveConfigSchemaFinding(config, schema);
+    assert.equal(finding?.level, 'error', JSON.stringify(value));
+    assert.match(finding?.message ?? '', /instructionsSource/u);
+  }
 });
 
 test('orchestrator.maxWorkers defaults to 2, accepts 1..8, and falls back for invalid values', () => {
