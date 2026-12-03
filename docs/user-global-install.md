@@ -142,28 +142,36 @@ whose payload chezmoi applies therefore has no receipt, and activation reports
 Decision (issue #5469, option 1): the installer owns the receipt on each
 machine, chezmoi deploys it there, and each re-import regenerates it.
 
-The receipt is bound to the machine that wrote it. Its entries are absolute
-paths under that machine's data root, and its `current` link entry names a
-version directory under the same root. Do not copy one machine's receipt to
-another machine or home, and do not template it across machines. A receipt from
-another home is not expected to validate. This is read from the receipt parser,
-which checks each path against the data root; copying across homes was not
-tested.
+The receipt records absolute paths, so it describes the machine that wrote it.
+The parser checks the `current` link entry and the OpenCode instruction target
+against the data root. Other entries, such as the skill dispatch files and the
+harness entry files, are absolute paths under the user's home. A receipt can
+therefore parse while listing another home's paths. Copy a receipt only to the
+machine that wrote it, and do not template one across machines (preventive; no
+observed incident yet).
 
 Consumer steps for each machine, as part of the re-import procedure:
 
 1. Run `node scripts/idd-onboard.mjs --install-user-global` from the released
-   checkout. It writes the payload, the `current` link, and `receipt.json`.
+   checkout. It writes the payload, the `current` link, and `receipt.json`. It
+   does not prepare a selection. Without a receipt, activation reports
+   `migration-required` (observed in issue `#5469`).
 2. Put the generated `receipt.json` under chezmoi management for that machine
    only. Chezmoi must be told to manage it, because it does not do so by
    default.
-3. Refresh the receipt on every re-import. Regenerate it with step 1 and
+3. Prepare the selected set from inside the checkout. Run
+   `node scripts/idd-onboard.mjs --distribution prepare` with `--session-id <id>`
+   and `--source <checkout>`, as described in
+   [Distribution selection](#distribution-selection). Bind refuses until a
+   verified, prepared selection exists. A bound session without preparation
+   reports `preparation-missing`, not `ready`.
+4. Refresh the receipt on every re-import. Regenerate it with step 1 and
    redeploy it with step 2, because the receipt records the hash of each
    installed file and the version link. A conflicting receipt is reported as
    `not-verified-usable`; see [Skill dispatch and migration](#skill-dispatch-and-migration).
-4. In each repository session, activation reports `binding-required` once the
-   receipt is in place. Run `node scripts/idd-onboard.mjs --distribution bind
-   --session-id <id>`, then rerun activation, which reports `ready`.
+5. In each repository session, when activation reports `binding-required`, run
+   `node scripts/idd-onboard.mjs --distribution bind --session-id <id>`, then
+   rerun activation. It reports `ready` only after step 3 has succeeded.
 
 Verification on the released tag `v0.19.0` (isolated `HOME` and
 `XDG_DATA_HOME`, WSL, no real home touched): with the receipt present,
