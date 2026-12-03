@@ -4621,7 +4621,7 @@ test('a release is proven by the claim own unclaim marker, not by its absence', 
   );
   assert.equal(
     store.history.comments.some((c) =>
-      c.body.includes('unclaimed-by: ' + coordAgent),
+      c.body.includes(`unclaimed-by: ${coordAgent}`),
     ),
     false,
   );

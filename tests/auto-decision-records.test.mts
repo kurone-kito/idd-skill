@@ -1091,7 +1091,7 @@ test('a comma-containing confirmation label makes link reads unreadable', () => 
     {
       repository: REPOSITORY,
       number: 100,
-      confirmationLabel: CONFIRMATION_LABEL + ',another-label',
+      confirmationLabel: `${CONFIRMATION_LABEL},another-label`,
       policyPath: TRUSTED_POLICY,
     },
     github,

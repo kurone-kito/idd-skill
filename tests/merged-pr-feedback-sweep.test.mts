@@ -3224,7 +3224,7 @@ function rawWorkflowStepBlock(
   stepName: string,
 ): readonly string[] {
   const jobHeader = `  ${jobName}:`;
-  const jobStart = lines.findIndex((line) => line === jobHeader);
+  const jobStart = lines.indexOf(jobHeader);
   assert.notEqual(jobStart, -1, `job ${jobName} must be present`);
   const nextJobStart = lines.findIndex(
     (line, index) => index > jobStart && /^ {2}[\w-]+:\s*$/.test(line),

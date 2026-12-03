@@ -3207,7 +3207,7 @@ test('standingApprovals: an out-of-range maxRaisePct disables the budget class a
     assert.equal(
       normalized.standingApprovals.budgetRaise.enabled,
       false,
-      'maxRaisePct ' + JSON.stringify(maxRaisePct),
+      `maxRaisePct ${JSON.stringify(maxRaisePct)}`,
     );
     const diagnostic = inspectStandingApprovals(config)[0];
     assert.equal(diagnostic.status, 'invalid');
@@ -3235,7 +3235,7 @@ test('standingApprovals: a non-positive maxCandidateFiles disables the split cla
     assert.equal(
       normalizePolicyConfig(config).standingApprovals.split.enabled,
       false,
-      'maxCandidateFiles ' + JSON.stringify(maxCandidateFiles),
+      `maxCandidateFiles ${JSON.stringify(maxCandidateFiles)}`,
     );
     const diagnostic = inspectStandingApprovals(config)[1];
     assert.equal(diagnostic.status, 'invalid');
