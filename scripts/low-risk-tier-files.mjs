@@ -30,7 +30,25 @@ const MAX_FILE_PAGES = 50;
  * 3,000 or more may be truncated, while 2,999 is complete.
  */
 const REST_ROW_CAP = 3000;
-const NAME_PATTERN = /^[A-Za-z0-9_.-]+$/;
+/**
+ * The values of GraphQL's `PatchStatus`. A file with any other change type is
+ * not understood, so its pull request is `files-unknown` rather than one that
+ * could hide a rename.
+ */
+const CHANGE_TYPES = new Set([
+  'ADDED',
+  'CHANGED',
+  'COPIED',
+  'DELETED',
+  'MODIFIED',
+  'RENAMED',
+]);
+/**
+ * A GitHub owner or repository name; `.` and `..` are not names. The adapter's
+ * `listChangeRequestFilesForRenames` keeps the same pattern, so change both
+ * together.
+ */
+const NAME_PATTERN = /^(?!\.{1,2}$)[A-Za-z0-9_.-]+$/;
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -92,7 +110,8 @@ function parseFilesPage(node) {
       !isRecord(entry) ||
       typeof entry.path !== 'string' ||
       entry.path === '' ||
-      typeof entry.changeType !== 'string'
+      typeof entry.changeType !== 'string' ||
+      !CHANGE_TYPES.has(entry.changeType)
     ) {
       return null;
     }

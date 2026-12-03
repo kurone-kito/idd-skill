@@ -8,7 +8,10 @@ import type {
 } from '../src/scripts/low-risk-tier-files.mts';
 import { readChangedFilesForWindow } from '../src/scripts/low-risk-tier-files.mts';
 import type { ChangeRequestRenameFiles } from '../src/scripts/provider-adapter-github.mts';
-import { listChangeRequestFilesForRenames } from '../src/scripts/provider-adapter-github.mts';
+import {
+  createGithubProviderAdapter,
+  listChangeRequestFilesForRenames,
+} from '../src/scripts/provider-adapter-github.mts';
 
 const OWNER = 'example-owner';
 const REPO = 'example-repo';
@@ -415,6 +418,58 @@ test('in one window only the pull request with a rename reads REST, and a rename
   assert.deepEqual(rest.calls, [[OWNER, REPO, 5001]]);
 });
 
+test('a malformed REST row beside intact rename rows is files-unknown through the real function', () => {
+  const server = createFakeGraphql(RENAME_FIXTURE);
+  const renamedRow = {
+    filename: 'docs/new.md',
+    status: 'renamed',
+    previous_filename: 'docs/old.md',
+  };
+  const read = (rows: unknown[]) =>
+    readChangedFilesForWindow(OWNER, REPO, [5001], {
+      graphql: server.graphql,
+      renamedFiles: (owner, repo, number) =>
+        listChangeRequestFilesForRenames(owner, repo, number, () => rows),
+    });
+  // The same rows without the malformed one are complete.
+  assert.deepEqual(
+    read([renamedRow, { filename: 'src/x.mts', status: 'modified' }]),
+    [complete(5001, ['docs/new.md', 'src/x.mts'], ['docs/old.md'])],
+  );
+  // A malformed row makes the whole REST read fail, so the record is unknown.
+  assert.deepEqual(read([renamedRow, []]), [unknown(5001)]);
+  assert.deepEqual(read([renamedRow, { filename: 'src/x.mts' }]), [
+    unknown(5001),
+  ]);
+  assert.deepEqual(read([renamedRow, null]), [unknown(5001)]);
+});
+
+test('every GraphQL change type is understood, and only RENAMED reads REST', () => {
+  const types = ['ADDED', 'CHANGED', 'COPIED', 'DELETED', 'MODIFIED'];
+  const server = createFakeGraphql({
+    5001: {
+      pages: [
+        types.map((changeType) => ({
+          path: `docs/${changeType.toLowerCase()}.md`,
+          changeType,
+        })),
+      ],
+    },
+  });
+  const rest = createRenamedStub();
+  const result = readChangedFilesForWindow(OWNER, REPO, [5001], {
+    graphql: server.graphql,
+    renamedFiles: rest.renamedFiles,
+  });
+  assert.deepEqual(result, [
+    complete(
+      5001,
+      types.map((changeType) => `docs/${changeType.toLowerCase()}.md`),
+    ),
+  ]);
+  assert.equal(rest.calls.length, 0);
+});
+
 test('a malformed REST result is files-unknown', () => {
   const server = createFakeGraphql(RENAME_FIXTURE);
   for (const answer of [
@@ -584,6 +639,20 @@ test('a malformed pull request value is files-unknown, and a clean one with an e
         { nodes: [{ path: 'docs/a.md', changeType: 5 }] },
       ),
     ],
+    [
+      'a changeType that GraphQL does not define',
+      cleanPullRequestNode(
+        {},
+        { nodes: [{ path: 'docs/a.md', changeType: 'MOVED' }] },
+      ),
+    ],
+    [
+      'a lowercase changeType',
+      cleanPullRequestNode(
+        {},
+        { nodes: [{ path: 'docs/a.md', changeType: 'renamed' }] },
+      ),
+    ],
   ];
   const rest = createRenamedStub();
   for (const [name, node] of malformed) {
@@ -696,6 +765,52 @@ test('a pull request whose retry keeps the defective shape is files-unknown', ()
   assert.deepEqual(result, [complete(5001, ['docs/a.md']), unknown(5002)]);
 });
 
+test('a batch and its retries that keep a missing repository or key are files-unknown for every pull request', () => {
+  const rest = createRenamedStub();
+  for (const response of [
+    { data: { repository: null } },
+    { data: { repository: {} } },
+    { data: {} },
+  ]) {
+    const calls: number[][] = [];
+    const result = readChangedFilesForWindow(OWNER, REPO, [5001, 5002], {
+      graphql: (query) => {
+        calls.push(
+          [...query.matchAll(/pr(\d+): pullRequest/g)].map((m) => Number(m[1])),
+        );
+        return response;
+      },
+      renamedFiles: rest.renamedFiles,
+    });
+    assert.deepEqual(result, [unknown(5001), unknown(5002)]);
+    assert.deepEqual(calls, [[5001, 5002], [5001], [5002]]);
+  }
+});
+
+test('one pull request whose REST read fails does not affect another with a rename', () => {
+  const server = createFakeGraphql({
+    5001: {
+      pages: [[{ path: 'docs/new-a.md', changeType: 'RENAMED' }]],
+    },
+    5002: {
+      pages: [[{ path: 'docs/new-b.md', changeType: 'RENAMED' }]],
+    },
+  });
+  const rest = createRenamedStub({
+    5001: new Error('gh: HTTP 502'),
+    5002: { rowCount: 1, previousFilenames: ['docs/old-b.md'] },
+  });
+  const result = readChangedFilesForWindow(OWNER, REPO, [5001, 5002], {
+    graphql: server.graphql,
+    renamedFiles: rest.renamedFiles,
+  });
+  assert.deepEqual(result, [
+    unknown(5001),
+    complete(5002, ['docs/new-b.md'], ['docs/old-b.md']),
+  ]);
+  assert.equal(rest.calls.length, 2);
+});
+
 test('a later page that fails, or a cursor that stalls, is files-unknown', () => {
   const rest = createRenamedStub();
   const twoPages: FixturePullRequest = {
@@ -782,6 +897,14 @@ test('malformed input throws before any read', () => {
     () => readChangedFilesForWindow(OWNER, 'a/b', [5001], deps),
     TypeError,
   );
+  assert.throws(
+    () => readChangedFilesForWindow('..', REPO, [5001], deps),
+    TypeError,
+  );
+  assert.throws(
+    () => readChangedFilesForWindow(OWNER, '.', [5001], deps),
+    TypeError,
+  );
   for (const bad of [0, -1, 1.5, Number.NaN, 2 ** 53, '5001']) {
     assert.throws(
       () => readChangedFilesForWindow(OWNER, REPO, [5001, bad as number], deps),
@@ -833,6 +956,15 @@ test('listChangeRequestFilesForRenames throws on a response it cannot trust', ()
   assert.throws(read(null), /not an array/);
   assert.throws(read(['a row']), /not an object/);
   assert.throws(read([null]), /not an object/);
+  // An array is `typeof 'object'`, but it is not a row.
+  assert.throws(read([[]]), /not an object/);
+  assert.throws(read([[{ status: 'modified' }]]), /not an object/);
+  assert.throws(read([{ filename: 'docs/a.md' }]), /no status/);
+  assert.throws(read([{ filename: 'docs/a.md', status: 5 }]), /no status/);
+  assert.throws(
+    read([{ filename: 'docs/a.md', status: null, previous_filename: 'x' }]),
+    /no status/,
+  );
   assert.throws(
     read([{ filename: 'docs/new.md', status: 'renamed' }]),
     /no previous_filename/,
@@ -851,6 +983,67 @@ test('listChangeRequestFilesForRenames throws on a response it cannot trust', ()
     listChangeRequestFilesForRenames(OWNER, REPO, 5001, () => []),
     { rowCount: 0, previousFilenames: [] },
   );
+});
+
+test('listChangeRequestFilesForRenames refuses a name that is not a plain owner or repository', () => {
+  let fetched = 0;
+  const fetchPage = () => {
+    fetched += 1;
+    return [];
+  };
+  for (const [owner, repo] of [
+    ['..', REPO],
+    ['.', REPO],
+    [OWNER, '..'],
+    [OWNER, '.'],
+    ['', REPO],
+    [OWNER, 'a/b'],
+    ['a b', REPO],
+  ]) {
+    assert.throws(
+      () => listChangeRequestFilesForRenames(owner, repo, 5001, fetchPage),
+      /plain name/,
+      `${owner}/${repo}`,
+    );
+  }
+  // A direct caller of the shipped module may pass a non-string.
+  for (const bad of [undefined, null, 5, {}, ['a']]) {
+    assert.throws(
+      () =>
+        listChangeRequestFilesForRenames(
+          bad as unknown as string,
+          REPO,
+          5001,
+          fetchPage,
+        ),
+      /plain name/,
+      String(bad),
+    );
+    assert.throws(
+      () =>
+        listChangeRequestFilesForRenames(
+          OWNER,
+          bad as unknown as string,
+          5001,
+          fetchPage,
+        ),
+      /plain name/,
+      String(bad),
+    );
+  }
+  assert.equal(fetched, 0);
+  // Names that merely contain dots are fine.
+  assert.deepEqual(
+    listChangeRequestFilesForRenames('a.b', '.github', 5001, fetchPage),
+    { rowCount: 0, previousFilenames: [] },
+  );
+  assert.equal(fetched, 1);
+});
+
+test('listChangeRequestFilesForRenames is not a member of the provider port', () => {
+  const port = createGithubProviderAdapter(OWNER, REPO);
+  assert.equal('listChangeRequestFilesForRenames' in port, false);
+  assert.equal(typeof port.listChangeRequestRenamedFromPaths, 'function');
 });
 
 test('listChangeRequestFilesForRenames lets a fetch failure propagate', () => {

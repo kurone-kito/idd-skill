@@ -1600,6 +1600,13 @@ const defaultChangeRequestFilesFetchPage: ChangeRequestFilesFetchPage = (
 ) => ghApiJson(path, { paginate: true });
 
 /**
+ * An owner or repository name that is safe to place in a REST path. The reader
+ * in `low-risk-tier-files.mts` keeps the same pattern for its own up-front
+ * check, so change both together.
+ */
+const REST_PATH_NAME_PATTERN = /^(?!\.{1,2}$)[A-Za-z0-9_.-]+$/;
+
+/**
  * Reads one pull request's REST file rows for its renames
  * (kurone-kito/idd-skill#5461, roadmap #5459): the row count and the
  * `previous_filename` of each renamed row. GraphQL's changed-file type has no
@@ -1610,9 +1617,10 @@ const defaultChangeRequestFilesFetchPage: ChangeRequestFilesFetchPage = (
  * `status === 'renamed'`. `fetchPage` defaults to the real paginated REST
  * call, so a test can force each failure.
  *
- * The call throws, never returns a partial result, when the response is not
- * an array, a row is not an object, or a renamed row has no
- * `previous_filename`; a failure of `fetchPage` (including
+ * The call throws, never returns a partial result, when the owner or the
+ * repository is not a plain name, the response is not an array, a row is not
+ * an object (an array or `null` is not) or has no string `status`, or a renamed
+ * row has no `previous_filename`; a failure of `fetchPage` (including
  * `GhPaginatedResponseLimitError` at the 8 MiB paginated response ceiling)
  * propagates. The endpoint returns at most 3,000 rows, so a caller treats a
  * row count of 3,000 or more as possibly truncated.
@@ -1624,6 +1632,16 @@ export function listChangeRequestFilesForRenames(
   fetchPage: ChangeRequestFilesFetchPage = defaultChangeRequestFilesFetchPage,
 ): ChangeRequestRenameFiles {
   const label = 'pull request rename files';
+  if (
+    typeof owner !== 'string' ||
+    typeof repo !== 'string' ||
+    !REST_PATH_NAME_PATTERN.test(owner) ||
+    !REST_PATH_NAME_PATTERN.test(repo)
+  ) {
+    throw new Error(
+      `${label}: the owner or the repository is not a plain name`,
+    );
+  }
   if (!Number.isSafeInteger(number) || number < 1) {
     throw new Error(`${label}: the pull request number must be positive`);
   }
@@ -1635,13 +1653,16 @@ export function listChangeRequestFilesForRenames(
   }
   const previousFilenames: string[] = [];
   for (const row of rows as unknown[]) {
-    if (typeof row !== 'object' || row === null) {
+    if (typeof row !== 'object' || row === null || Array.isArray(row)) {
       throw new Error(`${label}: a files row is not an object`);
     }
     const { status, previous_filename: previousFilename } = row as {
       status?: unknown;
       previous_filename?: unknown;
     };
+    if (typeof status !== 'string') {
+      throw new Error(`${label}: a files row has no status`);
+    }
     if (status !== 'renamed') {
       continue;
     }
