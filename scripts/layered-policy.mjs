@@ -25,6 +25,9 @@ export const REPOSITORY_POLICY_FIELDS = Object.freeze({
   standingApprovals: 'standing-approval readers (roadmap #4883 children)',
   /** `autoDecide` grants per-class auto-decision authority, so only the repository policy may set it (roadmap #4955). */
   autoDecide: 'auto-decide class readers (roadmap #4955 children)',
+  /** `instructionsSource` selects which instruction tree the repository reads, so only the repository policy may set it (roadmap #5464). */
+  instructionsSource:
+    'activation instruction-source resolver (roadmap #5464 children)',
   /** `advisoryConvergence` configures the convergence helper policy read. */
   advisoryConvergence: 'advisory-convergence.mts',
   /** `reviewPolicy` controls whether advisory convergence applies. */
@@ -89,6 +92,7 @@ const ALWAYS_REPOSITORY_LOCAL_POLICY_FIELDS = new Set([
   'dangerouslyAutoDecide',
   'standingApprovals',
   'autoDecide',
+  'instructionsSource',
 ]);
 /** Local delegate objects are validated as a whole by their consumers. */
 const ATOMIC_REPOSITORY_LOCAL_POLICY_PATHS = new Set([

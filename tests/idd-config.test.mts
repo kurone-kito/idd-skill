@@ -446,6 +446,71 @@ test('autoDecide is repository-only: a user-global value never reaches the confi
   });
 });
 
+test('instructionsSource is repository-owned: a user-global value never resolves (#5466)', () => {
+  withSandboxCwd(() =>
+    withUserGlobal(
+      '{"reviewPolicy":"copilot-advisory","instructionsSource":"repository-local"}',
+      undefined,
+      () => {
+        const config = loadIddConfig();
+        assert.deepEqual(config, { reviewPolicy: 'copilot-advisory' });
+        assert.equal(
+          normalizePolicyConfig(config).instructionsSource,
+          'distribution',
+        );
+      },
+    ),
+  );
+  withSandboxCwd((sandbox) => {
+    writeConfig(sandbox, '{"reviewPolicy":"repo-choice"}');
+    withUserGlobal(
+      '{"instructionsSource":"repository-local"}',
+      undefined,
+      () => {
+        const config = loadIddConfig();
+        assert.deepEqual(config, { reviewPolicy: 'repo-choice' });
+        assert.equal(
+          normalizePolicyConfig(config).instructionsSource,
+          'distribution',
+        );
+      },
+    );
+  });
+});
+
+test('instructionsSource is dropped from a repository-slug override too (#5466)', () => {
+  withUserGlobal(
+    JSON.stringify({
+      reviewPolicy: 'global-choice',
+      overrides: [
+        {
+          match: { repo: 'o/r' },
+          config: {
+            reviewPolicy: 'slug-choice',
+            instructionsSource: 'repository-local',
+          },
+        },
+      ],
+    }),
+    undefined,
+    () => {
+      // The override applies its other field, so the control proves it was read.
+      const config = loadTrustedIddConfig(
+        'o',
+        'r',
+        'main',
+        httpNotFound,
+        httpNotFound,
+      );
+      assert.deepEqual(config, { reviewPolicy: 'slug-choice' });
+      assert.equal(
+        normalizePolicyConfig(config).instructionsSource,
+        'distribution',
+      );
+    },
+  );
+});
+
 test('under GITHUB_ACTIONS=true the user-global layers are never read (#3820)', () => {
   withSandboxCwd((sandbox) => {
     withUserGlobal('{"reviewPolicy":"global-choice"}', 'true', () => {
