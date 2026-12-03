@@ -2817,9 +2817,8 @@ depth 2 for the worker's harness: Claude Code lists a nesting depth of 3, and
 Grok Build lists one level, so there the critique stays an inline self-critique,
 as it does for a Limits cell that is `unverified` or gives no depth. Keep it
 only when the worker is not a context-inheriting fork either, because the
-Known limitation in `claim-orchestrator.instructions.md`, which
-[Orchestrator delegation](../.github/instructions/idd-claim.instructions.md#orchestrator-delegation)
-points at, records that fallback's
+Known limitation in `claim-orchestrator.instructions.md`, which records that
+fallback's
 [residual role-misread risk](idd-design-rationale.md#context-inheriting-delegation-residual-risk).
 Otherwise replace the body of this part with one line that tells the worker to
 run each critique pass as an inline self-critique, and remove the clause about a

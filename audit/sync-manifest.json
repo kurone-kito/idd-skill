@@ -78,6 +78,7 @@
         "idd-template/.markdownlint-cli2.yaml",
         "idd-template/.github/instructions/idd-*.instructions.md",
         "idd-template/.github/instructions/lite/idd-*.instructions.md",
+        "idd-template/.github/instructions/claim-orchestrator.instructions.md",
         "idd-template/docs/index.md",
         "idd-template/docs/idd-*.md",
         "idd-template/docs/permissions.md",
@@ -107,6 +108,7 @@
         "idd-template/.github/instructions/idd-suitability.instructions.md",
         "idd-template/.github/instructions/idd-orchestrator.instructions.md",
         "idd-template/.github/instructions/idd-claim.instructions.md",
+        "idd-template/.github/instructions/claim-orchestrator.instructions.md",
         "idd-template/.github/instructions/idd-work.instructions.md",
         "idd-template/.github/instructions/idd-pr-submit.instructions.md",
         "idd-template/.github/instructions/idd-ci.instructions.md",
@@ -471,7 +473,7 @@
       "files": [
         "idd-template/ONBOARDING.md"
       ],
-      "limitBytes": 56000
+      "limitBytes": 60500
     },
     {
       "id": "bundle-onboarding-companions",
@@ -485,7 +487,7 @@
         "idd-template/docs/onboarding/project-tuning.md",
         "idd-template/docs/onboarding/template-distribution.md"
       ],
-      "limitBytes": 175150
+      "limitBytes": 189000
     }
   ],
   "contextCeiling": {
@@ -533,9 +535,9 @@
       },
       {
         "bundle": "bundle-onboarding-companions",
-        "limitBytes": 175150,
-        "issue": 4109,
-        "reason": "Operator-approved option A on issue #4109 (PR #4147). The companions bundle sat at 97.99% of its 175,000-byte limit with 24 bytes of headroom. Naming the fourth reserved label, labels.authoringOnlyLabelName, in project-tuning.md and issue-mediated-bootstrap.md adds about 60 bytes, so the limit rises by 150 bytes to 175,150 to keep the bundle under its 98% ceiling. The hearing catalog is JSON and sits outside this bundle."
+        "limitBytes": 189000,
+        "issue": 5447,
+        "reason": "Replaces the record for issue #4109 (limit 175,150). Issue #5447 ships the claim-orchestrator instructions in the core import, which adds about 124 bytes to the generated gh api and curl loops in idd-template/docs/onboarding/template-distribution.md. The limit rises to 189,000 bytes, about 10% above the estimated 171,766-byte post-change size, so the bundle keeps headroom under its 98% ceiling. Previous record for issue #4109, kept verbatim: Operator-approved option A on issue #4109 (PR #4147). The companions bundle sat at 97.99% of its 175,000-byte limit with 24 bytes of headroom. Naming the fourth reserved label, labels.authoringOnlyLabelName, in project-tuning.md and issue-mediated-bootstrap.md adds about 60 bytes, so the limit rises by 150 bytes to 175,150 to keep the bundle under its 98% ceiling. The hearing catalog is JSON and sits outside this bundle."
       },
       {
         "bundle": "bundle-review-triage-phase",
@@ -572,6 +574,12 @@
         "limitBytes": 41000,
         "issue": 5206,
         "reason": "Operator decision in the 2026-11-15 IDD autopilot session for issue #5206: the finalize route for released held children restores the safety statements that the independent critique required (a confirmation gate for every child, a child open and unclaimed check, the latest-generation release-complete marker, never --force, and the inventory re-check). idd-template idd-pr-submit.instructions.md is 39,971 bytes at main and 40,767 bytes at this head (the generated copy is 40,978 bytes), so 41,000 leaves 22 bytes of headroom on the generated copy. As in issue #4233, the raise applies to the whole phase budget entry, not to that one file."
+      },
+      {
+        "bundle": "bundle-onboarding-front-door",
+        "limitBytes": 60500,
+        "issue": 5447,
+        "reason": "Ships the claim-orchestrator instructions in the core import (issue #5447), which adds one path line of 56 bytes to idd-template/ONBOARDING.md. The bundle sat at 97.97% of its 56,000-byte limit with 15 bytes below the 98% ceiling, so the limit rises to 60,500 bytes, about 10% above the estimated 54,921-byte post-change size."
       }
     ],
     "standingRaiseApprovals": [
