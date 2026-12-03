@@ -11011,7 +11011,11 @@ by hand. Rationale and observed cases:
     (rate/usage-limit) are
     deliberately **not** excluded this way — an undispositioned one left on a
     merged PR still indicates a skipped E6 disposition and stays a genuine
-    signal. Each finding carries an `advisoryBot` flag (`isKnownReviewBot` or a
+    signal. The Dependabot labels note (#5449) is also excluded from the
+    feedback set: a top-level comment whose author is the Dependabot identity
+    and whose trimmed body equals the single-label template exactly. Any extra
+    text leaves the comment counted, and review threads are never excluded this
+    way. Each finding carries an `advisoryBot` flag (`isKnownReviewBot` or a
     configured `advisoryBotLogins` author) so the operator can prioritize human
     feedback over capricious advisory-bot noise.
   - **Open and ready** (kurone-kito/idd-skill#4162): a date-window run
