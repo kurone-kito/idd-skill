@@ -345,7 +345,10 @@ markers, CI and waiver decisions, and handoff. Examples are `mergePolicy`,
 legacy root `idd-policy.json`, user-global and override values for these keys
 are dropped. The legacy file blocks them by its presence alone. Without any such
 file they apply as usual. The full list is `REPOSITORY_POLICY_FIELDS` in
-`src/scripts/layered-policy.mts`. One exception applies to
+`src/scripts/layered-policy.mts`. `instructionsSource` is a further exception:
+its user-global and override values are dropped in every case, even when the
+repository has no configuration file, as `dangerouslyAutoDecide`,
+`standingApprovals`, and `autoDecide` are. One exception applies to
 `issueAuthoring.adversarialReview`. The user-global fragment is retained when
 the repository leaves that fragment absent, so its `delegate` and `waitCeiling`
 keys both reach the resolver. Only the issue-authoring delegate reads the
@@ -463,6 +466,22 @@ with a non-null `instructionsRoot`, the agent opens
 `.github/instructions/idd-overview-core.instructions.md` under that root and
 follows the phase routing from there. At `binding-required` the agent binds
 first. In every other state it stops and follows `selection.recovery`.
+
+A repository can opt in to its own instruction files with `instructionsSource`
+set to `repository-local` in `.github/idd/config.json`. The default is
+`distribution`, which means no opt-in. The setting is read only from the default
+branch, through the local object of `refs/remotes/origin/HEAD`, with no network
+call. The value and the instruction-file tree come from that commit, and the
+working tree is compared with it, never trusted as is. A default branch that has
+not been fetched is seen as it was at the last fetch. Any unresolved read means
+no opt-in. An opted-in checkout whose instruction files match the default-branch
+tree by Git object ID, and whose session ID is non-empty, reports `ready` with
+`instructionsRoot` set to the checkout root and `selection.reason` set to
+`repository-instructions-opt-in`. It needs no bind and no prepare. Such a
+checkout skips distribution selection, including repository pins and session
+bindings. A receipt whose status is `conflict`, and a policy diagnostic, still
+return today's output. Every other case keeps today's output, and the stop rule
+in the paragraph above applies to its non-ready states.
 
 The gate is only half the check. A session-aware run that is `active` but has
 no session ID reports `selection.status` as not ready and `instructionsRoot` as
