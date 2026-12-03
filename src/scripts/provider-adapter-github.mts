@@ -1579,6 +1579,80 @@ export function readChangeRequestClosingIssueReferences(
   return references;
 }
 
+/** What {@link listChangeRequestFilesForRenames} read from the REST rows. */
+export interface ChangeRequestRenameFiles {
+  /** How many rows the `pulls/{number}/files` endpoint returned. */
+  rowCount: number;
+  /** The `previous_filename` of each renamed row, in row order. */
+  previousFilenames: string[];
+}
+
+/**
+ * Reads one page-set of REST rows. `path` is the `pulls/{number}/files`
+ * endpoint with its query; the return value is every row. The default is the
+ * paginated `gh api` reader, whose over-ceiling failure
+ * (`GhPaginatedResponseLimitError`) a caller must treat as a failed read.
+ */
+export type ChangeRequestFilesFetchPage = (path: string) => unknown;
+
+const defaultChangeRequestFilesFetchPage: ChangeRequestFilesFetchPage = (
+  path,
+) => ghApiJson(path, { paginate: true });
+
+/**
+ * Reads one pull request's REST file rows for its renames
+ * (kurone-kito/idd-skill#5461, roadmap #5459): the row count and the
+ * `previous_filename` of each renamed row. GraphQL's changed-file type has no
+ * previous path, so a caller that must list the old path of a rename reads
+ * REST for that pull request, and only then. Standalone on purpose: it is not
+ * a member of the provider port, and
+ * `listChangeRequestRenamedFromPaths` is unchanged. A renamed row is one with
+ * `status === 'renamed'`. `fetchPage` defaults to the real paginated REST
+ * call, so a test can force each failure.
+ *
+ * The call throws, never returns a partial result, when the response is not
+ * an array, a row is not an object, or a renamed row has no
+ * `previous_filename`; a failure of `fetchPage` (including
+ * `GhPaginatedResponseLimitError` at the 8 MiB paginated response ceiling)
+ * propagates. The endpoint returns at most 3,000 rows, so a caller treats a
+ * row count of 3,000 or more as possibly truncated.
+ */
+export function listChangeRequestFilesForRenames(
+  owner: string,
+  repo: string,
+  number: number,
+  fetchPage: ChangeRequestFilesFetchPage = defaultChangeRequestFilesFetchPage,
+): ChangeRequestRenameFiles {
+  const label = 'pull request rename files';
+  if (!Number.isSafeInteger(number) || number < 1) {
+    throw new Error(`${label}: the pull request number must be positive`);
+  }
+  const rows = fetchPage(
+    `repos/${owner}/${repo}/pulls/${number}/files?per_page=100`,
+  );
+  if (!Array.isArray(rows)) {
+    throw new Error(`${label}: the files response is not an array`);
+  }
+  const previousFilenames: string[] = [];
+  for (const row of rows as unknown[]) {
+    if (typeof row !== 'object' || row === null) {
+      throw new Error(`${label}: a files row is not an object`);
+    }
+    const { status, previous_filename: previousFilename } = row as {
+      status?: unknown;
+      previous_filename?: unknown;
+    };
+    if (status !== 'renamed') {
+      continue;
+    }
+    if (typeof previousFilename !== 'string' || previousFilename === '') {
+      throw new Error(`${label}: a renamed row has no previous_filename`);
+    }
+    previousFilenames.push(previousFilename);
+  }
+  return { rowCount: rows.length, previousFilenames };
+}
+
 /**
  * The open-pull-request scan behind
  * {@link ProviderPort.listIssueNumbersClosedByOpenChangeRequests}

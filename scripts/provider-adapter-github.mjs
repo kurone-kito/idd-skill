@@ -1325,6 +1325,58 @@ export function readChangeRequestClosingIssueReferences(
   }
   return references;
 }
+const defaultChangeRequestFilesFetchPage = (path) =>
+  ghApiJson(path, { paginate: true });
+/**
+ * Reads one pull request's REST file rows for its renames
+ * (kurone-kito/idd-skill#5461, roadmap #5459): the row count and the
+ * `previous_filename` of each renamed row. GraphQL's changed-file type has no
+ * previous path, so a caller that must list the old path of a rename reads
+ * REST for that pull request, and only then. Standalone on purpose: it is not
+ * a member of the provider port, and
+ * `listChangeRequestRenamedFromPaths` is unchanged. A renamed row is one with
+ * `status === 'renamed'`. `fetchPage` defaults to the real paginated REST
+ * call, so a test can force each failure.
+ *
+ * The call throws, never returns a partial result, when the response is not
+ * an array, a row is not an object, or a renamed row has no
+ * `previous_filename`; a failure of `fetchPage` (including
+ * `GhPaginatedResponseLimitError` at the 8 MiB paginated response ceiling)
+ * propagates. The endpoint returns at most 3,000 rows, so a caller treats a
+ * row count of 3,000 or more as possibly truncated.
+ */
+export function listChangeRequestFilesForRenames(
+  owner,
+  repo,
+  number,
+  fetchPage = defaultChangeRequestFilesFetchPage,
+) {
+  const label = 'pull request rename files';
+  if (!Number.isSafeInteger(number) || number < 1) {
+    throw new Error(`${label}: the pull request number must be positive`);
+  }
+  const rows = fetchPage(
+    `repos/${owner}/${repo}/pulls/${number}/files?per_page=100`,
+  );
+  if (!Array.isArray(rows)) {
+    throw new Error(`${label}: the files response is not an array`);
+  }
+  const previousFilenames = [];
+  for (const row of rows) {
+    if (typeof row !== 'object' || row === null) {
+      throw new Error(`${label}: a files row is not an object`);
+    }
+    const { status, previous_filename: previousFilename } = row;
+    if (status !== 'renamed') {
+      continue;
+    }
+    if (typeof previousFilename !== 'string' || previousFilename === '') {
+      throw new Error(`${label}: a renamed row has no previous_filename`);
+    }
+    previousFilenames.push(previousFilename);
+  }
+  return { rowCount: rows.length, previousFilenames };
+}
 /**
  * The open-pull-request scan behind
  * {@link ProviderPort.listIssueNumbersClosedByOpenChangeRequests}
