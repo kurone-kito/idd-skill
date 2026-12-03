@@ -168,7 +168,8 @@ Consumer steps for each machine, as part of the re-import procedure:
 4. Refresh the receipt on every re-import. Regenerate it with step 1 and
    redeploy it with step 2, because the receipt records the hash of each
    installed file and the version link. A conflicting receipt is reported as
-   `not-verified-usable`; see [Skill dispatch and migration](#skill-dispatch-and-migration).
+   `not-verified-usable` (preventive; no observed incident yet). See
+   [Skill dispatch and migration](#skill-dispatch-and-migration).
 5. In each repository session, when activation reports `binding-required`, run
    `node scripts/idd-onboard.mjs --distribution bind --session-id <id>`, then
    rerun activation. It reports `ready` only after step 3 has succeeded.
