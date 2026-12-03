@@ -6,6 +6,28 @@ engineStrict: true
 gitChecks: false
 ignoreWorkspaceRootCheck: true
 linkWorkspacePackages: true
+minimumReleaseAgeExclude:
+  - '@cspell/cspell-bundled-dicts@10.7.0'
+  - '@cspell/cspell-json-reporter@10.7.0'
+  - '@cspell/cspell-performance-monitor@10.7.0'
+  - '@cspell/cspell-pipe@10.7.0'
+  - '@cspell/cspell-resolver@10.7.0'
+  - '@cspell/cspell-service-bus@10.7.0'
+  - '@cspell/cspell-types@10.7.0'
+  - '@cspell/cspell-worker@10.7.0'
+  - '@cspell/dynamic-import@10.7.0'
+  - '@cspell/filetypes@10.7.0'
+  - '@cspell/rpc@10.7.0'
+  - '@cspell/url@10.7.0'
+  - cspell-config-lib@10.7.0
+  - cspell-dictionary@10.7.0
+  - cspell-gitignore@10.7.0
+  - cspell-glob@10.7.0
+  - cspell-grammar@10.7.0
+  - cspell-io@10.7.0
+  - cspell-lib@10.7.0
+  - cspell-trie-lib@10.7.0
+  - cspell@10.7.0
 minimumReleaseAgeExcludePrune: true
 minimumReleaseAgeStrict: true
 shellEmulator: true
