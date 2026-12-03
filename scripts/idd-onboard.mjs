@@ -581,7 +581,7 @@ function insertAfterPostFixValidate(text, key, value) {
   const indent = /^[ \t]*/u.exec(text.slice(lineStart))?.[0] ?? '';
   const eol = text.includes('\r\n') ? '\r\n' : '\n';
   const row = `"${key}": "${escapeJsonStringContent(value)}"`;
-  return text.slice(0, end) + ',' + eol + indent + row + text.slice(end);
+  return `${text.slice(0, end)},${eol}${indent}${row}${text.slice(end)}`;
 }
 /**
  * Restore a target's pre-import command row values into its freshly-copied
