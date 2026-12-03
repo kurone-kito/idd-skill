@@ -152,27 +152,36 @@ observed incident yet).
 
 Consumer steps for each machine, as part of the re-import procedure:
 
+0. Start from destinations the installer can own. The installer does not adopt
+   existing files. It keeps an existing file whose bytes match what it would
+   write, without listing it in the receipt, and it refuses an existing file
+   that differs. If chezmoi has already written the skill or entry files, both
+   cases apply, so reconcile them first. Observed in issue `#5469`: the install
+   refused an existing skill file that no receipt owned.
 1. Run `node scripts/idd-onboard.mjs --install-user-global` from the released
    checkout. It writes the payload, the `current` link, and `receipt.json`. It
    does not prepare a selection. Without a receipt, activation reports
    `migration-required` (observed in issue `#5469`).
-2. Put the generated `receipt.json` under chezmoi management for that machine
-   only. Chezmoi must be told to manage it, because it does not do so by
-   default.
-3. Prepare the selected set from inside the checkout. Run
+2. Prepare the selected set from inside the checkout. Run
    `node scripts/idd-onboard.mjs --distribution prepare` with `--session-id <id>`
    and `--source <checkout>`, as described in
    [Distribution selection](#distribution-selection). Bind refuses until a
    verified, prepared selection exists. A bound session without preparation
    reports `preparation-missing`, not `ready`.
-4. Refresh the receipt on every re-import. Regenerate it with step 1 and
-   redeploy it with step 2, because the receipt records the hash of each
-   installed file and the version link. A conflicting receipt is reported as
+3. Put the `receipt.json` that exists after step 2 under chezmoi management for
+   that machine only. Chezmoi must be told to manage it, because it does not do
+   so by default. Capture it after preparation: prepare adds the prepared-set
+   entries to the receipt. In a verified run, a receipt captured before prepare
+   gave `migration-required`, and the one captured after gave
+   `binding-required`.
+4. Refresh on every re-import, and whenever the prepared set changes. Repeat
+   steps 1 to 3, because the receipt records the hash of each installed file
+   and the version link. A conflicting receipt is reported as
    `not-verified-usable` (preventive; no observed incident yet). See
    [Skill dispatch and migration](#skill-dispatch-and-migration).
 5. In each repository session, when activation reports `binding-required`, run
    `node scripts/idd-onboard.mjs --distribution bind --session-id <id>`, then
-   rerun activation. It reports `ready` only after step 3 has succeeded.
+   rerun activation. It reports `ready` only after step 2 has succeeded.
 
 Verification on the released tag `v0.19.0` (isolated `HOME` and
 `XDG_DATA_HOME`, WSL, no real home touched): with the receipt present,
