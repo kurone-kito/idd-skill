@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -9,10 +10,12 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import type {
@@ -24,6 +27,7 @@ import {
   computeActivationForSession,
   resolveInstalledPayloadRoot,
 } from '../src/scripts/idd-activation.mts';
+import { writeReceipt } from '../src/scripts/user-global-receipt.mts';
 
 const REPO_ROOT = fileURLToPath(new URL('../', import.meta.url));
 const ENTRY_PATH = join(REPO_ROOT, 'idd-template/user-global/entry.md');
@@ -761,5 +765,385 @@ test('a directory at a policy path does not select minimal-import mode', () => {
     assert.equal(result.reason, 'no-activation-rule');
   } finally {
     box.cleanup();
+  }
+});
+
+// #5467: the repository instructions opt-in (roadmap #5464). A default branch
+// that opts in and matches the checkout reports `ready`; every other case keeps
+// today's output, which is pinned by the SHA-256 of its normalized JSON.
+const OPT_IN_CONFIG = '{"instructionsSource":"repository-local"}\n';
+const OPT_IN_SESSION = 'session-abc123';
+const OPT_IN_CORE = '.github/instructions/idd-overview-core.instructions.md';
+const OPT_IN_ALLOWED = new Set([
+  'rev-parse',
+  'remote',
+  'config',
+  'symbolic-ref',
+  'show',
+  'ls-tree',
+  'hash-object',
+]);
+
+// SHA-256 of today's normalized output for each case, captured from the
+// unmodified source before the change (#5467). The scenarios below rebuild the
+// same fixtures, so a changed decision shows up as a changed hash.
+const BASELINE_SHA256: Record<string, string> = {
+  c_working_edit:
+    '10def32abdf9eddd6ba130aa46234adaabcc6daff209c6baffcd59923783a3df',
+  d_untracked_extra:
+    '10def32abdf9eddd6ba130aa46234adaabcc6daff209c6baffcd59923783a3df',
+  e_missing_from_checkout:
+    '10def32abdf9eddd6ba130aa46234adaabcc6daff209c6baffcd59923783a3df',
+  f_working_only_setting:
+    '10def32abdf9eddd6ba130aa46234adaabcc6daff209c6baffcd59923783a3df',
+  g_no_origin_head:
+    '10def32abdf9eddd6ba130aa46234adaabcc6daff209c6baffcd59923783a3df',
+  h_dangling_head:
+    '10def32abdf9eddd6ba130aa46234adaabcc6daff209c6baffcd59923783a3df',
+  i_invalid_json:
+    'f2a8d49bc950dd6f3de6a54b417f702f8cdc5a293266b1667791ca37bc5771ab',
+  i_null: 'f2a8d49bc950dd6f3de6a54b417f702f8cdc5a293266b1667791ca37bc5771ab',
+  i_array: 'f2a8d49bc950dd6f3de6a54b417f702f8cdc5a293266b1667791ca37bc5771ab',
+  i_other_value:
+    '10def32abdf9eddd6ba130aa46234adaabcc6daff209c6baffcd59923783a3df',
+  j_working_symlink:
+    '10def32abdf9eddd6ba130aa46234adaabcc6daff209c6baffcd59923783a3df',
+  k_committed_symlink:
+    '10def32abdf9eddd6ba130aa46234adaabcc6daff209c6baffcd59923783a3df',
+  m_conflict:
+    '547d0c6d4b45b41a9efe374466b9602083d10dc5b280c170480b469fa9c70779',
+  m2_policy_diagnostic:
+    'f2a8d49bc950dd6f3de6a54b417f702f8cdc5a293266b1667791ca37bc5771ab',
+  n_legacy_receipt:
+    'f228d449de3bcd294a50aa2b3a95d4af7d3fdec9b71d1678af58368e60d5b548',
+  o_unresolved_root:
+    '00a11a116a9918202c00f90bf7e14c87c6231b06457a61ca0583dd9d22b8eebe',
+  p_empty_session:
+    'f9fc1036b1d7eaa9c8cda8e678a9fd7a258fc777c1625ccc64fd940b1d3ccceb',
+  control_plain:
+    '10def32abdf9eddd6ba130aa46234adaabcc6daff209c6baffcd59923783a3df',
+  l_blobless:
+    '10def32abdf9eddd6ba130aa46234adaabcc6daff209c6baffcd59923783a3df',
+};
+
+interface OptInSetup {
+  defaultConfig?: string | null;
+  defaultTreeExtra?: boolean;
+  dirtyConfig?: string;
+  workingExtra?: boolean;
+  workingEdit?: boolean;
+  workingMissing?: boolean;
+  noOriginHead?: boolean;
+  danglingHead?: boolean;
+  workingSymlink?: boolean;
+  committedSymlink?: boolean;
+  receipt?: 'none' | 'verified' | 'conflict' | 'legacy';
+  env?: 'normal' | 'unqualified';
+  sessionId?: string;
+}
+
+function optInGit(cwd: string, args: string[]): string {
+  return execFileSync(
+    'git',
+    [
+      '-c',
+      'user.name=t',
+      '-c',
+      'user.email=t@example.com',
+      '-c',
+      'commit.gpgsign=false',
+      ...args,
+    ],
+    { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+  );
+}
+
+/** The real runner, with the same GIT_* stripping as the production default. */
+function optInRealGit(args: string[], cwd: string): string {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')),
+  );
+  return execFileSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    env,
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
+}
+
+/** Records each call and fails the test on a subcommand outside the allowance. */
+function optInSpy(calls: string[][]) {
+  return (args: string[], cwd: string): string => {
+    const sub = args[0] === '--no-lazy-fetch' ? args[1] : args[0];
+    calls.push(args);
+    assert.ok(
+      OPT_IN_ALLOWED.has(sub as string),
+      `unexpected git subcommand: ${args.join(' ')}`,
+    );
+    return optInRealGit(args, cwd);
+  };
+}
+
+function writeText(path: string, text: string): void {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text);
+}
+
+/**
+ * Build one fixture and return the normalized result of
+ * `computeActivationForSession`. The temporary root is replaced with <ROOT>, so
+ * the output can be compared across runs.
+ */
+function optInScenario(
+  setup: OptInSetup,
+  runGit?: (args: string[], cwd: string) => string,
+): unknown {
+  const root = mkdtempSync(join(tmpdir(), 'b5467-'));
+  const home = join(root, 'home');
+  mkdirSync(home, { recursive: true });
+  const xdg = join(root, 'data');
+  const repo = join(root, 'repo');
+  mkdirSync(repo, { recursive: true });
+  optInGit(repo, ['init', '--quiet']);
+  optInGit(repo, ['commit', '--allow-empty', '--quiet', '-m', 'init']);
+  writeText(join(repo, OPT_IN_CORE), '# core\n');
+  if (setup.defaultConfig !== null) {
+    writeText(
+      join(repo, '.github/idd/config.json'),
+      setup.defaultConfig ?? OPT_IN_CONFIG,
+    );
+  }
+  if (setup.defaultTreeExtra) {
+    writeText(join(repo, '.github/instructions/extra.instructions.md'), 'x\n');
+  }
+  if (setup.committedSymlink) {
+    symlinkSync(
+      'idd-overview-core.instructions.md',
+      join(repo, '.github/instructions/link.instructions.md'),
+    );
+  }
+  optInGit(repo, ['add', '-A']);
+  optInGit(repo, ['commit', '--quiet', '-m', 'content']);
+  optInGit(repo, ['update-ref', 'refs/remotes/origin/main', 'HEAD']);
+  if (setup.danglingHead) {
+    optInGit(repo, [
+      'symbolic-ref',
+      'refs/remotes/origin/HEAD',
+      'refs/remotes/origin/missing',
+    ]);
+  } else if (!setup.noOriginHead) {
+    optInGit(repo, [
+      'symbolic-ref',
+      'refs/remotes/origin/HEAD',
+      'refs/remotes/origin/main',
+    ]);
+  }
+  if (setup.workingEdit) writeText(join(repo, OPT_IN_CORE), '# edited\n');
+  if (setup.workingExtra) {
+    writeText(
+      join(repo, '.github/instructions/untracked.instructions.md'),
+      'u\n',
+    );
+  }
+  if (setup.workingMissing) {
+    unlinkSync(join(repo, '.github/instructions/extra.instructions.md'));
+  }
+  if (setup.workingSymlink) {
+    symlinkSync(
+      'idd-overview-core.instructions.md',
+      join(repo, '.github/instructions/working-link.instructions.md'),
+    );
+  }
+  if (setup.dirtyConfig !== undefined) {
+    writeText(join(repo, '.github/idd/config.json'), setup.dirtyConfig);
+  }
+  writeText(join(xdg, 'idd-skill', 'current', OPT_IN_CORE), '# core\n');
+  const dataRoot = join(xdg, 'idd-skill');
+  if (setup.receipt === 'verified') writeReceipt(dataRoot, []);
+  if (setup.receipt === 'conflict') {
+    writeText(join(dataRoot, 'receipt.json'), '{corrupt');
+  }
+  if (setup.receipt === 'legacy') {
+    writeText(join(dataRoot, 'receipt.json'), '{"version":0,"entries":[]}\n');
+  }
+  const env: NodeJS.ProcessEnv =
+    setup.env === 'unqualified'
+      ? {
+          HOME: 'relative-home',
+          XDG_DATA_HOME: 'relative-data',
+          XDG_CONFIG_HOME: join(root, 'config'),
+        }
+      : {
+          HOME: home,
+          XDG_CONFIG_HOME: join(root, 'config'),
+          XDG_DATA_HOME: xdg,
+        };
+  try {
+    const result = computeActivationForSession({
+      cwd: realpathSync(repo),
+      env,
+      homedir: env.HOME,
+      sessionId: setup.sessionId ?? OPT_IN_SESSION,
+      ...(runGit === undefined ? {} : { runGit }),
+    });
+    return normalizeOptIn(result, root);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+function normalizeOptIn(value: unknown, root: string): unknown {
+  const text = JSON.stringify(value);
+  return JSON.parse(
+    text.split(realpathSync(root)).join('<ROOT>').split(root).join('<ROOT>'),
+  );
+}
+
+function optInHash(value: unknown): string {
+  return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+}
+
+/** A clone whose default-branch trees are not local (#5467 l). */
+function optInBlobless(): unknown {
+  const root = mkdtempSync(join(tmpdir(), 'b5467l-'));
+  try {
+    const src = join(root, 'src');
+    mkdirSync(src, { recursive: true });
+    optInGit(src, ['init', '--quiet']);
+    optInGit(src, ['config', 'uploadpack.allowFilter', 'true']);
+    optInGit(src, ['commit', '--allow-empty', '--quiet', '-m', 'init']);
+    writeText(join(src, OPT_IN_CORE), '# core\n');
+    writeText(join(src, '.github/idd/config.json'), OPT_IN_CONFIG);
+    optInGit(src, ['add', '-A']);
+    optInGit(src, ['commit', '--quiet', '-m', 'content']);
+    const repo = join(root, 'repo');
+    optInGit(root, [
+      'clone',
+      '--quiet',
+      '--filter=tree:0',
+      '--no-checkout',
+      `file://${src}`,
+      repo,
+    ]);
+    writeText(join(repo, OPT_IN_CORE), '# core\n');
+    const xdg = join(root, 'data');
+    writeText(join(xdg, 'idd-skill', 'current', OPT_IN_CORE), '# core\n');
+    const home = join(root, 'home');
+    mkdirSync(home, { recursive: true });
+    const result = computeActivationForSession({
+      cwd: realpathSync(repo),
+      env: {
+        HOME: home,
+        XDG_CONFIG_HOME: join(root, 'config'),
+        XDG_DATA_HOME: xdg,
+      },
+      homedir: home,
+      sessionId: OPT_IN_SESSION,
+    });
+    return normalizeOptIn(result, root);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+const OPT_IN_BASELINE_CASES: Record<string, OptInSetup> = {
+  c_working_edit: { workingEdit: true },
+  d_untracked_extra: { workingExtra: true },
+  e_missing_from_checkout: { defaultTreeExtra: true, workingMissing: true },
+  f_working_only_setting: {
+    defaultConfig: null,
+    dirtyConfig: OPT_IN_CONFIG,
+  },
+  g_no_origin_head: { noOriginHead: true },
+  h_dangling_head: { danglingHead: true },
+  i_invalid_json: { defaultConfig: '{not json' },
+  i_null: { defaultConfig: 'null' },
+  i_array: { defaultConfig: '[]' },
+  i_other_value: { defaultConfig: '{"instructionsSource":"distribution"}' },
+  j_working_symlink: { workingSymlink: true },
+  k_committed_symlink: { committedSymlink: true },
+  m_conflict: { receipt: 'conflict' },
+  m2_policy_diagnostic: { dirtyConfig: '{broken' },
+  n_legacy_receipt: { receipt: 'legacy' },
+  o_unresolved_root: { env: 'unqualified' },
+  p_empty_session: { sessionId: '' },
+  control_plain: { defaultConfig: null },
+};
+
+for (const [name, setup] of Object.entries(OPT_IN_BASELINE_CASES)) {
+  test(`#5467 ${name}: keeps today's output, pinned to the unmodified source`, () => {
+    assert.equal(optInHash(optInScenario(setup)), BASELINE_SHA256[name]);
+  });
+}
+
+test("#5467 l_blobless: an unreadable default tree keeps today's output", () => {
+  assert.equal(optInHash(optInBlobless()), BASELINE_SHA256.l_blobless);
+});
+
+test('#5467 6a: an opted-in checkout with a verified receipt reports ready at the checkout root', () => {
+  const calls: string[][] = [];
+  const result = optInScenario(
+    { receipt: 'verified' },
+    optInSpy(calls),
+  ) as Record<string, unknown>;
+  assert.deepEqual(result, {
+    active: true,
+    tier: 'repository-local',
+    instructionsRoot: '<ROOT>/repo',
+    reason: 'repository-instruction-files',
+    selection: {
+      status: 'ready',
+      recovery: 'none',
+      reason: 'repository-instructions-opt-in',
+    },
+  });
+  assert.ok(calls.length > 0);
+});
+
+test('#5467 6b: an opted-in checkout with an absent receipt reports ready', () => {
+  const result = optInScenario({ receipt: 'none' }) as Record<string, unknown>;
+  assert.equal((result.selection as { status: string }).status, 'ready');
+  assert.equal(result.instructionsRoot, '<ROOT>/repo');
+});
+
+test('#5467 6q: a linked worktree with the opt-in satisfied reports ready at its own root', () => {
+  const root = mkdtempSync(join(tmpdir(), 'b5467q-'));
+  try {
+    const repo = join(root, 'repo');
+    mkdirSync(repo, { recursive: true });
+    optInGit(repo, ['init', '--quiet']);
+    optInGit(repo, ['commit', '--allow-empty', '--quiet', '-m', 'init']);
+    writeText(join(repo, OPT_IN_CORE), '# core\n');
+    writeText(join(repo, '.github/idd/config.json'), OPT_IN_CONFIG);
+    optInGit(repo, ['add', '-A']);
+    optInGit(repo, ['commit', '--quiet', '-m', 'content']);
+    optInGit(repo, ['update-ref', 'refs/remotes/origin/main', 'HEAD']);
+    optInGit(repo, [
+      'symbolic-ref',
+      'refs/remotes/origin/HEAD',
+      'refs/remotes/origin/main',
+    ]);
+    const linked = join(root, 'linked');
+    optInGit(repo, ['worktree', 'add', '--quiet', '-b', 'feature', linked]);
+    const xdg = join(root, 'data');
+    writeText(join(xdg, 'idd-skill', 'current', OPT_IN_CORE), '# core\n');
+    writeReceipt(join(xdg, 'idd-skill'), []);
+    const home = join(root, 'home');
+    mkdirSync(home, { recursive: true });
+    const result = computeActivationForSession({
+      cwd: realpathSync(linked),
+      env: {
+        HOME: home,
+        XDG_CONFIG_HOME: join(root, 'config'),
+        XDG_DATA_HOME: xdg,
+      },
+      homedir: home,
+      sessionId: OPT_IN_SESSION,
+    });
+    assert.equal(result.instructionsRoot, realpathSync(linked));
+    assert.equal(result.selection?.status, 'ready');
+    assert.equal(result.selection?.reason, 'repository-instructions-opt-in');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

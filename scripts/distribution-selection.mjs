@@ -1645,6 +1645,24 @@ export function inspectDistributionSelection(options) {
   return inspectWithContext(ctx);
 }
 /**
+ * Report the receipt status and the policy diagnostic that the selection
+ * context computes, for the repository instructions opt-in (roadmap #5464).
+ * It goes through `resolveContext`, so the no-follow and ceiling guards of
+ * `readReceipt` still apply, and it loads no prepared set. Returns `null` when
+ * the context does not resolve, so the caller keeps today's output.
+ */
+export function inspectRepositoryOptInSelection(options) {
+  try {
+    const ctx = resolveContext(options);
+    return {
+      receiptStatus: readReceiptSnapshot(ctx).status,
+      policyDiagnostic: ctx.policyDiagnostic,
+    };
+  } catch {
+    return null;
+  }
+}
+/**
  * Resolve the verified local instruction root for activation without adding
  * filesystem paths to the public selection report schema.
  */
