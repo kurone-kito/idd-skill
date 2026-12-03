@@ -1287,6 +1287,11 @@
           "description": "GitHub label name of an auto-decide confirmation issue. Must contain a non-whitespace character; a blank name turns every class off. Discover's exclusion of this label comes in a later child of roadmap #4955. Default: status:needs-confirmation."
         }
       }
+    },
+    "instructionsSource": {
+      "type": "string",
+      "enum": ["distribution", "repository-local"],
+      "description": "Names which instruction files a checkout of this repository uses: the distributed ones (`distribution`) or the checkout's own (`repository-local`). Optional; defaults to `distribution`. Only the exact value `repository-local` opts in; any value other than the two listed is invalid and resolves to `distribution`."
     }
   },
   "patternProperties": {
