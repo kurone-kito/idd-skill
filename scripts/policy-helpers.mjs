@@ -509,6 +509,7 @@ export const HELPER_RUNTIME_KEYS = new Set([
 ]);
 export const HELPER_RUNTIME_LAUNCHERS = new Set(['auto', 'npx', 'pnpm-dlx']);
 const ISSUE_SCOPES = new Set(['roadmap', 'roadmap-first', 'orphan-first']);
+const INSTRUCTIONS_SOURCES = new Set(['distribution', 'repository-local']);
 const ORPHAN_FIRST_POLICIES = new Set([
   'none',
   'maintainer-approved',
@@ -682,6 +683,9 @@ export function resolveMergePolicy(mergePolicy, tier) {
 }
 export const POLICY_DEFAULTS = Object.freeze({
   issueScope: 'roadmap-first',
+  // Which instruction files a checkout may use (roadmap #5464). Only the
+  // exact value `repository-local` opts in; see resolveInstructionsSource.
+  instructionsSource: 'distribution',
   orphanFirstPolicy: 'none',
   skipIssueAuthorApprovalGate: false,
   // Standing approval classes (issue #4886, roadmap #4883). Every class is
@@ -991,6 +995,40 @@ export function inspectHelperRuntimeConfig(config) {
     ...(launcher === undefined ? {} : { launcher }),
   };
 }
+/**
+ * Resolve the `instructionsSource` setting of a raw policy document to one of
+ * its two values (roadmap #5464). Only the exact string `repository-local`
+ * opts in; every other input resolves to `distribution`: an absent key, an
+ * unknown string, a non-string value, and a document that is `null`, an
+ * array, or not a plain object (a class instance, a `Date`, a `Map`, and so
+ * on). A plain object has this realm's `Object.prototype` or `null` as its
+ * prototype, as in `canonicalJson` in github-api-read-cache.mts, so an object
+ * from another realm fails closed too. Pure; performs no I/O.
+ *
+ * The read is deliberately own-only, so a value inherited from
+ * `Object.prototype` (for example through prototype pollution) never opts in,
+ * and the resolver fails closed. A document parsed from JSON is a plain
+ * object with only own properties, so it agrees with
+ * `normalizePolicyConfig(document).instructionsSource` on every such input.
+ */
+// audit:ignore-dead-export: consumed by the activation child of roadmap #5464; remove this comment when that child lands
+export function resolveInstructionsSource(document) {
+  if (
+    typeof document === 'object' &&
+    document !== null &&
+    !Array.isArray(document)
+  ) {
+    const prototype = Object.getPrototypeOf(document);
+    if (
+      (prototype === Object.prototype || prototype === null) &&
+      Object.hasOwn(document, 'instructionsSource') &&
+      document.instructionsSource === 'repository-local'
+    ) {
+      return 'repository-local';
+    }
+  }
+  return 'distribution';
+}
 export function normalizePolicyConfig(config) {
   if (typeof config !== 'object' || config === null || Array.isArray(config)) {
     // Cast so this early-return branch structurally unifies with the main
@@ -1280,6 +1318,11 @@ export function normalizePolicyConfig(config) {
       c?.issueScope,
       ISSUE_SCOPES,
       POLICY_DEFAULTS.issueScope,
+    ),
+    instructionsSource: parseEnum(
+      c?.instructionsSource,
+      INSTRUCTIONS_SOURCES,
+      POLICY_DEFAULTS.instructionsSource,
     ),
     orphanFirstPolicy: parseEnum(
       c?.orphanFirstPolicy,

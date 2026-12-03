@@ -546,7 +546,7 @@ test('triage-a45-verifiability fails on an undocumented either/or acceptance-cri
   assert.equal(findingResult(report, 'triage-a45-verifiability'), 'fail');
 });
 
-test('triage-a4-limited_scope fails on an unexcluded BROAD_SCOPE_PATTERN phrase in prose', () => {
+test('triage-a4-limited_scope fails on an un-excluded BROAD_SCOPE_PATTERN phrase in prose', () => {
   const body = childBody().replace(
     'Implement the task.',
     'Perform a global refactor of the module boundaries.',

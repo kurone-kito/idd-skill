@@ -168,6 +168,7 @@ jobs:
               tests/local-admission-shell-fallback.test.mts
               tests/local-worktree-recovery.test.mts
               tests/low-risk-tier-files.test.mts
+              tests/low-risk-tier.test.mts
               tests/markdown-code.test.mts
               tests/markdown-link-audit.test.mts
               tests/marker-helpers.test.mts

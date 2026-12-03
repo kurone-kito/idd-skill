@@ -446,6 +446,71 @@ test('autoDecide is repository-only: a user-global value never reaches the confi
   });
 });
 
+test('instructionsSource is repository-owned: a user-global value never resolves (#5466)', () => {
+  withSandboxCwd(() =>
+    withUserGlobal(
+      '{"reviewPolicy":"copilot-advisory","instructionsSource":"repository-local"}',
+      undefined,
+      () => {
+        const config = loadIddConfig();
+        assert.deepEqual(config, { reviewPolicy: 'copilot-advisory' });
+        assert.equal(
+          normalizePolicyConfig(config).instructionsSource,
+          'distribution',
+        );
+      },
+    ),
+  );
+  withSandboxCwd((sandbox) => {
+    writeConfig(sandbox, '{"reviewPolicy":"repo-choice"}');
+    withUserGlobal(
+      '{"instructionsSource":"repository-local"}',
+      undefined,
+      () => {
+        const config = loadIddConfig();
+        assert.deepEqual(config, { reviewPolicy: 'repo-choice' });
+        assert.equal(
+          normalizePolicyConfig(config).instructionsSource,
+          'distribution',
+        );
+      },
+    );
+  });
+});
+
+test('instructionsSource is dropped from a repository-slug override too (#5466)', () => {
+  withUserGlobal(
+    JSON.stringify({
+      reviewPolicy: 'global-choice',
+      overrides: [
+        {
+          match: { repo: 'o/r' },
+          config: {
+            reviewPolicy: 'slug-choice',
+            instructionsSource: 'repository-local',
+          },
+        },
+      ],
+    }),
+    undefined,
+    () => {
+      // The override applies its other field, so the control proves it was read.
+      const config = loadTrustedIddConfig(
+        'o',
+        'r',
+        'main',
+        httpNotFound,
+        httpNotFound,
+      );
+      assert.deepEqual(config, { reviewPolicy: 'slug-choice' });
+      assert.equal(
+        normalizePolicyConfig(config).instructionsSource,
+        'distribution',
+      );
+    },
+  );
+});
+
 test('under GITHUB_ACTIONS=true the user-global layers are never read (#3820)', () => {
   withSandboxCwd((sandbox) => {
     withUserGlobal('{"reviewPolicy":"global-choice"}', 'true', () => {
@@ -3053,6 +3118,53 @@ test('malformed local issue-authoring delegates do not inherit global commands',
     result.sourceMap['issueAuthoring.adversarialReview.delegate.command'],
     undefined,
   );
+});
+
+// #5448: a regular-file `.github` must read as a diagnostic on both platforms.
+// Windows reports ENOENT for the entry below it and POSIX reports ENOTDIR, so
+// the assertions check only the outcome class, not the platform's own reason.
+test('loadRepositoryPolicyDocument refuses a regular-file .github, even with a legacy file present (#5448)', () => {
+  const root = makeTempDir(join(tmpdir(), 'idd-repository-policy-'));
+  writeFileSync(join(root, '.github'), 'not a directory\n');
+  writeRepositoryPolicy(
+    root,
+    'idd-policy.json',
+    JSON.stringify({ markerPrefix: 'legacy' }),
+  );
+  const document = loadRepositoryPolicyDocument(root);
+  assert.equal(document.exists, true);
+  assert.equal(document.path, join(root, '.github', 'idd', 'config.json'));
+  assert.equal(document.config, undefined);
+  assert.match(
+    document.diagnostic ?? '',
+    /cannot read repository policy .*\.github.*idd.*config\.json/u,
+  );
+});
+
+test('loadRepositoryPolicyDocument keeps the absent result when .github is absent (#5448)', () => {
+  const root = makeTempDir(join(tmpdir(), 'idd-repository-policy-'));
+  assert.deepEqual(loadRepositoryPolicyDocument(root), { exists: false });
+});
+
+// #5448 decision: a dangling canonical link reads as ENOENT on both platforms,
+// and that is not a blocked ancestor. It keeps its current fall-through to the
+// legacy file. Changing that would alter the POSIX outcome, which the option A
+// decision does not cover; it is recorded as its own follow-up in the PR.
+test('loadRepositoryPolicyDocument falls through from a dangling canonical link to the legacy file (#5448)', () => {
+  const root = makeTempDir(join(tmpdir(), 'idd-repository-policy-'));
+  mkdirSync(join(root, '.github', 'idd'), { recursive: true });
+  symlinkSync(
+    join(root, 'missing-target.json'),
+    join(root, '.github', 'idd', 'config.json'),
+  );
+  const legacyPath = writeRepositoryPolicy(
+    root,
+    'idd-policy.json',
+    JSON.stringify({ markerPrefix: 'legacy' }),
+  );
+  const document = loadRepositoryPolicyDocument(root);
+  assert.equal(document.path, legacyPath);
+  assert.deepEqual(document.config, { markerPrefix: 'legacy' });
 });
 
 test('loadRepositoryPolicyDocument applies canonical-first and legacy fallback semantics', () => {
