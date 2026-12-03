@@ -159,7 +159,45 @@ test('resolveInstructionsSource falls back to distribution for a document that i
   }
 });
 
+test('resolveInstructionsSource rejects a class instance and any other non-plain object', () => {
+  class Holder {
+    instructionsSource = 'repository-local';
+  }
+  const date = Object.assign(new Date(0), {
+    instructionsSource: 'repository-local',
+  });
+  const map = Object.assign(new Map(), {
+    instructionsSource: 'repository-local',
+  });
+  const resetArray = Object.setPrototypeOf(
+    Object.assign(['x'], { instructionsSource: 'repository-local' }),
+    null,
+  );
+  for (const [label, document] of [
+    ['class instance', new Holder()],
+    ['Date', date],
+    ['Map', map],
+    ['array with a reset prototype', resetArray],
+  ] as const) {
+    assert.equal(resolveInstructionsSource(document), 'distribution', label);
+  }
+  assert.equal(
+    resolveInstructionsSource(
+      Object.assign(Object.create(Object.prototype), {
+        instructionsSource: 'repository-local',
+      }),
+    ),
+    'repository-local',
+  );
+});
+
 test('resolveInstructionsSource reads own properties only', () => {
+  // A plain-prototype object that answers every read still has no own property.
+  const answersEveryRead = new Proxy(
+    {},
+    { get: () => 'repository-local' },
+  ) as object;
+  assert.equal(resolveInstructionsSource(answersEveryRead), 'distribution');
   const inherited = Object.create({ instructionsSource: 'repository-local' });
   assert.equal(resolveInstructionsSource(inherited), 'distribution');
   const bare = Object.create(null) as Record<string, unknown>;

@@ -1000,11 +1000,15 @@ export function inspectHelperRuntimeConfig(config) {
  * its two values (roadmap #5464). Only the exact string `repository-local`
  * opts in; every other input resolves to `distribution`: an absent key, an
  * unknown string, a non-string value, and a document that is `null`, an
- * array, or not an object. Pure; performs no I/O.
+ * array, or not a plain object (a class instance, a `Date`, a `Map`, and so
+ * on). A plain object has this realm's `Object.prototype` or `null` as its
+ * prototype, as in `canonicalJson` in github-api-read-cache.mts, so an object
+ * from another realm fails closed too. Pure; performs no I/O.
  *
- * The read is deliberately own-only, so a value inherited through the
- * prototype chain never opts in, and the resolver fails closed. A document
- * parsed from JSON has only own properties, so it agrees with
+ * The read is deliberately own-only, so a value inherited from
+ * `Object.prototype` (for example through prototype pollution) never opts in,
+ * and the resolver fails closed. A document parsed from JSON is a plain
+ * object with only own properties, so it agrees with
  * `normalizePolicyConfig(document).instructionsSource` on every such input.
  */
 // audit:ignore-dead-export: consumed by the activation child of roadmap #5464; remove this comment when that child lands
@@ -1012,11 +1016,16 @@ export function resolveInstructionsSource(document) {
   if (
     typeof document === 'object' &&
     document !== null &&
-    !Array.isArray(document) &&
-    Object.hasOwn(document, 'instructionsSource') &&
-    document.instructionsSource === 'repository-local'
+    !Array.isArray(document)
   ) {
-    return 'repository-local';
+    const prototype = Object.getPrototypeOf(document);
+    if (
+      (prototype === Object.prototype || prototype === null) &&
+      Object.hasOwn(document, 'instructionsSource') &&
+      document.instructionsSource === 'repository-local'
+    ) {
+      return 'repository-local';
+    }
   }
   return 'distribution';
 }
