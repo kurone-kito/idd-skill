@@ -1,8 +1,7 @@
 # IDD — Claim Phase: Orchestrator delegation
 
 Read this file only when this session is an orchestrator that delegates a
-verified claim to a subagent worker. [idd-claim.instructions.md](idd-claim.instructions.md)
-points here from its Orchestrator delegation section.
+verified claim to a subagent worker.
 
 After verifying `{agent-id}` / `{claim-id}`, an orchestrator may delegate
 them verbatim to an isolated worker in the brief. The worker adopts both

@@ -271,6 +271,7 @@ for FILE in \
   ".github/instructions/idd-suitability.instructions.md" \
   ".github/instructions/idd-orchestrator.instructions.md" \
   ".github/instructions/idd-claim.instructions.md" \
+  ".github/instructions/claim-orchestrator.instructions.md" \
   ".github/instructions/idd-work.instructions.md" \
   ".github/instructions/idd-pr-submit.instructions.md" \
   ".github/instructions/idd-ci.instructions.md" \
@@ -410,6 +411,7 @@ for FILE in \
   ".github/instructions/idd-suitability.instructions.md" \
   ".github/instructions/idd-orchestrator.instructions.md" \
   ".github/instructions/idd-claim.instructions.md" \
+  ".github/instructions/claim-orchestrator.instructions.md" \
   ".github/instructions/idd-work.instructions.md" \
   ".github/instructions/idd-pr-submit.instructions.md" \
   ".github/instructions/idd-ci.instructions.md" \
