@@ -5589,8 +5589,8 @@ const TEMPLATE_FLOOR_WORKFLOWS = [
 const FLOOR_STEP_NAME = 'Assert Node.js floor';
 const FLOOR_PROGRAM_OPEN = "node -e '";
 const FORBIDDEN_FLOOR_TOKENS = [
-  '22.23.2',
-  '^22.23.2 || ^24.2.0 || >=26.0.0',
+  '22.23.5',
+  '^22.23.5 || ^24.2.0 || >=26.0.0',
 ] as const;
 
 interface TemplateFloorProgram {
