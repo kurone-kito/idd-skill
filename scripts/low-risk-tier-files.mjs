@@ -1,0 +1,327 @@
+// idd-generated-from: src/scripts/low-risk-tier-files.mts
+//
+// The scripts/low-risk-tier-files.mjs copy is generated from the .mts source
+// named above by `pnpm run build`. Edit the .mts source, never the generated
+// .mjs. See docs/typescript-sources.md.
+//
+// Reader for the changed files of every merged pull request in a window
+// (kurone-kito/idd-skill#5461, roadmap #5459). The weekly backstop of the
+// low-risk review tier (decision 6 of #5349) lists the low-risk pull requests
+// with their changed paths, so a person can check them. The audit's REST
+// budget is tight (about four REST requests per pull request against a shared
+// limit of 1,000 an hour), so the file lists come from GraphQL in batches.
+// GraphQL's changed-file type has `path` and `changeType` but no previous
+// path, so only a pull request that contains a rename is read through REST as
+// well. The reader returns one record per pull request, never a silent gap:
+// either its complete list of changed paths or the state `files-unknown`.
+import { ghGraphql } from './gh-exec.mjs';
+import { listChangeRequestFilesForRenames } from './provider-adapter-github.mjs';
+
+/** Pull requests per GraphQL query, one alias each. */
+const BATCH_SIZE = 50;
+/**
+ * A bound on the pages read for one pull request, so a connection that keeps
+ * reporting a next page cannot loop forever. 50 pages of 100 is 5,000 files,
+ * above the 3,000 rows that the REST files endpoint returns at most.
+ */
+const MAX_FILE_PAGES = 50;
+/**
+ * The pulls/files REST endpoint returns at most 3,000 rows, so a row count of
+ * 3,000 or more may be truncated, while 2,999 is complete.
+ */
+const REST_ROW_CAP = 3000;
+/**
+ * The values of GraphQL's `PatchStatus`. A file with any other change type is
+ * not understood, so its pull request is `files-unknown` rather than one that
+ * could hide a rename.
+ */
+const CHANGE_TYPES = new Set([
+  'ADDED',
+  'CHANGED',
+  'COPIED',
+  'DELETED',
+  'MODIFIED',
+  'RENAMED',
+]);
+/**
+ * A GitHub owner or repository name; `.` and `..` are not names. The adapter's
+ * `listChangeRequestFilesForRenames` keeps the same pattern, so change both
+ * together.
+ */
+const NAME_PATTERN = /^(?!\.{1,2}$)[A-Za-z0-9_.-]+$/;
+function isRecord(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+/**
+ * The query for one or more pull requests: one `pr<number>` alias each inside
+ * `repository(owner:$owner, name:$repo)`. A continuation page adds the
+ * `$after` cursor variable, and is only ever built for a single number.
+ */
+function buildQuery(numbers, continuation) {
+  const filesArguments = continuation
+    ? 'first: 100, after: $after'
+    : 'first: 100';
+  const selection = `changedFiles files(${filesArguments}) { pageInfo { hasNextPage endCursor } nodes { path changeType } }`;
+  const aliases = numbers
+    .map(
+      (number) =>
+        `    pr${number}: pullRequest(number: ${number}) { ${selection} }`,
+    )
+    .join('\n');
+  const variables = continuation
+    ? '$owner:String!, $repo:String!, $after:String!'
+    : '$owner:String!, $repo:String!';
+  return `query(${variables}) {\n  repository(owner:$owner, name:$repo) {\n${aliases}\n  }\n}`;
+}
+/** Parses one alias value, or returns null when it is not a well-formed page. */
+function parseFilesPage(node) {
+  if (!isRecord(node)) {
+    return null;
+  }
+  const { changedFiles, files } = node;
+  if (
+    typeof changedFiles !== 'number' ||
+    !Number.isSafeInteger(changedFiles) ||
+    changedFiles < 0
+  ) {
+    return null;
+  }
+  if (
+    !isRecord(files) ||
+    !isRecord(files.pageInfo) ||
+    !Array.isArray(files.nodes)
+  ) {
+    return null;
+  }
+  const { hasNextPage, endCursor } = files.pageInfo;
+  if (typeof hasNextPage !== 'boolean') {
+    return null;
+  }
+  if (
+    endCursor !== null &&
+    endCursor !== undefined &&
+    typeof endCursor !== 'string'
+  ) {
+    return null;
+  }
+  const nodes = [];
+  for (const entry of files.nodes) {
+    if (
+      !isRecord(entry) ||
+      typeof entry.path !== 'string' ||
+      entry.path === '' ||
+      typeof entry.changeType !== 'string' ||
+      !CHANGE_TYPES.has(entry.changeType)
+    ) {
+      return null;
+    }
+    nodes.push({ path: entry.path, changeType: entry.changeType });
+  }
+  return {
+    changedFiles,
+    files: nodes,
+    hasNextPage,
+    endCursor: typeof endCursor === 'string' ? endCursor : null,
+  };
+}
+/**
+ * Runs one query for `numbers` and returns every requested page, or null when
+ * the query failed as a whole: a throw, a non-empty `errors` array, a missing
+ * `data.repository`, or a missing, null, or malformed `pr<number>` entry. One
+ * parser serves the batch, the one-at-a-time retry, and the page read.
+ */
+function queryPages(graphql, owner, repo, numbers, after) {
+  let response;
+  try {
+    response = graphql(
+      buildQuery(numbers, after !== null),
+      after === null ? { owner, repo } : { owner, repo, after },
+    );
+  } catch {
+    return null;
+  }
+  if (!isRecord(response)) {
+    return null;
+  }
+  const { errors, data } = response;
+  if (
+    errors !== undefined &&
+    errors !== null &&
+    !(Array.isArray(errors) && errors.length === 0)
+  ) {
+    return null;
+  }
+  if (!isRecord(data) || !isRecord(data.repository)) {
+    return null;
+  }
+  const pages = new Map();
+  for (const number of numbers) {
+    const page = parseFilesPage(data.repository[`pr${number}`]);
+    if (page === null) {
+      return null;
+    }
+    pages.set(number, page);
+  }
+  return pages;
+}
+/**
+ * Reads the remaining pages of one pull request until the last one. Returns
+ * null when the chain cannot be followed to its end: a page that fails or is
+ * malformed, `hasNextPage` without a usable cursor, a cursor that does not
+ * advance, or more than {@link MAX_FILE_PAGES} pages. It never returns a
+ * partial list.
+ */
+function collectFiles(first, readPage) {
+  const files = [...first.files];
+  const cursors = new Set();
+  let page = first;
+  let pagesRead = 1;
+  while (page.hasNextPage) {
+    const cursor = page.endCursor;
+    if (
+      cursor === null ||
+      cursor === '' ||
+      cursors.has(cursor) ||
+      pagesRead >= MAX_FILE_PAGES
+    ) {
+      return null;
+    }
+    cursors.add(cursor);
+    const next = readPage(cursor);
+    if (next === null) {
+      return null;
+    }
+    files.push(...next.files);
+    page = next;
+    pagesRead += 1;
+  }
+  // A file appears once in a pull request's list. A repeated path means a page
+  // overlapped, so a count that matches could still hide a missing file.
+  const seen = new Set();
+  for (const file of files) {
+    if (seen.has(file.path)) {
+      return null;
+    }
+    seen.add(file.path);
+  }
+  return files;
+}
+function filesUnknown(number) {
+  return { number, state: 'files-unknown', paths: [], previousPaths: [] };
+}
+function isRenameResult(value) {
+  return (
+    isRecord(value) &&
+    typeof value.rowCount === 'number' &&
+    Number.isSafeInteger(value.rowCount) &&
+    value.rowCount >= 0 &&
+    Array.isArray(value.previousFilenames) &&
+    value.previousFilenames.every(
+      (name) => typeof name === 'string' && name !== '',
+    )
+  );
+}
+function assertReadable(owner, repo, pullNumbers) {
+  if (typeof owner !== 'string' || !NAME_PATTERN.test(owner)) {
+    throw new TypeError('changed files: the owner is not a repository owner');
+  }
+  if (typeof repo !== 'string' || !NAME_PATTERN.test(repo)) {
+    throw new TypeError('changed files: the repo is not a repository name');
+  }
+  for (const number of pullNumbers) {
+    if (!Number.isSafeInteger(number) || number < 1) {
+      throw new TypeError(
+        `changed files: ${String(number)} is not a pull request number`,
+      );
+    }
+  }
+}
+/**
+ * Reads the changed files of every pull request in `pullNumbers`. The result
+ * has one record per entry, in input order, so a caller can pair them by
+ * index. A repeated number would collide as a GraphQL alias, so it is read
+ * once, and each of its entries gets its own copy of the record. A record is
+ * `complete` with its new `paths` and the `previousPaths` of its renames, or
+ * `files-unknown` with both empty; no pull request is missing from the result.
+ *
+ * The GraphQL data is read 50 pull requests per query. A query that fails as
+ * a whole is retried one pull request at a time, and a pull request whose own
+ * query still fails is `files-unknown` without affecting the others. A pull
+ * request is also `files-unknown` when its collected path count differs from
+ * its `changedFiles`, when its pagination does not reach the last page, or
+ * when its renames cannot be read in full: only a pull request with a
+ * `RENAMED` file reads REST (through `deps.renamedFiles`), and that read is
+ * unknown on any error, on 3,000 or more rows (the endpoint's cap), or when it
+ * yields fewer or more previous paths than GraphQL has `RENAMED` files.
+ *
+ * `deps` holds the two reads and each defaults to the real function; a test
+ * passes stubs. The call throws before any read when the owner, the repo, or
+ * a pull request number is not well formed.
+ */
+// audit:ignore-dead-export: consumed by the audit output of a later roadmap; remove this comment when that child lands
+export function readChangedFilesForWindow(owner, repo, pullNumbers, deps = {}) {
+  assertReadable(owner, repo, pullNumbers);
+  const graphql = deps.graphql ?? ghGraphql;
+  const renamedFiles = deps.renamedFiles ?? listChangeRequestFilesForRenames;
+  const numbers = [...new Set(pullNumbers)];
+  const resolveRecord = (number, first) => {
+    if (first === null) {
+      return filesUnknown(number);
+    }
+    const files = collectFiles(
+      first,
+      (after) =>
+        queryPages(graphql, owner, repo, [number], after)?.get(number) ?? null,
+    );
+    if (files === null || files.length !== first.changedFiles) {
+      return filesUnknown(number);
+    }
+    const paths = files.map((file) => file.path);
+    const renamedCount = files.filter(
+      (file) => file.changeType === 'RENAMED',
+    ).length;
+    if (renamedCount === 0) {
+      return { number, state: 'complete', paths, previousPaths: [] };
+    }
+    let renames;
+    try {
+      renames = renamedFiles(owner, repo, number);
+    } catch {
+      return filesUnknown(number);
+    }
+    if (
+      !isRenameResult(renames) ||
+      renames.rowCount >= REST_ROW_CAP ||
+      renames.previousFilenames.length !== renamedCount
+    ) {
+      return filesUnknown(number);
+    }
+    return {
+      number,
+      state: 'complete',
+      paths,
+      previousPaths: [...renames.previousFilenames],
+    };
+  };
+  const recordsByNumber = new Map();
+  for (let start = 0; start < numbers.length; start += BATCH_SIZE) {
+    const chunk = numbers.slice(start, start + BATCH_SIZE);
+    const batch = queryPages(graphql, owner, repo, chunk, null);
+    for (const number of chunk) {
+      const first =
+        batch !== null
+          ? (batch.get(number) ?? null)
+          : (queryPages(graphql, owner, repo, [number], null)?.get(number) ??
+            null);
+      recordsByNumber.set(number, resolveRecord(number, first));
+    }
+  }
+  return pullNumbers.map((number) => {
+    const record = recordsByNumber.get(number) ?? filesUnknown(number);
+    return {
+      ...record,
+      paths: [...record.paths],
+      previousPaths: [...record.previousPaths],
+    };
+  });
+}
