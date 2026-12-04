@@ -543,6 +543,12 @@ bindings. A receipt whose status is `conflict`, and a policy diagnostic, still
 return today's output. Every other case keeps today's output, and the stop rule
 in the paragraph above applies to its non-ready states.
 
+An opted-in `ready` response has no `selection.report`, because the opt-in
+skips distribution selection. The installed skill dispatcher therefore loads no
+skill contract from `instructionsRoot` and stops the skill dispatch. A skill
+runs in that checkout only from a repository-local copy. The IDD instruction
+route in `user-global/entry.md` still applies.
+
 The gate is only half the check. A session-aware run that is `active` but has
 no session ID reports `selection.status` as not ready and `instructionsRoot` as
 `null`. That is a deliberate stop: without a session ID, the gate neither
