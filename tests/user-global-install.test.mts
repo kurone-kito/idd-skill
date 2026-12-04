@@ -2493,12 +2493,62 @@ test('the stable dispatcher preserves exact routing and helper checks', () => {
     "Every helper the contract names resolves through the repository's own",
     '`helperRuntime` profile, as the contract says',
     'External harness wrappers remain operator-owned',
+    'Never load a global copy as a fallback.',
   ]) {
     assert.ok(
       dispatcher.includes(requirement),
       `missing dispatch rule: ${requirement}`,
     );
   }
+  // The opted-in `ready` response carries no report, so step 3 must name its
+  // stop and keep the report requirement for every other `ready` response
+  // (#5487). Bind the pins to their section so a phrase elsewhere in the
+  // file cannot satisfy them.
+  const step3Start = dispatcher.indexOf('3. In a Git repository');
+  const step4Start = dispatcher.indexOf('4. Outside a Git repository');
+  assert.ok(step3Start >= 0, 'step 3 marker is present');
+  assert.ok(step4Start > step3Start, 'step 4 marker follows step 3');
+  const step3 = dispatcher.slice(step3Start, step4Start);
+  for (const requirement of [
+    'Continue only when `selection.status` is `ready` and the next bullet does not apply.',
+    '`selection.reason` is `repository-instructions-opt-in` and `selection.report` is absent',
+    'load no skill contract from `instructionsRoot`.',
+    "Stop this skill dispatch and report that the checkout's own instructions supply no prepared set",
+    'so the skill runs here only from a repository-local copy (step 1)',
+    'None of these applies: bind, prepare, rerun activation, or step 4.',
+    'The IDD instruction route in `user-global/entry.md` still applies',
+    'Every other `ready` response still needs `selection.report.selected`.',
+  ]) {
+    assert.ok(
+      step3.includes(requirement),
+      `step 3 is missing the opt-in stop rule: ${requirement}`,
+    );
+  }
+  const verifyStart = dispatcher.indexOf('## Verify and load one bundle');
+  const verifyEnd = dispatcher.indexOf('Before opening the skill contract');
+  assert.ok(verifyStart >= 0, 'the verify section heading is present');
+  assert.ok(verifyEnd > verifyStart, 'the verify checks follow their heading');
+  const verifyIntro = dispatcher.slice(verifyStart, verifyEnd);
+  const scopeSentence =
+    'These checks apply to a `ready` response that carries `selection.report` (step 3) and to the report that step 4 prints.';
+  const scopeIndex = verifyIntro.indexOf(scopeSentence);
+  assert.ok(scopeIndex >= 0, 'the verify section states its scope');
+  assert.ok(
+    verifyIntro.includes('has no prepared set to verify or load from'),
+    'the verify section says why a response without a report loads nothing',
+  );
+  assert.ok(
+    verifyIntro.includes(
+      'for repository-local instructions it can name the checkout root instead of the prepared set',
+    ),
+    'the verify section keeps the checkout-root statement',
+  );
+  const bothRoutesIndex = verifyIntro.indexOf('For both routes');
+  assert.ok(bothRoutesIndex >= 0, 'the verify section keeps its route text');
+  assert.ok(
+    scopeIndex < bothRoutesIndex,
+    'the scope sentence comes before the route text',
+  );
   // The dispatcher must not claim to hand the helper to the contract: no
   // consumer of that handoff exists in the installed skill contracts.
   assert.ok(
