@@ -1315,6 +1315,75 @@ test('#5496 8h: two merge bases give no candidate, so a checkout equal to one of
   assert.ok(calls.length > 0);
 });
 
+/** Today's routing with no opt-in (#5496 fail-closed): migrate, not a mismatch. */
+function assertTodaysRouting(result: unknown): void {
+  const selection = (result as Record<string, unknown>).selection as Record<
+    string,
+    unknown
+  >;
+  assert.equal(selection.status, 'not-ready');
+  assert.equal(selection.reason, 'migration-required');
+  assert.equal(selection.recovery, 'migrate');
+}
+
+/** Builds the branch-point fixture: the checkout is the branch point, and the default branch moved on. */
+function branchPointFixture(repo: string, pointRef: { value: string }): void {
+  writeText(join(repo, OPT_IN_CORE), '# core\n');
+  writeText(join(repo, '.github/idd/config.json'), OPT_IN_CONFIG);
+  pointRef.value = commitAllAt(repo, 'c1');
+  writeText(join(repo, '.github/instructions/extra.instructions.md'), 'x\n');
+  publishDefault(repo, commitAllAt(repo, 'c2'));
+  optInGit(repo, ['reset', '--quiet', '--hard', pointRef.value]);
+  writeText(join(repo, OPT_IN_CORE), '# edited\n');
+}
+
+test('#5496 8i: a failed read of the branch-point tree keeps the current routing', () => {
+  const point = { value: '' };
+  const failing = (args: string[], cwd: string): string => {
+    if (
+      args[1] === 'ls-tree' &&
+      point.value !== '' &&
+      args.includes(point.value)
+    ) {
+      throw new Error('simulated read failure');
+    }
+    return optInRealGit(args, cwd);
+  };
+  assertTodaysRouting(
+    optInHistoryScenario((repo) => branchPointFixture(repo, point), failing),
+  );
+});
+
+test('#5496 8j: a failed read of the branch-point config keeps the current routing', () => {
+  const point = { value: '' };
+  const failing = (args: string[], cwd: string): string => {
+    if (
+      args[1] === 'show' &&
+      point.value !== '' &&
+      args.includes(`${point.value}:.github/idd/config.json`)
+    ) {
+      throw new Error('simulated read failure');
+    }
+    return optInRealGit(args, cwd);
+  };
+  assertTodaysRouting(
+    optInHistoryScenario((repo) => branchPointFixture(repo, point), failing),
+  );
+});
+
+test('#5496 8k: a failed merge-base read keeps the current routing', () => {
+  const failing = (args: string[], cwd: string): string => {
+    if (args[1] === 'merge-base') {
+      throw Object.assign(new Error('fatal: bad object'), { status: 128 });
+    }
+    return optInRealGit(args, cwd);
+  };
+  const point = { value: '' };
+  assertTodaysRouting(
+    optInHistoryScenario((repo) => branchPointFixture(repo, point), failing),
+  );
+});
+
 // #5496: the routing result passes through unchanged, except migration-required.
 const INJECTED_ROUTING: Array<[string, unknown, Record<string, unknown>]> = [
   [

@@ -297,52 +297,108 @@ function checkoutMatchesTree(
 }
 
 /**
+ * The merge bases of HEAD and the default-branch commit. No common ancestor is
+ * an empty list, which git reports with exit status 1. Any other failed call is
+ * a read error and throws, so the whole decision stays fail-closed (#5496).
+ */
+function mergeBasesOf(
+  runGit: GitTextRunner,
+  topLevel: string,
+  defaultCommit: string,
+): string[] {
+  try {
+    return runGit(
+      ['--no-lazy-fetch', 'merge-base', '--all', 'HEAD', defaultCommit],
+      topLevel,
+    )
+      .split('\n')
+      .filter((line) => line !== '');
+  } catch (error) {
+    if ((error as { status?: unknown }).status === 1) return [];
+    throw error;
+  }
+}
+
+/**
+ * Whether `path` is in `commit`\'s tree. Absence is false; a read error throws,
+ * so it is never mistaken for a missing file (#5496).
+ */
+function pathExistsAt(
+  runGit: GitTextRunner,
+  topLevel: string,
+  commit: string,
+  path: string,
+): boolean {
+  return (
+    runGit(
+      ['--no-lazy-fetch', 'ls-tree', '-z', commit, '--', path],
+      topLevel,
+    ) !== ''
+  );
+}
+
+/**
  * The branch point that may stand in for the default branch (#5496): the only
  * merge base of HEAD and the default-branch commit, when it lies on that
- * commit's first-parent history and its own configuration opts in. A failed
- * call or an unmet condition yields `null`.
+ * commit's first-parent history and its own configuration opts in. Each of
+ * these absences is a fact and yields `null`. A failed read throws instead, so
+ * the decision stays fail-closed.
  */
 function branchPointOf(
   runGit: GitTextRunner,
   topLevel: string,
   defaultCommit: string,
 ): string | null {
+  const bases = mergeBasesOf(runGit, topLevel, defaultCommit);
+  if (bases.length !== 1) return null;
+  const base = bases[0] as string;
+  if (!/^[0-9a-f]{40,64}$/u.test(base) || base === defaultCommit) return null;
+  // Bounded: lists only the first-parent commits from the default branch down
+  // to the branch point, never the whole history.
+  const firstParent = runGit(
+    [
+      '--no-lazy-fetch',
+      'rev-list',
+      '--first-parent',
+      defaultCommit,
+      '--not',
+      `${base}^@`,
+    ],
+    topLevel,
+  ).split('\n');
+  if (!firstParent.includes(base)) return null;
+  if (!pathExistsAt(runGit, topLevel, base, DEFAULT_CONFIG_PATH)) return null;
+  const text = runGit(
+    ['--no-lazy-fetch', 'show', `${base}:${DEFAULT_CONFIG_PATH}`],
+    topLevel,
+  );
+  let config: unknown;
   try {
-    const bases = runGit(
-      ['--no-lazy-fetch', 'merge-base', '--all', 'HEAD', defaultCommit],
-      topLevel,
-    )
-      .split('\n')
-      .filter((line) => line !== '');
-    if (bases.length !== 1) return null;
-    const base = bases[0] as string;
-    if (!/^[0-9a-f]{40,64}$/u.test(base) || base === defaultCommit) return null;
-    // Bounded: lists only the first-parent commits from the default branch
-    // down to the branch point, never the whole history.
-    const firstParent = runGit(
-      [
-        '--no-lazy-fetch',
-        'rev-list',
-        '--first-parent',
-        defaultCommit,
-        '--not',
-        `${base}^@`,
-      ],
-      topLevel,
-    ).split('\n');
-    if (!firstParent.includes(base)) return null;
-    const config: unknown = JSON.parse(
-      runGit(
-        ['--no-lazy-fetch', 'show', `${base}:${DEFAULT_CONFIG_PATH}`],
-        topLevel,
-      ),
-    );
-    return resolveInstructionsSource(config) === 'repository-local'
-      ? base
-      : null;
+    config = JSON.parse(text);
   } catch {
+    // Unparseable configuration is a fact about the branch point: it is not
+    // an opt-in, so the candidate is dropped.
     return null;
   }
+  return resolveInstructionsSource(config) === 'repository-local' ? base : null;
+}
+
+/**
+ * Whether a branch point's instruction tree equals the checkout. A failed read
+ * throws and so stays fail-closed; only a readable mismatch drops the candidate
+ * (#5496).
+ */
+function branchPointMatches(
+  runGit: GitTextRunner,
+  topLevel: string,
+  pointCommit: string,
+  checkout: Set<string>,
+): boolean {
+  const pointTree = instructionTreeOf(runGit, topLevel, pointCommit);
+  return (
+    pointTree !== null &&
+    checkoutMatchesTree(runGit, topLevel, pointTree, checkout)
+  );
 }
 
 /**
@@ -397,14 +453,11 @@ function defaultBranchOptsIn(
       return { kind: 'match', commit };
     }
     const pointCommit = branchPointOf(runGit, topLevel, commit);
-    if (pointCommit !== null) {
-      const pointTree = instructionTreeOf(runGit, topLevel, pointCommit);
-      if (
-        pointTree !== null &&
-        checkoutMatchesTree(runGit, topLevel, pointTree, checkout)
-      ) {
-        return { kind: 'match', commit: pointCommit };
-      }
+    if (
+      pointCommit !== null &&
+      branchPointMatches(runGit, topLevel, pointCommit, checkout)
+    ) {
+      return { kind: 'match', commit: pointCommit };
     }
     return { kind: 'mismatch' };
   } catch {
