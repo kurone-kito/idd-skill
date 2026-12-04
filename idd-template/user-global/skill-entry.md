@@ -18,8 +18,18 @@ contract or reference.
    `active` is `false`, use step 4. When `active` is `true`, this route
    applies to every skill invocation in that repository, issue authoring
    included:
-   - Continue only when `selection.status` is `ready`. Use the exact
-     `instructionsRoot` and `selection.report.selected` from that response.
+   - Continue only when `selection.status` is `ready` and the next bullet does
+     not apply. Use the exact `instructionsRoot` and
+     `selection.report.selected` from that response.
+   - When `selection.reason` is `repository-instructions-opt-in` and
+     `selection.report` is absent, load no skill contract from
+     `instructionsRoot`. Stop this skill dispatch and report that the
+     checkout's own instructions supply no prepared set, so the skill runs
+     here only from a repository-local copy (step 1). None of these applies:
+     bind, prepare, rerun activation, or step 4. The IDD instruction route in
+     `user-global/entry.md` still applies; the checkout's instruction files
+     are not skill contracts. Every other `ready` response still needs
+     `selection.report.selected`.
    - For `binding-required`, `not-ready`, or a missing selection, follow
      `user-global/entry.md`'s bind or recovery route and stop until activation
      returns `ready`. Never load a global copy as a fallback.
@@ -42,6 +52,11 @@ after it, start again at step 3 or 4. Never prepare, bind, change the global
 default, or load another version on your own as an automatic fallback.
 
 ## Verify and load one bundle
+
+These checks apply to a `ready` response that carries `selection.report`
+(step 3) and to the report that step 4 prints. A step 3 response without
+`selection.report` has no prepared set to verify or load from, so step 3
+stops on it before this section.
 
 For both routes, resolve the qualified data root the same way as the host
 wrapper (`XDG_DATA_HOME/idd-skill` when `XDG_DATA_HOME` is qualified,
