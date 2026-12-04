@@ -512,3 +512,21 @@ a class off when a confirmation issue is answered with a different choice, or
 when a removed worktree turns out to be in use. To opt out, set a class's
 `enabled` to `false` or remove `autoDecide`. The hearing was held on
 2026-11-01 and is recorded in roadmap `#4955`.
+
+## Repository instructions opt-in
+
+This source repository sets `instructionsSource: repository-local` in
+`.github/idd/config.json`, so a session can run the instruction files of its
+own checkout instead of the distributed ones. The setting applies only to
+`kurone-kito/idd-skill`; `idd-template/` keeps the default `distribution`. It
+is read only from the default-branch commit, so it takes effect on `main` once
+this change merges. It changes nothing while the installed gate is older than
+pull request `#5482`: on 2026-12-04, the installed `v0.18.0` gate still reported
+`not-ready / migration-required` for a throwaway clone that carried the
+setting. Until the mismatch handling of roadmap `#5494` lands, a checkout whose
+instruction files differ from the default branch's tree can still report
+`migration-required` (observed 2026-12-04, roadmap `#5494`). The operator
+approved the opt-in on 2026-12-04, in the authoring conversation of that
+roadmap. To opt out, remove the `instructionsSource` field and the
+`instructions-source-dogfood` rule together, because the rule pins the value to
+exactly `repository-local` and the field alone is not enough.

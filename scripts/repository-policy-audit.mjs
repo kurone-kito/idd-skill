@@ -1554,6 +1554,27 @@ const RULES = [
     },
   },
   {
+    id: 'instructions-source-dogfood',
+    paths: [REPO_CONFIG, TEMPLATE_CONFIG, POLICY_SCHEMA],
+    check({ json }) {
+      const repo = json(REPO_CONFIG);
+      const errors = validate(repo, json(POLICY_SCHEMA));
+      if (errors.length > 0)
+        fail(REPO_CONFIG, `policy config fails schema: ${errors.join('; ')}`);
+      if (repo.instructionsSource !== 'repository-local')
+        fail(
+          REPO_CONFIG,
+          'measured instructionsSource must remain repository-local',
+        );
+      const template = json(TEMPLATE_CONFIG);
+      if ('instructionsSource' in template)
+        fail(
+          TEMPLATE_CONFIG,
+          'distributed template must omit the repository-local instructionsSource entry',
+        );
+    },
+  },
+  {
     id: 'f4-dirty-worktree-hold',
     paths: [MERGE],
     check({ text }) {

@@ -102,6 +102,7 @@ function readPositiveFixture(): Map<string, string> {
       testCommand: 'pnpm test',
     },
   };
+  config.instructionsSource = 'repository-local';
   documents.set(configPath, `${JSON.stringify(config, null, 2)}\n`);
   const schemaPath = 'schemas/policy.schema.json';
   const fixtureSchemaContents = documents.get(schemaPath);
@@ -115,6 +116,9 @@ function readPositiveFixture(): Map<string, string> {
   assert.ok(fixtureSchema.properties);
   assert.ok(currentSchema.properties?.localExec);
   fixtureSchema.properties.localExec = currentSchema.properties.localExec;
+  assert.ok(currentSchema.properties?.instructionsSource);
+  fixtureSchema.properties.instructionsSource =
+    currentSchema.properties.instructionsSource;
   documents.set(schemaPath, `${JSON.stringify(fixtureSchema, null, 2)}\n`);
   return documents;
 }
@@ -750,6 +754,14 @@ function makeRuleViolation(
           value.orchestrator = { maxWorkers: 2 };
         },
       );
+    case 'instructions-source-dogfood':
+      return updateFixtureJson(
+        documents,
+        '.github/idd/config.json',
+        (value) => {
+          value.instructionsSource = 'distribution';
+        },
+      );
     case 'f4-dirty-worktree-hold':
       return replaceFixtureText(
         documents,
@@ -1093,6 +1105,42 @@ test('orchestrator dogfood rejects a local entry in the distributed template', (
     collectRepositoryPolicyViolationsFromDocuments(documents).some(
       (violation) =>
         violation.ruleId === 'orchestrator-worker-cap-dogfood' &&
+        violation.path === templatePath,
+    ),
+  );
+});
+
+test('instructions-source dogfood rejects a removed repository field', () => {
+  const documents = readPositiveFixture();
+  const configPath = '.github/idd/config.json';
+  const configContents = documents.get(configPath);
+  assert.ok(configContents);
+  const config = JSON.parse(configContents) as Record<string, unknown>;
+  delete config.instructionsSource;
+  documents.set(configPath, JSON.stringify(config, null, 2));
+
+  assert.ok(
+    collectRepositoryPolicyViolationsFromDocuments(documents).some(
+      (violation) =>
+        violation.ruleId === 'instructions-source-dogfood' &&
+        violation.path === configPath,
+    ),
+  );
+});
+
+test('instructions-source dogfood rejects a local entry in the distributed template', () => {
+  const documents = readPositiveFixture();
+  const templatePath = 'idd-template/.github/idd/config.json';
+  const templateContents = documents.get(templatePath);
+  assert.ok(templateContents);
+  const template = JSON.parse(templateContents) as Record<string, unknown>;
+  template.instructionsSource = 'repository-local';
+  documents.set(templatePath, JSON.stringify(template, null, 2));
+
+  assert.ok(
+    collectRepositoryPolicyViolationsFromDocuments(documents).some(
+      (violation) =>
+        violation.ruleId === 'instructions-source-dogfood' &&
         violation.path === templatePath,
     ),
   );

@@ -136,6 +136,7 @@ full.
 - **Orchestrator worker cap**: Cap each orchestrator session at 4 workers; remove both the config and enforcing dogfood rule to opt out. See [evidence](docs/repository-policy-evidence.md).
 - **Live status digest**: This repository does not use live status digests; leave existing digests untouched and use the helper only by explicit request. See [evidence](docs/repository-policy-evidence.md).
 - **Provisional decision opt-in**: `dangerouslyAutoDecide` acts only when each class's own switch and matching consumer are ready; only `worktreeRemnant` and `b1Leftover` may replace their stops after saving all data, with every other gate retained. See [evidence](docs/repository-policy-evidence.md).
+- **Repository instructions opt-in**: This repository sets `instructionsSource: repository-local`, so a session can run its own instruction files once the installed gate supports the opt-in; remove both the field and the `instructions-source-dogfood` rule to opt out. See [evidence](docs/repository-policy-evidence.md).
 <!-- markdownlint-enable MD013 -->
 <!-- dprint-ignore-end -->
 
