@@ -35,9 +35,11 @@ import {
   findLastCopilotDeclineCommit,
   findLastCopilotReviewCommit,
   isCopilotReviewerLogin,
+  isDefaultCopilotPrimary,
   isVerifiedCopilotAuthor,
   operationalMarkerPrefix,
   resolveCopilotPending,
+  resolveCopilotPendingChecked,
   unsafeTextReason,
 } from '../src/scripts/protocol-helpers.mts';
 import { resolveLatestCopilotReviewClause } from '../src/scripts/review-clause.mts';
@@ -1277,6 +1279,93 @@ test('advisory wait summary resolves coverage against a configured primary bot',
   });
   assert.equal(defaultBot.lastCopilotCommit, 'c'.repeat(40));
   assert.equal(defaultBot.copilotPending, false);
+});
+
+test('resolveCopilotPendingChecked: GraphQL not attempted -> known, same pending as resolveCopilotPending', () => {
+  const result = resolveCopilotPendingChecked({
+    requestedReviewers: [],
+    copilotPendingCoversHead: false,
+    lastCopilotCommit: 'a'.repeat(40),
+    prHeadSha: 'a'.repeat(40),
+    graphqlAttempted: false,
+    graphqlRequestedReviewerLogins: undefined,
+  });
+  assert.deepEqual(result, { known: true, pending: false });
+  assert.equal(
+    result.pending,
+    resolveCopilotPending([], false, 'a'.repeat(40), 'a'.repeat(40), undefined),
+  );
+});
+
+test('resolveCopilotPendingChecked: GraphQL attempted with null or undefined logins and no signal -> unknown, not pending', () => {
+  const base = {
+    requestedReviewers: [],
+    copilotPendingCoversHead: false,
+    lastCopilotCommit: 'a'.repeat(40),
+    prHeadSha: 'a'.repeat(40),
+    graphqlAttempted: true,
+  };
+  assert.deepEqual(
+    resolveCopilotPendingChecked({
+      ...base,
+      graphqlRequestedReviewerLogins: null,
+    }),
+    { known: false, pending: false },
+  );
+  assert.deepEqual(
+    resolveCopilotPendingChecked({
+      ...base,
+      graphqlRequestedReviewerLogins: undefined,
+    }),
+    { known: false, pending: false },
+  );
+});
+
+test('resolveCopilotPendingChecked: GraphQL attempted with an empty login list -> known, not pending', () => {
+  assert.deepEqual(
+    resolveCopilotPendingChecked({
+      requestedReviewers: [],
+      copilotPendingCoversHead: false,
+      lastCopilotCommit: 'a'.repeat(40),
+      prHeadSha: 'a'.repeat(40),
+      graphqlAttempted: true,
+      graphqlRequestedReviewerLogins: [],
+    }),
+    { known: true, pending: false },
+  );
+});
+
+test('resolveCopilotPendingChecked: a pending signal is always known', () => {
+  assert.deepEqual(
+    resolveCopilotPendingChecked({
+      requestedReviewers: [{ login: 'copilot-pull-request-reviewer[bot]' }],
+      copilotPendingCoversHead: false,
+      lastCopilotCommit: 'a'.repeat(40),
+      prHeadSha: 'a'.repeat(40),
+      graphqlAttempted: true,
+      graphqlRequestedReviewerLogins: null,
+    }),
+    { known: true, pending: true },
+  );
+  assert.deepEqual(
+    resolveCopilotPendingChecked({
+      requestedReviewers: [],
+      copilotPendingCoversHead: false,
+      lastCopilotCommit: 'a'.repeat(40),
+      prHeadSha: 'a'.repeat(40),
+      graphqlAttempted: true,
+      graphqlRequestedReviewerLogins: ['copilot-pull-request-reviewer'],
+    }),
+    { known: true, pending: true },
+  );
+});
+
+test('isDefaultCopilotPrimary: true for the default primary login, false otherwise', () => {
+  assert.equal(
+    isDefaultCopilotPrimary(DEFAULT_ADVISORY_PRIMARY_BOT_LOGIN),
+    true,
+  );
+  assert.equal(isDefaultCopilotPrimary('octocat'), false);
 });
 
 // #2167: REST `requested_reviewers` can report empty while Copilot review
