@@ -782,18 +782,19 @@ const OPT_IN_ALLOWED = new Set([
   'show',
   'ls-tree',
   'hash-object',
+  'merge-base',
+  'rev-list',
 ]);
 
 // SHA-256 of today's normalized output for each case, captured from the
 // unmodified source before the change (#5467). The scenarios below rebuild the
 // same fixtures, so a changed decision shows up as a changed hash.
 const BASELINE_SHA256: Record<string, string> = {
-  c_working_edit:
-    '10def32abdf9eddd6ba130aa46234adaabcc6daff209c6baffcd59923783a3df',
-  d_untracked_extra:
-    '10def32abdf9eddd6ba130aa46234adaabcc6daff209c6baffcd59923783a3df',
-  e_missing_from_checkout:
-    '10def32abdf9eddd6ba130aa46234adaabcc6daff209c6baffcd59923783a3df',
+  mm_conflict:
+    '547d0c6d4b45b41a9efe374466b9602083d10dc5b280c170480b469fa9c70779',
+  mm_diagnostic:
+    'f2a8d49bc950dd6f3de6a54b417f702f8cdc5a293266b1667791ca37bc5771ab',
+  mm_legacy: 'f228d449de3bcd294a50aa2b3a95d4af7d3fdec9b71d1678af58368e60d5b548',
   f_working_only_setting:
     '10def32abdf9eddd6ba130aa46234adaabcc6daff209c6baffcd59923783a3df',
   g_no_origin_head:
@@ -885,9 +886,14 @@ function optInSpy(calls: string[][]) {
       `unexpected git subcommand: ${args.join(' ')}`,
     );
     const optInRead =
-      ['symbolic-ref', 'show', 'ls-tree', 'hash-object'].includes(
-        sub as string,
-      ) || args.includes('--verify');
+      [
+        'symbolic-ref',
+        'show',
+        'ls-tree',
+        'hash-object',
+        'merge-base',
+        'rev-list',
+      ].includes(sub as string) || args.includes('--verify');
     if (optInRead) {
       assert.equal(
         args[0],
@@ -912,6 +918,9 @@ function writeText(path: string, text: string): void {
 function optInScenario(
   setup: OptInSetup,
   runGit?: (args: string[], cwd: string) => string,
+  inspectRouting?: Parameters<
+    typeof computeActivationForSession
+  >[0]['inspectRouting'],
 ): unknown {
   const root = mkdtempSync(join(tmpdir(), 'b5467-'));
   const home = join(root, 'home');
@@ -1000,6 +1009,7 @@ function optInScenario(
       homedir: env.HOME,
       sessionId: setup.sessionId ?? OPT_IN_SESSION,
       ...(runGit === undefined ? {} : { runGit }),
+      ...(inspectRouting === undefined ? {} : { inspectRouting }),
     });
     return normalizeOptIn(result, root);
   } finally {
@@ -1062,9 +1072,9 @@ function optInBlobless(): unknown {
 }
 
 const OPT_IN_BASELINE_CASES: Record<string, OptInSetup> = {
-  c_working_edit: { workingEdit: true },
-  d_untracked_extra: { workingExtra: true },
-  e_missing_from_checkout: { defaultTreeExtra: true, workingMissing: true },
+  mm_conflict: { workingEdit: true, receipt: 'conflict' },
+  mm_diagnostic: { workingEdit: true, dirtyConfig: '{broken' },
+  mm_legacy: { workingEdit: true, receipt: 'legacy' },
   f_working_only_setting: {
     defaultConfig: null,
     dirtyConfig: OPT_IN_CONFIG,
@@ -1088,6 +1098,363 @@ const OPT_IN_BASELINE_CASES: Record<string, OptInSetup> = {
 for (const [name, setup] of Object.entries(OPT_IN_BASELINE_CASES)) {
   test(`#5467 ${name}: keeps today's output, pinned to the unmodified source`, () => {
     assert.equal(optInHash(optInScenario(setup)), BASELINE_SHA256[name]);
+  });
+}
+
+/** Writes the commit's changes and returns its full SHA (#5496). */
+function commitAllAt(repo: string, message: string): string {
+  optInGit(repo, ['add', '-A']);
+  optInGit(repo, ['commit', '--quiet', '-m', message]);
+  return optInGit(repo, ['rev-parse', 'HEAD']).trim();
+}
+
+/** Points the default-branch ref and its origin HEAD at `commit` (#5496). */
+function publishDefault(repo: string, commit: string): void {
+  optInGit(repo, ['update-ref', 'refs/remotes/origin/main', commit]);
+  optInGit(repo, [
+    'symbolic-ref',
+    'refs/remotes/origin/HEAD',
+    'refs/remotes/origin/main',
+  ]);
+}
+
+/**
+ * A history fixture for the branch-point rules (#5496). `build` makes the
+ * commits and leaves HEAD where the case needs it; the core file is written to
+ * the data root, as `optInScenario` does.
+ */
+function optInHistoryScenario(
+  build: (repo: string) => void,
+  runGit?: (args: string[], cwd: string) => string,
+  inspectRouting?: Parameters<
+    typeof computeActivationForSession
+  >[0]['inspectRouting'],
+): unknown {
+  const root = mkdtempSync(join(tmpdir(), 'b5496-'));
+  const home = join(root, 'home');
+  mkdirSync(home, { recursive: true });
+  const xdg = join(root, 'data');
+  const repo = join(root, 'repo');
+  mkdirSync(repo, { recursive: true });
+  optInGit(repo, ['init', '--quiet']);
+  build(repo);
+  writeText(join(xdg, 'idd-skill', 'current', OPT_IN_CORE), '# core\n');
+  const env: NodeJS.ProcessEnv = {
+    HOME: home,
+    XDG_CONFIG_HOME: join(root, 'config'),
+    XDG_DATA_HOME: xdg,
+  };
+  try {
+    const result = computeActivationForSession({
+      cwd: realpathSync(repo),
+      env,
+      homedir: env.HOME,
+      sessionId: OPT_IN_SESSION,
+      ...(runGit === undefined ? {} : { runGit }),
+      ...(inspectRouting === undefined ? {} : { inspectRouting }),
+    });
+    return normalizeOptIn(result, root);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+/** The output of a checkout whose instruction files match neither accepted tree. */
+const OPT_IN_MISMATCH = {
+  active: true,
+  tier: 'repository-local',
+  instructionsRoot: null,
+  reason: 'repository-instruction-files',
+  selection: {
+    status: 'not-ready',
+    recovery: 'use-matching-checkout',
+    reason: 'repository-instructions-mismatch',
+  },
+};
+
+// #5496: changed instruction files are a mismatch, not today's migrate output.
+for (const [name, setup] of Object.entries({
+  c_working_edit: { workingEdit: true },
+  d_untracked_extra: { workingExtra: true },
+  e_missing_from_checkout: { defaultTreeExtra: true, workingMissing: true },
+})) {
+  test(`#5496 ${name}: a changed instruction file reports the mismatch`, () => {
+    assert.deepEqual(optInScenario(setup), OPT_IN_MISMATCH);
+  });
+}
+
+test('#5496 8a: a default branch one instruction commit ahead gives ready on the parent', () => {
+  const calls: string[][] = [];
+  const result = optInHistoryScenario((repo) => {
+    writeText(join(repo, OPT_IN_CORE), '# core\n');
+    writeText(join(repo, '.github/idd/config.json'), OPT_IN_CONFIG);
+    const c1 = commitAllAt(repo, 'c1');
+    writeText(join(repo, '.github/instructions/extra.instructions.md'), 'x\n');
+    const c2 = commitAllAt(repo, 'c2');
+    publishDefault(repo, c2);
+    optInGit(repo, ['reset', '--quiet', '--hard', c1]);
+  }, optInSpy(calls)) as Record<string, unknown>;
+  assert.equal(result.instructionsRoot, '<ROOT>/repo');
+  assert.deepEqual(result.selection, {
+    status: 'ready',
+    recovery: 'none',
+    reason: 'repository-instructions-opt-in',
+  });
+  assert.ok(calls.length > 0);
+});
+
+test('#5496 8b: a branch from an older default tip, with one commit that touches no instruction file, gives ready', () => {
+  const calls: string[][] = [];
+  const result = optInHistoryScenario((repo) => {
+    writeText(join(repo, OPT_IN_CORE), '# core\n');
+    writeText(join(repo, '.github/idd/config.json'), OPT_IN_CONFIG);
+    const c1 = commitAllAt(repo, 'c1');
+    optInGit(repo, ['checkout', '-q', '-b', 'issue']);
+    writeText(join(repo, 'notes.txt'), 'n\n');
+    commitAllAt(repo, 'issue work');
+    optInGit(repo, ['checkout', '-q', '-b', 'mainline', c1]);
+    writeText(join(repo, '.github/instructions/extra.instructions.md'), 'x\n');
+    const c2 = commitAllAt(repo, 'c2');
+    publishDefault(repo, c2);
+    optInGit(repo, ['checkout', '-q', 'issue']);
+  }, optInSpy(calls)) as Record<string, unknown>;
+  assert.deepEqual(result.selection, {
+    status: 'ready',
+    recovery: 'none',
+    reason: 'repository-instructions-opt-in',
+  });
+  assert.ok(calls.length > 0);
+});
+
+test('#5496 8c: a checkout at a second-parent commit of a default-branch merge is a mismatch', () => {
+  const calls: string[][] = [];
+  const result = optInHistoryScenario((repo) => {
+    writeText(join(repo, OPT_IN_CORE), '# core\n');
+    writeText(join(repo, '.github/idd/config.json'), OPT_IN_CONFIG);
+    const c0 = commitAllAt(repo, 'c0');
+    optInGit(repo, ['checkout', '-q', '-b', 'side']);
+    writeText(join(repo, '.github/instructions/side.instructions.md'), 's\n');
+    const side = commitAllAt(repo, 'side');
+    optInGit(repo, ['checkout', '-q', '-b', 'mainline', c0]);
+    writeText(
+      join(repo, '.github/instructions/mainonly.instructions.md'),
+      'm\n',
+    );
+    commitAllAt(repo, 'main work');
+    optInGit(repo, ['merge', '--no-ff', '-q', 'side', '-m', 'merge side']);
+    publishDefault(repo, optInGit(repo, ['rev-parse', 'HEAD']).trim());
+    optInGit(repo, ['checkout', '-q', side]);
+  }, optInSpy(calls));
+  assert.deepEqual(result, OPT_IN_MISMATCH);
+  assert.ok(calls.length > 0);
+});
+
+test('#5496 8d: an orphan checkout with no common ancestor is a mismatch', () => {
+  const calls: string[][] = [];
+  const result = optInHistoryScenario((repo) => {
+    writeText(join(repo, OPT_IN_CORE), '# core\n');
+    writeText(join(repo, '.github/idd/config.json'), OPT_IN_CONFIG);
+    publishDefault(repo, commitAllAt(repo, 'c0'));
+    optInGit(repo, ['checkout', '-q', '--orphan', 'other']);
+    rmSync(join(repo, '.github'), { recursive: true, force: true });
+    writeText(join(repo, OPT_IN_CORE), '# other\n');
+    commitAllAt(repo, 'orphan');
+  }, optInSpy(calls));
+  assert.deepEqual(result, OPT_IN_MISMATCH);
+  assert.ok(calls.length > 0);
+});
+
+test('#5496 8e: a checkout at a commit from before the default branch opted in is a mismatch', () => {
+  const calls: string[][] = [];
+  const result = optInHistoryScenario((repo) => {
+    writeText(join(repo, OPT_IN_CORE), '# core\n');
+    const c0 = commitAllAt(repo, 'c0');
+    writeText(join(repo, '.github/idd/config.json'), OPT_IN_CONFIG);
+    commitAllAt(repo, 'c1');
+    writeText(join(repo, '.github/instructions/more.instructions.md'), 'm\n');
+    publishDefault(repo, commitAllAt(repo, 'c2'));
+    optInGit(repo, ['checkout', '-q', '--detach', c0]);
+  }, optInSpy(calls));
+  assert.deepEqual(result, OPT_IN_MISMATCH);
+  assert.ok(calls.length > 0);
+});
+
+test('#5496 8h: two merge bases give no candidate, so a checkout equal to one of them is a mismatch', () => {
+  const calls: string[][] = [];
+  let bases: string[] = [];
+  const result = optInHistoryScenario((repo) => {
+    writeText(join(repo, OPT_IN_CORE), '# core\n');
+    writeText(join(repo, '.github/idd/config.json'), OPT_IN_CONFIG);
+    const c0 = commitAllAt(repo, 'c0');
+    optInGit(repo, ['checkout', '-q', '-b', 'bee', c0]);
+    writeText(join(repo, '.github/instructions/b.instructions.md'), 'b\n');
+    const b = commitAllAt(repo, 'b');
+    optInGit(repo, ['checkout', '-q', '-b', 'ay', c0]);
+    writeText(join(repo, '.github/instructions/b.instructions.md'), 'b\n');
+    const a = commitAllAt(repo, 'a');
+    optInGit(repo, ['checkout', '-q', '-b', 'xx', a]);
+    optInGit(repo, ['merge', '--no-ff', '-q', b, '-m', 'x']);
+    const x = optInGit(repo, ['rev-parse', 'HEAD']).trim();
+    optInGit(repo, ['checkout', '-q', '-b', 'yy', b]);
+    optInGit(repo, ['merge', '--no-ff', '-q', a, '-m', 'y']);
+    writeText(join(repo, '.github/instructions/d.instructions.md'), 'd\n');
+    const d = commitAllAt(repo, 'd');
+    bases = optInGit(repo, ['merge-base', '--all', x, d])
+      .split('\n')
+      .filter((line) => line !== '');
+    // The premise: the checkout's tree equals one base's tree.
+    assert.equal(
+      optInGit(repo, ['rev-parse', `${b}^{tree}`]).trim(),
+      optInGit(repo, ['rev-parse', `${x}^{tree}`]).trim(),
+    );
+    publishDefault(repo, d);
+    optInGit(repo, ['checkout', '-q', '--detach', x]);
+  }, optInSpy(calls));
+  assert.equal(bases.length, 2);
+  assert.deepEqual(result, OPT_IN_MISMATCH);
+  assert.ok(calls.length > 0);
+});
+
+/** Today's routing with no opt-in (#5496 fail-closed): migrate, not a mismatch. */
+function assertTodaysRouting(result: unknown): void {
+  const selection = (result as Record<string, unknown>).selection as Record<
+    string,
+    unknown
+  >;
+  assert.equal(selection.status, 'not-ready');
+  assert.equal(selection.reason, 'migration-required');
+  assert.equal(selection.recovery, 'migrate');
+}
+
+/** Builds the branch-point fixture: the checkout is the branch point, and the default branch moved on. */
+function branchPointFixture(repo: string, pointRef: { value: string }): void {
+  writeText(join(repo, OPT_IN_CORE), '# core\n');
+  writeText(join(repo, '.github/idd/config.json'), OPT_IN_CONFIG);
+  pointRef.value = commitAllAt(repo, 'c1');
+  writeText(join(repo, '.github/instructions/extra.instructions.md'), 'x\n');
+  publishDefault(repo, commitAllAt(repo, 'c2'));
+  optInGit(repo, ['reset', '--quiet', '--hard', pointRef.value]);
+  writeText(join(repo, OPT_IN_CORE), '# edited\n');
+}
+
+test('#5496 8i: a failed read of the branch-point tree keeps the current routing', () => {
+  const point = { value: '' };
+  let intercepted = 0;
+  // Only the recursive instruction-tree listing is failed. The config existence
+  // check of the branch point is an earlier ls-tree and must pass.
+  const failing = (args: string[], cwd: string): string => {
+    if (
+      args[1] === 'ls-tree' &&
+      args.includes('-r') &&
+      args.includes('.github/instructions') &&
+      point.value !== '' &&
+      args.includes(point.value)
+    ) {
+      intercepted += 1;
+      throw new Error('simulated read failure');
+    }
+    return optInRealGit(args, cwd);
+  };
+  assertTodaysRouting(
+    optInHistoryScenario((repo) => branchPointFixture(repo, point), failing),
+  );
+  assert.equal(
+    intercepted,
+    1,
+    'the instruction-tree read of the branch point was reached',
+  );
+});
+
+test('#5496 8j: a failed read of the branch-point config keeps the current routing', () => {
+  const point = { value: '' };
+  const failing = (args: string[], cwd: string): string => {
+    if (
+      args[1] === 'show' &&
+      point.value !== '' &&
+      args.includes(`${point.value}:.github/idd/config.json`)
+    ) {
+      throw new Error('simulated read failure');
+    }
+    return optInRealGit(args, cwd);
+  };
+  assertTodaysRouting(
+    optInHistoryScenario((repo) => branchPointFixture(repo, point), failing),
+  );
+});
+
+test('#5496 8k: a failed merge-base read keeps the current routing', () => {
+  const failing = (args: string[], cwd: string): string => {
+    if (args[1] === 'merge-base') {
+      throw Object.assign(new Error('fatal: bad object'), { status: 128 });
+    }
+    return optInRealGit(args, cwd);
+  };
+  const point = { value: '' };
+  assertTodaysRouting(
+    optInHistoryScenario((repo) => branchPointFixture(repo, point), failing),
+  );
+});
+
+// #5496: the routing result passes through unchanged, except migration-required.
+const INJECTED_ROUTING: Array<[string, unknown, Record<string, unknown>]> = [
+  [
+    'ready',
+    {
+      route: 'prepared-set',
+      instructionsRoot: '/injected/root',
+      report: {
+        session: { id: OPT_IN_SESSION, binding: 'bound' },
+        verdict: 'session-bound',
+        recovery: 'none',
+      },
+    },
+    { instructionsRoot: '/injected/root', status: 'ready', recovery: 'none' },
+  ],
+  [
+    'binding-required',
+    {
+      route: 'prepared-set',
+      instructionsRoot: '/injected/root',
+      report: {
+        session: { id: OPT_IN_SESSION, binding: 'unbound' },
+        verdict: 'coherent-candidate',
+        recovery: 'bind',
+      },
+    },
+    { instructionsRoot: null, status: 'binding-required', recovery: 'bind' },
+  ],
+  [
+    'not-ready prepare',
+    {
+      route: 'none',
+      instructionsRoot: null,
+      report: {
+        session: { id: OPT_IN_SESSION, binding: 'unbound' },
+        verdict: 'preparation-missing',
+        recovery: 'prepare',
+      },
+    },
+    {
+      instructionsRoot: null,
+      status: 'not-ready',
+      recovery: 'prepare',
+      reason: 'preparation-missing',
+    },
+  ],
+];
+
+for (const [name, routing, expected] of INJECTED_ROUTING) {
+  test(`#5496 8g: a mismatch returns the injected ${name} routing unchanged`, () => {
+    const result = optInScenario(
+      { workingEdit: true },
+      undefined,
+      (() => routing) as never,
+    ) as Record<string, unknown>;
+    assert.equal(result.instructionsRoot, expected.instructionsRoot);
+    const selection = result.selection as Record<string, unknown>;
+    assert.equal(selection.status, expected.status);
+    assert.equal(selection.recovery, expected.recovery);
+    assert.equal(selection.reason, expected.reason);
   });
 }
 

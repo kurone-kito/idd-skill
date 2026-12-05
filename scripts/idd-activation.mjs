@@ -174,12 +174,135 @@ function walkRegularFiles(topLevel, relDir) {
   };
   return visit(current, relDir) ? files : null;
 }
+const NO_OPT_IN = { kind: 'no-opt-in' };
 /**
- * Step 1 of the repository instructions opt-in (#5467). The default branch's
- * repository configuration must resolve to `repository-local`, and its
- * instruction tree must match the checkout file for file, by object ID. Every
- * git call runs from the repository top level with `--no-lazy-fetch`, so a
- * blobless clone never fetches. Any failure is a no-opt-in answer.
+ * One commit's instruction tree, or `null` when a structural rule fails: a
+ * non-blob entry, a mode other than 100644 or 100755, or no core file. The
+ * listing is NUL-separated, so a raw path with quotes or non-ASCII bytes is
+ * read as it is stored.
+ */
+function instructionTreeOf(runGit, topLevel, commit) {
+  const listing = runGit(
+    ['--no-lazy-fetch', 'ls-tree', '-r', '-z', commit, '--', INSTRUCTIONS_DIR],
+    topLevel,
+  );
+  const tree = new Map();
+  for (const entry of listing.split('\0')) {
+    if (entry === '') continue;
+    const match = /^(\d{6}) (\w+) ([0-9a-f]+)\t([\s\S]+)$/u.exec(entry);
+    if (
+      match === null ||
+      match[2] !== 'blob' ||
+      (match[1] !== '100644' && match[1] !== '100755')
+    ) {
+      return null;
+    }
+    tree.set(match[4], match[3]);
+  }
+  return tree.has(INSTRUCTION_ENTRY) ? tree : null;
+}
+/** Whether the checkout's instruction files have the same paths and object IDs. */
+function checkoutMatchesTree(runGit, topLevel, tree, checkout) {
+  if (checkout.size !== tree.size) return false;
+  for (const [path, oid] of tree) {
+    if (!checkout.has(path)) return false;
+    const actual = runGit(
+      ['--no-lazy-fetch', 'hash-object', '--no-filters', '--', path],
+      topLevel,
+    ).trim();
+    if (actual !== oid) return false;
+  }
+  return true;
+}
+/**
+ * The merge bases of HEAD and the default-branch commit. No common ancestor is
+ * an empty list, which git reports with exit status 1. Any other failed call is
+ * a read error and throws, so the whole decision stays fail-closed (#5496).
+ */
+function mergeBasesOf(runGit, topLevel, defaultCommit) {
+  try {
+    return runGit(
+      ['--no-lazy-fetch', 'merge-base', '--all', 'HEAD', defaultCommit],
+      topLevel,
+    )
+      .split('\n')
+      .filter((line) => line !== '');
+  } catch (error) {
+    if (error.status === 1) return [];
+    throw error;
+  }
+}
+/**
+ * Whether `path` is in `commit`'s tree. Absence is false; a read error throws,
+ * so it is never mistaken for a missing file (#5496).
+ */
+function pathExistsAt(runGit, topLevel, commit, path) {
+  return (
+    runGit(
+      ['--no-lazy-fetch', 'ls-tree', '-z', commit, '--', path],
+      topLevel,
+    ) !== ''
+  );
+}
+/**
+ * The branch point that may stand in for the default branch (#5496): the only
+ * merge base of HEAD and the default-branch commit, when it lies on that
+ * commit's first-parent history and its own configuration opts in. Each of
+ * these absences is a fact and yields `null`. A failed read throws instead, so
+ * the decision stays fail-closed.
+ */
+function branchPointOf(runGit, topLevel, defaultCommit) {
+  const bases = mergeBasesOf(runGit, topLevel, defaultCommit);
+  if (bases.length !== 1) return null;
+  const base = bases[0];
+  if (!/^[0-9a-f]{40,64}$/u.test(base) || base === defaultCommit) return null;
+  // Bounded: lists only the first-parent commits from the default branch down
+  // to the branch point, never the whole history.
+  const firstParent = runGit(
+    [
+      '--no-lazy-fetch',
+      'rev-list',
+      '--first-parent',
+      defaultCommit,
+      '--not',
+      `${base}^@`,
+    ],
+    topLevel,
+  ).split('\n');
+  if (!firstParent.includes(base)) return null;
+  if (!pathExistsAt(runGit, topLevel, base, DEFAULT_CONFIG_PATH)) return null;
+  const text = runGit(
+    ['--no-lazy-fetch', 'show', `${base}:${DEFAULT_CONFIG_PATH}`],
+    topLevel,
+  );
+  let config;
+  try {
+    config = JSON.parse(text);
+  } catch {
+    // Unparseable configuration is a fact about the branch point: it is not
+    // an opt-in, so the candidate is dropped.
+    return null;
+  }
+  return resolveInstructionsSource(config) === 'repository-local' ? base : null;
+}
+/**
+ * Whether a branch point's instruction tree equals the checkout. A failed read
+ * throws and so stays fail-closed; only a readable mismatch drops the candidate
+ * (#5496).
+ */
+function branchPointMatches(runGit, topLevel, pointCommit, checkout) {
+  const pointTree = instructionTreeOf(runGit, topLevel, pointCommit);
+  return (
+    pointTree !== null &&
+    checkoutMatchesTree(runGit, topLevel, pointTree, checkout)
+  );
+}
+/**
+ * The instruction-file decision of the opt-in (#5467, #5496): the default-branch
+ * configuration and tree, then the checkout. Every git call runs from the
+ * repository top level with `--no-lazy-fetch`, so a blobless clone never
+ * fetches. A structural violation in the default-branch tree or in the checkout
+ * walk, and any failed read, is no opt-in.
  */
 function defaultBranchOptsIn(runGit, topLevel) {
   try {
@@ -192,7 +315,7 @@ function defaultBranchOptsIn(runGit, topLevel) {
       ],
       topLevel,
     ).replace(/\n$/u, '');
-    if (!/^refs\/remotes\/origin\/\S+$/u.test(ref)) return false;
+    if (!/^refs\/remotes\/origin\/\S+$/u.test(ref)) return NO_OPT_IN;
     // Resolve the ref once, so the configuration and the tree come from the
     // same commit even if a fetch moves the ref between two reads.
     const commit = runGit(
@@ -205,66 +328,45 @@ function defaultBranchOptsIn(runGit, topLevel) {
       ],
       topLevel,
     ).trim();
-    if (!/^[0-9a-f]{40,64}$/u.test(commit)) return false;
+    if (!/^[0-9a-f]{40,64}$/u.test(commit)) return NO_OPT_IN;
     const config = JSON.parse(
       runGit(
         ['--no-lazy-fetch', 'show', `${commit}:${DEFAULT_CONFIG_PATH}`],
         topLevel,
       ),
     );
-    if (resolveInstructionsSource(config) !== 'repository-local') return false;
-    const tracked = new Map();
-    // `-z` keeps each path raw: without it, Git quotes names that hold
-    // non-ASCII bytes, quotes, or backslashes.
-    const listing = runGit(
-      [
-        '--no-lazy-fetch',
-        'ls-tree',
-        '-r',
-        '-z',
-        commit,
-        '--',
-        INSTRUCTIONS_DIR,
-      ],
-      topLevel,
-    );
-    for (const entry of listing.split('\0')) {
-      if (entry === '') continue;
-      const match = /^(\d{6}) (\w+) ([0-9a-f]+)\t([\s\S]+)$/u.exec(entry);
-      if (
-        match === null ||
-        match[2] !== 'blob' ||
-        (match[1] !== '100644' && match[1] !== '100755')
-      ) {
-        return false;
-      }
-      tracked.set(match[4], match[3]);
+    if (resolveInstructionsSource(config) !== 'repository-local') {
+      return NO_OPT_IN;
     }
-    if (!tracked.has(INSTRUCTION_ENTRY)) return false;
+    const tree = instructionTreeOf(runGit, topLevel, commit);
+    if (tree === null) return NO_OPT_IN;
     const checkout = walkRegularFiles(topLevel, INSTRUCTIONS_DIR);
-    if (checkout === null || checkout.size !== tracked.size) return false;
-    for (const [path, oid] of tracked) {
-      if (!checkout.has(path)) return false;
-      const actual = runGit(
-        ['--no-lazy-fetch', 'hash-object', '--no-filters', '--', path],
-        topLevel,
-      ).trim();
-      if (actual !== oid) return false;
+    if (checkout === null) return NO_OPT_IN;
+    if (checkoutMatchesTree(runGit, topLevel, tree, checkout)) {
+      return { kind: 'match', commit };
     }
-    return true;
+    const pointCommit = branchPointOf(runGit, topLevel, commit);
+    if (
+      pointCommit !== null &&
+      branchPointMatches(runGit, topLevel, pointCommit, checkout)
+    ) {
+      return { kind: 'match', commit: pointCommit };
+    }
+    return { kind: 'mismatch' };
   } catch {
-    return false;
+    return NO_OPT_IN;
   }
 }
 /**
- * Both steps of the repository instructions opt-in (#5467): the default-branch
- * reads, and then the receipt status and policy diagnostic. Only a verified or
- * absent receipt, with no diagnostic and a resolved data root, satisfies the
- * opt-in. Every other outcome keeps today's output.
+ * Both steps of the repository instructions opt-in (#5467): the instruction-file
+ * decision, then the receipt status and policy diagnostic. Only a verified or
+ * absent receipt, with no diagnostic and a resolved data root, lets a match or
+ * a mismatch stand. Every other outcome keeps today's output.
  */
 function repositoryInstructionsOptIn(options, sessionId, topLevel) {
   const runGit = options.runGit ?? defaultGitRunner;
-  if (!defaultBranchOptsIn(runGit, topLevel)) return false;
+  const decision = defaultBranchOptsIn(runGit, topLevel);
+  if (decision.kind === 'no-opt-in') return NO_OPT_IN;
   let selection;
   try {
     selection = inspectRepositoryOptInSelection({
@@ -275,14 +377,14 @@ function repositoryInstructionsOptIn(options, sessionId, topLevel) {
       ...(options.runGit === undefined ? {} : { runGit: options.runGit }),
     });
   } catch {
-    return false;
+    return NO_OPT_IN;
   }
-  return (
+  const settled =
     selection !== null &&
     selection.policyDiagnostic === null &&
     (selection.receiptStatus === 'verified' ||
-      selection.receiptStatus === 'absent')
-  );
+      selection.receiptStatus === 'absent');
+  return settled ? decision : NO_OPT_IN;
 }
 /** Preserve the legacy payload-served result for existing read-only callers. */
 export function computeActivation(options) {
@@ -317,11 +419,16 @@ export function computeActivationForSession(options) {
       },
     };
   }
-  if (
+  const optIn =
     activation.reason === 'repository-instruction-files' &&
-    activation.instructionsRoot !== null &&
-    repositoryInstructionsOptIn(options, sessionId, activation.instructionsRoot)
-  ) {
+    activation.instructionsRoot !== null
+      ? repositoryInstructionsOptIn(
+          options,
+          sessionId,
+          activation.instructionsRoot,
+        )
+      : NO_OPT_IN;
+  if (optIn.kind === 'match') {
     return {
       ...activation,
       selection: {
@@ -331,6 +438,29 @@ export function computeActivationForSession(options) {
       },
     };
   }
+  const routed = routeSessionSelection(options, sessionId, activation);
+  // A mismatch replaces only the migration outcome. Every other routing result,
+  // including a payload-served ready or binding-required, is returned unchanged.
+  if (
+    optIn.kind === 'mismatch' &&
+    routed.selection?.status === 'not-ready' &&
+    routed.selection.reason === 'migration-required' &&
+    routed.selection.recovery === 'migrate'
+  ) {
+    return {
+      ...activation,
+      instructionsRoot: null,
+      selection: {
+        status: 'not-ready',
+        recovery: 'use-matching-checkout',
+        reason: 'repository-instructions-mismatch',
+      },
+    };
+  }
+  return routed;
+}
+/** The distribution routing of the session path, for every case the opt-in does not settle. */
+function routeSessionSelection(options, sessionId, activation) {
   let routing;
   try {
     const inspect = options.inspectRouting ?? inspectDistributionRouting;

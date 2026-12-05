@@ -534,14 +534,33 @@ call. The value and the instruction-file tree come from that commit, and the
 working tree is compared with it, never trusted as is. A default branch that has
 not been fetched is seen as it was at the last fetch. Any unresolved read means
 no opt-in; this fail-closed rule is a precaution (preventive; no observed
-incident yet). An opted-in checkout whose instruction files match the default-branch
-tree by Git object ID, and whose session ID is non-empty, reports `ready` with
-`instructionsRoot` set to the checkout root and `selection.reason` set to
-`repository-instructions-opt-in`. It needs no bind and no prepare. Such a
-checkout skips distribution selection, including repository pins and session
-bindings. A receipt whose status is `conflict`, and a policy diagnostic, still
-return today's output. Every other case keeps today's output, and the stop rule
-in the paragraph above applies to its non-ready states.
+incident yet).
+An opted-in checkout whose instruction files match the default-branch tree by
+Git object ID, or the tree of its branch point, and whose session ID is
+non-empty, reports `ready` with `instructionsRoot` set to the checkout root and
+`selection.reason` set to `repository-instructions-opt-in`. It needs no bind and
+no prepare. Such a checkout skips distribution selection, including repository
+pins and session bindings. The branch point is the only merge base of `HEAD` and
+the default-branch commit, when that merge base lies on the default-branch
+commit's first-parent history and its own `.github/idd/config.json` opts in. A
+commit reached only through a second parent of a default-branch merge, or one
+that predates the opt-in, is never a branch point (preventive; no observed
+incident yet). A checkout that matches neither tree, whose receipt is verified
+or absent with no policy diagnostic, and whose routing would return
+`migration-required` with recovery `migrate`, reports `not-ready` with
+`selection.reason` `repository-instructions-mismatch` and `selection.recovery`
+`use-matching-checkout`. That mismatch was observed on 2026-12-04 in a checkout
+that had edited an instruction file (issue `#5494`). Its remedy depends on the
+cause. A checkout with locally edited instruction files should be replaced by a
+checkout whose instruction files match an accepted tree, because a fast-forward
+does not remove local edits. A checkout that is behind the default branch, and
+whose instruction files match after the update, can instead be fast-forwarded.
+Then rerun `idd-activation --cwd <checkout> --session-id <id>`, with the session
+ID of the original run. Every other routing outcome, including a `ready` or
+`binding-required` one, is returned unchanged. A receipt whose status is
+`conflict` or `unsupported-legacy`, and a policy diagnostic, still return
+today's output. Every other case keeps today's output, and the stop rule in the
+paragraph above applies to its non-ready states.
 
 An opted-in `ready` response has no `selection.report`, because the opt-in
 skips distribution selection. The installed skill dispatcher therefore loads no
