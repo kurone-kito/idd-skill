@@ -774,6 +774,7 @@ test('a directory at a policy path does not select minimal-import mode', () => {
 const OPT_IN_CONFIG = '{"instructionsSource":"repository-local"}\n';
 const OPT_IN_SESSION = 'session-abc123';
 const OPT_IN_CORE = '.github/instructions/idd-overview-core.instructions.md';
+const OPT_IN_SKILL = '.claude/skills/demo/SKILL.md';
 const OPT_IN_ALLOWED = new Set([
   'rev-parse',
   'remote',
@@ -838,6 +839,7 @@ interface OptInSetup {
   danglingHead?: boolean;
   workingSymlink?: boolean;
   committedSymlink?: boolean;
+  skills?: boolean;
   receipt?: 'none' | 'verified' | 'conflict' | 'legacy';
   env?: 'normal' | 'unqualified';
   sessionId?: string;
@@ -946,6 +948,7 @@ function optInScenario(
       join(repo, '.github/instructions/link.instructions.md'),
     );
   }
+  if (setup.skills) writeText(join(repo, OPT_IN_SKILL), 'skill v1\n');
   optInGit(repo, ['add', '-A']);
   optInGit(repo, ['commit', '--quiet', '-m', 'content']);
   optInGit(repo, ['update-ref', 'refs/remotes/origin/main', 'HEAD']);
@@ -1567,4 +1570,164 @@ test('#5467 6q: a linked worktree with the opt-in satisfied reports ready at its
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+// #5497: the checkout's own skills, `selection.repositorySkillsRoot`, only when
+// one accepted candidate has the same skill tree and the same instruction
+// tree as the checkout.
+const SKILL_ROOT = '<ROOT>/repo/.claude/skills';
+const READY_OPT_IN = {
+  status: 'ready',
+  recovery: 'none',
+  reason: 'repository-instructions-opt-in',
+};
+
+/** A first commit with the opt-in config, the core file, and one skill file. */
+function baseWithSkills(repo: string, skill: string): string {
+  writeText(join(repo, OPT_IN_CORE), '# core\n');
+  writeText(join(repo, '.github/idd/config.json'), OPT_IN_CONFIG);
+  writeText(join(repo, OPT_IN_SKILL), skill);
+  return commitAllAt(repo, 'c1');
+}
+
+test('#5497 4a: a skill tree equal to the default branch reports the skill root', () => {
+  const calls: string[][] = [];
+  const result = optInScenario({ skills: true }, optInSpy(calls)) as Record<
+    string,
+    unknown
+  >;
+  assert.deepEqual(result.selection, {
+    ...READY_OPT_IN,
+    repositorySkillsRoot: SKILL_ROOT,
+  });
+  assert.ok(calls.length > 0);
+});
+
+test('#5497 4b: one edited file under the checkout skill tree removes the skill root', () => {
+  const result = optInHistoryScenario((repo) => {
+    publishDefault(repo, baseWithSkills(repo, 'skill v1\n'));
+    writeText(join(repo, OPT_IN_SKILL), 'skill v2\n');
+  }) as Record<string, unknown>;
+  assert.deepEqual(result.selection, READY_OPT_IN);
+});
+
+test('#5497 4c: one untracked extra file under the checkout skill tree removes the skill root', () => {
+  const result = optInHistoryScenario((repo) => {
+    publishDefault(repo, baseWithSkills(repo, 'skill v1\n'));
+    writeText(join(repo, '.claude/skills/demo/extra.md'), 'x\n');
+  }) as Record<string, unknown>;
+  assert.deepEqual(result.selection, READY_OPT_IN);
+});
+
+test('#5497 4d: a symbolic link under the checkout skill tree removes the skill root', () => {
+  const result = optInHistoryScenario((repo) => {
+    publishDefault(repo, baseWithSkills(repo, 'skill v1\n'));
+    symlinkSync('SKILL.md', join(repo, '.claude/skills/demo/link.md'));
+  }) as Record<string, unknown>;
+  assert.deepEqual(result.selection, READY_OPT_IN);
+});
+
+test('#5497 4e: no skill tree in any candidate gives ready without the skill root', () => {
+  const result = optInHistoryScenario((repo) => {
+    writeText(join(repo, OPT_IN_CORE), '# core\n');
+    writeText(join(repo, '.github/idd/config.json'), OPT_IN_CONFIG);
+    publishDefault(repo, commitAllAt(repo, 'c1'));
+    writeText(join(repo, OPT_IN_SKILL), 'untracked\n');
+  }) as Record<string, unknown>;
+  assert.deepEqual(result.selection, READY_OPT_IN);
+});
+
+test('#5497 4f: one tracked skill file missing from the checkout removes the skill root', () => {
+  const result = optInHistoryScenario((repo) => {
+    publishDefault(repo, baseWithSkills(repo, 'skill v1\n'));
+    unlinkSync(join(repo, OPT_IN_SKILL));
+  }) as Record<string, unknown>;
+  assert.deepEqual(result.selection, READY_OPT_IN);
+});
+
+test('#5497 4g: a committed symbolic link in the candidate skill tree is rejected by its mode', () => {
+  const result = optInHistoryScenario((repo) => {
+    writeText(join(repo, OPT_IN_CORE), '# core\n');
+    writeText(join(repo, '.github/idd/config.json'), OPT_IN_CONFIG);
+    mkdirSync(join(repo, '.claude/skills'), { recursive: true });
+    symlinkSync('demo/SKILL.md', join(repo, '.claude/skills/link'));
+    publishDefault(repo, commitAllAt(repo, 'c1'));
+    // The core.symlinks=false shape: the same bytes as a regular file, so only
+    // the mode check of the candidate tree can reject it.
+    unlinkSync(join(repo, '.claude/skills/link'));
+    writeText(join(repo, '.claude/skills/link'), 'demo/SKILL.md');
+  }) as Record<string, unknown>;
+  assert.deepEqual(result.selection, READY_OPT_IN);
+});
+
+test('#5497 4h: a skill tree in the candidate with the checkout directory deleted gives ready without an error', () => {
+  const result = optInHistoryScenario((repo) => {
+    publishDefault(repo, baseWithSkills(repo, 'skill v1\n'));
+    rmSync(join(repo, '.claude'), { recursive: true, force: true });
+  }) as Record<string, unknown>;
+  assert.deepEqual(result.selection, READY_OPT_IN);
+});
+
+test('#5497 4i: the default branch changes an instruction file and a skill file, and the checkout equals the branch point, gives the skill root', () => {
+  const calls: string[][] = [];
+  const result = optInHistoryScenario((repo) => {
+    const c1 = baseWithSkills(repo, 'skill v1\n');
+    writeText(join(repo, '.github/instructions/extra.instructions.md'), 'x\n');
+    writeText(join(repo, OPT_IN_SKILL), 'skill v2\n');
+    publishDefault(repo, commitAllAt(repo, 'c2'));
+    optInGit(repo, ['reset', '--quiet', '--hard', c1]);
+  }, optInSpy(calls)) as Record<string, unknown>;
+  assert.deepEqual(result.selection, {
+    ...READY_OPT_IN,
+    repositorySkillsRoot: SKILL_ROOT,
+  });
+  assert.ok(calls.length > 0);
+});
+
+test('#5497 4j: the default branch changes only a skill file, and the checkout equals the branch point in skills, gives the skill root', () => {
+  const calls: string[][] = [];
+  const result = optInHistoryScenario((repo) => {
+    const c1 = baseWithSkills(repo, 'skill v1\n');
+    writeText(join(repo, OPT_IN_SKILL), 'skill v2\n');
+    publishDefault(repo, commitAllAt(repo, 'c2'));
+    optInGit(repo, ['reset', '--quiet', '--hard', c1]);
+  }, optInSpy(calls)) as Record<string, unknown>;
+  assert.deepEqual(result.selection, {
+    ...READY_OPT_IN,
+    repositorySkillsRoot: SKILL_ROOT,
+  });
+  assert.ok(calls.length > 0);
+});
+
+test('#5497 4k: instruction files match only the branch point and skills match only the default branch gives no skill root', () => {
+  const result = optInHistoryScenario((repo) => {
+    const c1 = baseWithSkills(repo, 'skill v1\n');
+    writeText(join(repo, '.github/instructions/extra.instructions.md'), 'x\n');
+    writeText(join(repo, OPT_IN_SKILL), 'skill v2\n');
+    publishDefault(repo, commitAllAt(repo, 'c2'));
+    optInGit(repo, ['reset', '--quiet', '--hard', c1]);
+    writeText(join(repo, OPT_IN_SKILL), 'skill v2\n');
+  }) as Record<string, unknown>;
+  assert.deepEqual(result.selection, READY_OPT_IN);
+});
+
+test('#5497 4l: a skill tree equal to the default branch keeps the output of a conflict receipt, without the skill root', () => {
+  assert.deepEqual(
+    optInScenario({ skills: true, receipt: 'conflict' }),
+    optInScenario({ receipt: 'conflict' }),
+  );
+});
+
+test('#5497 4l: a skill tree equal to the default branch keeps the output of a policy diagnostic, without the skill root', () => {
+  assert.deepEqual(
+    optInScenario({ skills: true, dirtyConfig: '{broken' }),
+    optInScenario({ dirtyConfig: '{broken' }),
+  );
+});
+
+test('#5497 4l: a skill tree equal to the default branch keeps the mismatch output of an edited instruction file', () => {
+  assert.deepEqual(
+    optInScenario({ skills: true, workingEdit: true }),
+    OPT_IN_MISMATCH,
+  );
 });

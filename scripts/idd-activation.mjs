@@ -32,6 +32,7 @@ import { resolveInstructionsSource } from './policy-helpers.mjs';
 const INSTRUCTION_ENTRY =
   '.github/instructions/idd-overview-core.instructions.md';
 const INSTRUCTIONS_DIR = '.github/instructions';
+const REPOSITORY_SKILLS_DIR = '.claude/skills';
 const DEFAULT_CONFIG_PATH = '.github/idd/config.json';
 /**
  * Resolve the installed payload directory. `XDG_DATA_HOME` wins when it is a
@@ -176,14 +177,14 @@ function walkRegularFiles(topLevel, relDir) {
 }
 const NO_OPT_IN = { kind: 'no-opt-in' };
 /**
- * One commit's instruction tree, or `null` when a structural rule fails: a
- * non-blob entry, a mode other than 100644 or 100755, or no core file. The
- * listing is NUL-separated, so a raw path with quotes or non-ASCII bytes is
- * read as it is stored.
+ * One commit's tree under `dir`, or `null` when a structural rule fails: a
+ * non-blob entry, or a mode other than 100644 or 100755. The listing is
+ * NUL-separated, so a raw path with quotes or non-ASCII bytes is read as it is
+ * stored.
  */
-function instructionTreeOf(runGit, topLevel, commit) {
+function treeUnder(runGit, topLevel, commit, dir) {
   const listing = runGit(
-    ['--no-lazy-fetch', 'ls-tree', '-r', '-z', commit, '--', INSTRUCTIONS_DIR],
+    ['--no-lazy-fetch', 'ls-tree', '-r', '-z', commit, '--', dir],
     topLevel,
   );
   const tree = new Map();
@@ -199,7 +200,15 @@ function instructionTreeOf(runGit, topLevel, commit) {
     }
     tree.set(match[4], match[3]);
   }
-  return tree.has(INSTRUCTION_ENTRY) ? tree : null;
+  return tree;
+}
+/**
+ * One commit's instruction tree, or `null` when a structural rule fails or the
+ * core file is missing.
+ */
+function instructionTreeOf(runGit, topLevel, commit) {
+  const tree = treeUnder(runGit, topLevel, commit, INSTRUCTIONS_DIR);
+  return tree?.has(INSTRUCTION_ENTRY) === true ? tree : null;
 }
 /** Whether the checkout's instruction files have the same paths and object IDs. */
 function checkoutMatchesTree(runGit, topLevel, tree, checkout) {
@@ -343,14 +352,14 @@ function defaultBranchOptsIn(runGit, topLevel) {
     const checkout = walkRegularFiles(topLevel, INSTRUCTIONS_DIR);
     if (checkout === null) return NO_OPT_IN;
     if (checkoutMatchesTree(runGit, topLevel, tree, checkout)) {
-      return { kind: 'match', commit };
+      return { kind: 'match', commit, defaultCommit: commit };
     }
     const pointCommit = branchPointOf(runGit, topLevel, commit);
     if (
       pointCommit !== null &&
       branchPointMatches(runGit, topLevel, pointCommit, checkout)
     ) {
-      return { kind: 'match', commit: pointCommit };
+      return { kind: 'match', commit: pointCommit, defaultCommit: commit };
     }
     return { kind: 'mismatch' };
   } catch {
@@ -385,6 +394,48 @@ function repositoryInstructionsOptIn(options, sessionId, topLevel) {
     (selection.receiptStatus === 'verified' ||
       selection.receiptStatus === 'absent');
   return settled ? decision : NO_OPT_IN;
+}
+/** Whether the checkout's skill files have the same paths and object IDs as a commit. */
+function skillsTreeMatches(runGit, topLevel, commit, checkout) {
+  const tree = treeUnder(runGit, topLevel, commit, REPOSITORY_SKILLS_DIR);
+  return (
+    tree !== null &&
+    tree.size > 0 &&
+    checkoutMatchesTree(runGit, topLevel, tree, checkout)
+  );
+}
+/**
+ * The checkout's skill root, when one accepted candidate has the same skill
+ * tree as the checkout (#5497). It tries the accepted candidate first. Only
+ * when the default branch was accepted and its skills differ does it try the
+ * branch point, which must also match the instruction files. A structural
+ * violation, a missing skill directory, or any thrown error returns
+ * `undefined`, which omits only the skill root and never changes the status.
+ */
+function repositorySkillsRootOf(runGit, topLevel, decision) {
+  try {
+    const checkout = walkRegularFiles(topLevel, REPOSITORY_SKILLS_DIR);
+    if (checkout === null) return undefined;
+    const root = join(topLevel, '.claude', 'skills');
+    if (skillsTreeMatches(runGit, topLevel, decision.commit, checkout)) {
+      return root;
+    }
+    if (decision.commit !== decision.defaultCommit) return undefined;
+    const pointCommit = branchPointOf(runGit, topLevel, decision.defaultCommit);
+    if (pointCommit === null) return undefined;
+    const instructions = walkRegularFiles(topLevel, INSTRUCTIONS_DIR);
+    if (
+      instructions === null ||
+      !branchPointMatches(runGit, topLevel, pointCommit, instructions)
+    ) {
+      return undefined;
+    }
+    return skillsTreeMatches(runGit, topLevel, pointCommit, checkout)
+      ? root
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 /** Preserve the legacy payload-served result for existing read-only callers. */
 export function computeActivation(options) {
@@ -428,13 +479,19 @@ export function computeActivationForSession(options) {
           activation.instructionsRoot,
         )
       : NO_OPT_IN;
-  if (optIn.kind === 'match') {
+  if (optIn.kind === 'match' && activation.instructionsRoot !== null) {
+    const repositorySkillsRoot = repositorySkillsRootOf(
+      options.runGit ?? defaultGitRunner,
+      activation.instructionsRoot,
+      optIn,
+    );
     return {
       ...activation,
       selection: {
         status: 'ready',
         recovery: 'none',
         reason: 'repository-instructions-opt-in',
+        ...(repositorySkillsRoot === undefined ? {} : { repositorySkillsRoot }),
       },
     };
   }
