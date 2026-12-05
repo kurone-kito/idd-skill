@@ -7486,7 +7486,7 @@ function isBotOrUntypedAuthor(authorType: string | null | undefined): boolean {
 }
 
 /** True when `primaryBotLogin` names the default Copilot bot. */
-function isDefaultCopilotPrimary(primaryBotLogin: string): boolean {
+export function isDefaultCopilotPrimary(primaryBotLogin: string): boolean {
   return (
     normalizePrimaryBotLogin(primaryBotLogin) ===
     DEFAULT_ADVISORY_PRIMARY_BOT_LOGIN
@@ -7693,6 +7693,38 @@ export function resolveCopilotPending(
     );
   }
   return false;
+}
+
+/**
+ * Same pending result as {@link resolveCopilotPending} for the same arguments,
+ * plus whether that result is known. `known` is `false` only when the caller
+ * made the GraphQL call, got no login list (`null` or `undefined`), and found
+ * no pending signal, so a failed read cannot be told from a skipped one. A
+ * pending result is always known. The function performs no I/O.
+ */
+// audit:ignore-dead-export: consumed by the merge-side waiver child and later phase-2 children of roadmap #5504; remove when they land
+export function resolveCopilotPendingChecked(input: {
+  requestedReviewers: RequestedReviewerLike[];
+  copilotPendingCoversHead: boolean;
+  lastCopilotCommit: string;
+  prHeadSha: string;
+  graphqlAttempted: boolean;
+  graphqlRequestedReviewerLogins?: readonly string[] | null;
+  primaryBotLogin?: string;
+}): { known: boolean; pending: boolean } {
+  const pending = resolveCopilotPending(
+    input.requestedReviewers,
+    input.copilotPendingCoversHead,
+    input.lastCopilotCommit,
+    input.prHeadSha,
+    input.graphqlRequestedReviewerLogins,
+    input.primaryBotLogin,
+  );
+  const unknown =
+    input.graphqlAttempted &&
+    input.graphqlRequestedReviewerLogins == null &&
+    !pending;
+  return { known: !unknown, pending };
 }
 
 /**
