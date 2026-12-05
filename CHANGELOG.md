@@ -14,6 +14,49 @@ discipline and has no tag.
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-05
+
+Release cut for the repository-local instruction opt-in. The opt-in is off by
+default, so a repository that does not set `instructionsSource` keeps today's
+behavior, except for the Node.js floor and the Windows policy refusal listed
+below. Read the default changes before re-syncing. The signed tag is the
+separate operator-gated step that follows.
+
+### Added
+
+- Add the `instructionsSource` repository setting. Its `repository-local` value
+  lets a checkout use its own instruction files. Only the default branch's
+  configuration can opt in, and a user-global value is ignored (#5474, #5477,
+  #5482, #5488).
+- Let an opted-in checkout accept the instruction tree of its branch point, and
+  name a remaining mismatch as `repository-instructions-mismatch` with the
+  `use-matching-checkout` recovery. A failed read keeps today's output (#5503).
+- Report a verified repository skill root for an opted-in checkout, so the
+  installed skill dispatcher can load the contract from that checkout (#5511).
+
+### Changed
+
+- Default changes, read these before re-syncing:
+  - The Node.js 22 floor in `package.json` rises from `22.23.2` to `22.23.5`.
+    pnpm refuses an older Node.js 22 when `engineStrict` is enabled, as this
+    repository's `pnpm-workspace.yaml` does (#5476). Migration: use Node.js
+    `22.23.5` or later on the 22 line.
+  - On Windows, the layered repository-policy loader refuses a regular-file
+    `.github` instead of reading it as absent. The `0.19.0` refusal covered the
+    other repository-policy readers but not this loader (#5478). Migration:
+    replace a regular file named `.github` with the directory that holds the
+    policy, or remove it, before running the helpers on Windows.
+- The installed skill dispatcher states its stop for an opted-in `ready`
+  response that carries no report, and loads a verified repository skill copy
+  for that response (#5491, #5514).
+- Document the opt-in and its trust rule, and the receipt ownership decision on
+  chezmoi-managed homes (#5486, #5488, #5493).
+
+### Fixed
+
+- The merged-PR feedback sweep no longer counts Dependabot's labels note, which
+  carries no finding (#5471).
+
 ## [0.19.0] - 2026-12-03
 
 Release cut after the Windows hardening of the merge, recovery, and pre-push
