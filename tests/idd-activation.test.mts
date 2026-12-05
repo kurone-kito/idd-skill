@@ -1339,18 +1339,29 @@ function branchPointFixture(repo: string, pointRef: { value: string }): void {
 
 test('#5496 8i: a failed read of the branch-point tree keeps the current routing', () => {
   const point = { value: '' };
+  let intercepted = 0;
+  // Only the recursive instruction-tree listing is failed. The config existence
+  // check of the branch point is an earlier ls-tree and must pass.
   const failing = (args: string[], cwd: string): string => {
     if (
       args[1] === 'ls-tree' &&
+      args.includes('-r') &&
+      args.includes('.github/instructions') &&
       point.value !== '' &&
       args.includes(point.value)
     ) {
+      intercepted += 1;
       throw new Error('simulated read failure');
     }
     return optInRealGit(args, cwd);
   };
   assertTodaysRouting(
     optInHistoryScenario((repo) => branchPointFixture(repo, point), failing),
+  );
+  assert.equal(
+    intercepted,
+    1,
+    'the instruction-tree read of the branch point was reached',
   );
 });
 

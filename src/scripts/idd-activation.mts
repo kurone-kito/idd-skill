@@ -320,7 +320,7 @@ function mergeBasesOf(
 }
 
 /**
- * Whether `path` is in `commit`\'s tree. Absence is false; a read error throws,
+ * Whether `path` is in `commit`'s tree. Absence is false; a read error throws,
  * so it is never mistaken for a missing file (#5496).
  */
 function pathExistsAt(

@@ -550,10 +550,13 @@ or absent with no policy diagnostic, and whose routing would return
 `migration-required` with recovery `migrate`, reports `not-ready` with
 `selection.reason` `repository-instructions-mismatch` and `selection.recovery`
 `use-matching-checkout`. That mismatch was observed on 2026-12-04 in a checkout
-that had edited an instruction file (issue `#5494`). Its remedy is to start the
-session from a checkout whose instruction files match an accepted tree, or to
-fast-forward the checkout to the default branch, and then rerun `idd-activation
---cwd <checkout>`. Every other routing outcome, including a `ready` or
+that had edited an instruction file (issue `#5494`). Its remedy depends on the
+cause. A checkout with locally edited instruction files should be replaced by a
+checkout whose instruction files match an accepted tree, because a fast-forward
+does not remove local edits. A checkout that is behind the default branch, and
+whose instruction files match after the update, can instead be fast-forwarded.
+Then rerun `idd-activation --cwd <checkout> --session-id <id>`, with the session
+ID of the original run. Every other routing outcome, including a `ready` or
 `binding-required` one, is returned unchanged. A receipt whose status is
 `conflict` or `unsupported-legacy`, and a policy diagnostic, still return
 today's output. Every other case keeps today's output, and the stop rule in the
