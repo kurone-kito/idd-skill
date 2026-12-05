@@ -2512,16 +2512,39 @@ test('the stable dispatcher preserves exact routing and helper checks', () => {
   for (const requirement of [
     'Continue only when `selection.status` is `ready` and the next bullet does not apply.',
     '`selection.reason` is `repository-instructions-opt-in` and `selection.report` is absent',
-    'load no skill contract from `instructionsRoot`.',
-    "Stop this skill dispatch and report that the checkout's own instructions supply no prepared set",
-    'so the skill runs here only from a repository-local copy (step 1)',
-    'None of these applies: bind, prepare, rerun activation, or step 4.',
+    'When `selection.repositorySkillsRoot` is a non-empty absolute path and',
+    '`<repositorySkillsRoot>/<name>/SKILL.md` is a regular file and not a symbolic link',
+    'read that `SKILL.md` as the skill contract.',
+    'Read a file it references only when that file resolves inside `<repositorySkillsRoot>/<name>/` and is a regular file and not a symbolic link.',
+    'Skip any other reference, from `SKILL.md` or from a reference file, and keep the contract loaded.',
+    'Otherwise load no skill contract from `instructionsRoot`.',
+    'Stop this skill dispatch and report that the checkout supplies no verified skill copy.',
+    'In both cases none of these applies: bind, prepare, rerun activation, or step 4.',
     'The IDD instruction route in `user-global/entry.md` still applies',
     'Every other `ready` response still needs `selection.report.selected`.',
   ]) {
     assert.ok(
       step3.includes(requirement),
-      `step 3 is missing the opt-in stop rule: ${requirement}`,
+      `step 3 is missing the opt-in route rule: ${requirement}`,
+    );
+  }
+  // Step 1 keeps the host precedence rule and its citation, so a host that
+  // gives personal skills precedence is not read as a repository route (#5498).
+  const step1Start = dispatcher.indexOf(
+    '1. Honor a repository-local skill copy first.',
+  );
+  const step1End = dispatcher.indexOf('2. Use the stable session ID');
+  assert.ok(step1Start >= 0 && step1End > step1Start, 'step 1 is present');
+  const step1 = dispatcher.slice(step1Start, step1End);
+  for (const requirement of [
+    "Some hosts resolve a skill name found both in the user's skill directory and in the repository to the user's copy",
+    'Claude Code gives personal skills precedence over project skills; observed 2026-12-04, issue `#5494`',
+    'so the host never selects the repository copy there.',
+    'For an opted-in checkout, step 3 reaches the verified copy instead.',
+  ]) {
+    assert.ok(
+      step1.includes(requirement),
+      `step 1 is missing the host precedence rule: ${requirement}`,
     );
   }
   const verifyStart = dispatcher.indexOf('## Verify and load one bundle');
@@ -2534,8 +2557,10 @@ test('the stable dispatcher preserves exact routing and helper checks', () => {
   const scopeIndex = verifyIntro.indexOf(scopeSentence);
   assert.ok(scopeIndex >= 0, 'the verify section states its scope');
   assert.ok(
-    verifyIntro.includes('has no prepared set to verify or load from'),
-    'the verify section says why a response without a report loads nothing',
+    verifyIntro.includes(
+      'has no prepared set: step 3 either loads its verified repository copy (item a of step 3) or stops (item b of step 3)',
+    ),
+    'the verify section names both step 3 routes for an opted-in response',
   );
   assert.ok(
     verifyIntro.includes(

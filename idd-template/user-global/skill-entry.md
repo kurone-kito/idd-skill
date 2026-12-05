@@ -1,14 +1,20 @@
 # Installed skill dispatcher
 
 This is a stable entry point. Its `name` frontmatter selects the skill; the
-full contract lives only in the immutable distribution selected for this
-repository and session. Resolve that selection before reading any skill
+full contract lives in the immutable distribution selected for this repository
+and session, or, for an opted-in checkout, in the verified repository copy that
+activation names (step 3). Resolve that selection before reading any skill
 contract or reference.
 
 ## Resolve the route
 
 1. Honor a repository-local skill copy first. If the current host already
    selected this skill from the repository, use that local copy and stop here.
+   Some hosts resolve a skill name found both in the user's skill directory and
+   in the repository to the user's copy (Claude Code gives personal skills
+   precedence over project skills; observed 2026-12-04, issue `#5494`), so the
+   host never selects the repository copy there. For an opted-in checkout,
+   step 3 reaches the verified copy instead.
 2. Use the stable session ID supplied by the host wrapper. The wrapper owns
    creating and persisting it; never mint a new ID for an invocation.
 3. In a Git repository, run `idd-activation --session-id <stable-id>` and
@@ -22,14 +28,22 @@ contract or reference.
      not apply. Use the exact `instructionsRoot` and
      `selection.report.selected` from that response.
    - When `selection.reason` is `repository-instructions-opt-in` and
-     `selection.report` is absent, load no skill contract from
-     `instructionsRoot`. Stop this skill dispatch and report that the
-     checkout's own instructions supply no prepared set, so the skill runs
-     here only from a repository-local copy (step 1). None of these applies:
-     bind, prepare, rerun activation, or step 4. The IDD instruction route in
-     `user-global/entry.md` still applies; the checkout's instruction files
-     are not skill contracts. Every other `ready` response still needs
-     `selection.report.selected`.
+     `selection.report` is absent, take one of these two routes:
+     a. When `selection.repositorySkillsRoot` is a non-empty absolute path and
+     `<repositorySkillsRoot>/<name>/SKILL.md` is a regular file and not a
+     symbolic link, where `<name>` is the `name` in this dispatch entry's
+     frontmatter, read that `SKILL.md` as the skill contract. Read a file it
+     references only when that file resolves inside
+     `<repositorySkillsRoot>/<name>/` and is a regular file and not a
+     symbolic link. Skip any other reference, from `SKILL.md` or from a
+     reference file, and keep the contract loaded.
+     b. Otherwise load no skill contract from `instructionsRoot`. Stop this
+     skill dispatch and report that the checkout supplies no verified skill
+     copy.
+     c. In both cases none of these applies: bind, prepare, rerun activation,
+     or step 4. The IDD instruction route in `user-global/entry.md` still
+     applies; the checkout's instruction files are not skill contracts.
+     Every other `ready` response still needs `selection.report.selected`.
    - For `binding-required`, `not-ready`, or a missing selection, follow
      `user-global/entry.md`'s bind or recovery route and stop until activation
      returns `ready`. Never load a global copy as a fallback.
@@ -54,9 +68,10 @@ default, or load another version on your own as an automatic fallback.
 ## Verify and load one bundle
 
 These checks apply to a `ready` response that carries `selection.report`
-(step 3) and to the report that step 4 prints. A step 3 response without
-`selection.report` has no prepared set to verify or load from, so step 3
-stops on it before this section.
+(step 3) and to the report that step 4 prints. An opted-in `ready` response
+without `selection.report` has no prepared set: step 3 either loads its
+verified repository copy (item a of step 3) or stops (item b of step 3) before
+this section.
 
 For both routes, resolve the qualified data root the same way as the host
 wrapper (`XDG_DATA_HOME/idd-skill` when `XDG_DATA_HOME` is qualified,
@@ -97,7 +112,8 @@ substitute another one.
 
 The host-owned wrapper supplies a stable session ID and the invocation's
 repository/worktree, preserves repository-local precedence, runs the supported
-activation or inspection command, verifies the selected bundle, and loads
+activation or inspection command, verifies the selected bundle (or, for an
+opted-in checkout, the verified repository copy that step 3 names), and loads
 only its contract. External harness wrappers remain operator-owned: the
 installer does not rewrite files outside its receipt-managed payload and the
 two global skill roots. Diagnose an incompatible external wrapper and leave it
