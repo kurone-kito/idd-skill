@@ -31,8 +31,11 @@ separate operator-gated step that follows.
 - Let an opted-in checkout accept the instruction tree of its branch point, and
   name a remaining mismatch as `repository-instructions-mismatch` with the
   `use-matching-checkout` recovery. A failed read keeps today's output (#5503).
-- Report a verified repository skill root for an opted-in checkout, so the
-  installed skill dispatcher can load the contract from that checkout (#5511).
+- Report a verified repository skill root for an opted-in checkout (#5511).
+- The installed skill dispatcher states its stop for an opted-in `ready`
+  response that carries no report. It loads a verified repository skill copy
+  only when the verified skills root and the skill file are available (#5491,
+  #5514).
 
 ### Changed
 
@@ -42,13 +45,12 @@ separate operator-gated step that follows.
     repository's `pnpm-workspace.yaml` does (#5476). Migration: use Node.js
     `22.23.5` or later on the 22 line.
   - On Windows, the layered repository-policy loader refuses a regular-file
-    `.github` instead of reading it as absent. The `0.19.0` refusal covered the
-    other repository-policy readers but not this loader (#5478). Migration:
-    replace a regular file named `.github` with the directory that holds the
-    policy, or remove it, before running the helpers on Windows.
-- The installed skill dispatcher states its stop for an opted-in `ready`
-  response that carries no report, and loads a verified repository skill copy
-  for that response (#5491, #5514).
+    `.github` instead of reading it as absent. POSIX already refused it, and a
+    dangling canonical link still falls through on both platforms. The `0.19.0`
+    refusal covered the other repository-policy readers but not this loader
+    (#5478). Migration: replace a regular file named `.github` with the
+    directory that holds the policy, or remove it, before running the helpers
+    on Windows.
 - Document the opt-in and its trust rule, and the receipt ownership decision on
   chezmoi-managed homes (#5486, #5488, #5493).
 
