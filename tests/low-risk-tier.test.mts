@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import {
   classifyLowRiskTier,
   isSafetyPath,
+  lowRiskTierHead,
 } from '../src/scripts/low-risk-tier.mts';
 
 // One example path per safety entry: the seven prefixes, then the two exact
@@ -138,4 +139,104 @@ for (const [label, path] of MALFORMED_PATHS) {
 test('a .. inside a file name is not a .. segment', () => {
   assert.equal(isSafetyPath('docs/a..b.md'), false);
   assert.equal(classifyLowRiskTier(['docs/a..b.md']).lowRisk, true);
+});
+
+const DOCS_ONLY = {
+  state: 'complete',
+  paths: ['docs/a.md'],
+  previousPaths: [],
+};
+const KNOWN_CLEAR = { known: true, pending: false };
+
+test('a complete docs-only list with a known, not pending copilot state is low risk', () => {
+  assert.deepEqual(
+    lowRiskTierHead({ changed: DOCS_ONLY, copilot: KNOWN_CLEAR }),
+    {
+      tier: 'low-risk',
+      reason: 'every changed file is under docs/ or tests/',
+      safetyPathHits: [],
+      copilotPending: false,
+    },
+  );
+});
+
+test('a src/ path is review-required, a safety hit, and named in the reason', () => {
+  const result = lowRiskTierHead({
+    changed: { state: 'complete', paths: ['src/x.mts'], previousPaths: [] },
+    copilot: KNOWN_CLEAR,
+  });
+  assert.equal(result.tier, 'review-required');
+  assert.deepEqual(result.safetyPathHits, ['src/x.mts']);
+  assert.equal(result.reason, 'src/x.mts is a safety path');
+});
+
+test('a rename from a safety path into docs/ is review-required, naming the previous path', () => {
+  const result = lowRiskTierHead({
+    changed: { state: 'complete', paths: ['docs/x'], previousPaths: ['src/x'] },
+    copilot: KNOWN_CLEAR,
+  });
+  assert.equal(result.tier, 'review-required');
+  assert.ok(result.safetyPathHits.includes('src/x'));
+  assert.equal(result.reason, 'src/x is a safety path');
+});
+
+test('a root README.md is review-required and named in the reason', () => {
+  const result = lowRiskTierHead({
+    changed: { state: 'complete', paths: ['README.md'], previousPaths: [] },
+    copilot: KNOWN_CLEAR,
+  });
+  assert.equal(result.tier, 'review-required');
+  assert.equal(result.reason, 'README.md is not under docs/ or tests/');
+});
+
+test('a non-root examples/ path is review-required and named in the reason', () => {
+  const result = lowRiskTierHead({
+    changed: { state: 'complete', paths: ['examples/x.md'], previousPaths: [] },
+    copilot: KNOWN_CLEAR,
+  });
+  assert.equal(result.tier, 'review-required');
+  assert.equal(result.reason, 'examples/x.md is not under docs/ or tests/');
+});
+
+test('an empty complete list is review-required', () => {
+  const result = lowRiskTierHead({
+    changed: { state: 'complete', paths: [], previousPaths: [] },
+    copilot: KNOWN_CLEAR,
+  });
+  assert.equal(result.tier, 'review-required');
+  assert.equal(result.reason, 'the changed-file list is empty');
+});
+
+for (const [label, changed] of [
+  [
+    'an incomplete state',
+    { state: 'files-unknown', paths: ['docs/a.md'], previousPaths: [] },
+  ],
+  ['a null record', null],
+] as const) {
+  test(`${label} is review-required with no safety hits and an unknown reason`, () => {
+    assert.deepEqual(lowRiskTierHead({ changed, copilot: KNOWN_CLEAR }), {
+      tier: 'review-required',
+      reason: 'the changed-file list is unknown',
+      safetyPathHits: [],
+      copilotPending: false,
+    });
+  });
+}
+
+test('a copilot state that is not known is pending, whatever the tier', () => {
+  const result = lowRiskTierHead({
+    changed: DOCS_ONLY,
+    copilot: { known: false, pending: false },
+  });
+  assert.equal(result.tier, 'low-risk');
+  assert.equal(result.copilotPending, true);
+});
+
+test('a copilot state that is pending is pending', () => {
+  const result = lowRiskTierHead({
+    changed: DOCS_ONLY,
+    copilot: { known: true, pending: true },
+  });
+  assert.equal(result.copilotPending, true);
 });
