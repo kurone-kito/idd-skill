@@ -38,6 +38,7 @@
   "helperRuntime": {
     "profile": "package-manager"
   },
+  "instructionsSource": "repository-local",
   "issueScope": "roadmap-first",
   "orphanFirstPolicy": "none",
   "issueAuthoring": {

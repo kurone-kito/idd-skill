@@ -43,6 +43,7 @@ interface RawPolicyConfig extends Record<string, unknown> {
       testCommand?: unknown;
     };
   };
+  instructionsSource?: unknown;
   orchestrator?: { maxWorkers?: unknown };
 }
 
@@ -1664,6 +1665,27 @@ const RULES: readonly RuleDefinition[] = [
         fail(
           TEMPLATE_CONFIG,
           'distributed template must omit the local orchestrator entry',
+        );
+    },
+  },
+  {
+    id: 'instructions-source-dogfood',
+    paths: [REPO_CONFIG, TEMPLATE_CONFIG, POLICY_SCHEMA],
+    check({ json }) {
+      const repo = json(REPO_CONFIG) as RawPolicyConfig;
+      const errors = validate(repo, json(POLICY_SCHEMA));
+      if (errors.length > 0)
+        fail(REPO_CONFIG, `policy config fails schema: ${errors.join('; ')}`);
+      if (repo.instructionsSource !== 'repository-local')
+        fail(
+          REPO_CONFIG,
+          'measured instructionsSource must remain repository-local',
+        );
+      const template = json(TEMPLATE_CONFIG) as Record<string, unknown>;
+      if ('instructionsSource' in template)
+        fail(
+          TEMPLATE_CONFIG,
+          'distributed template must omit the repository-local instructionsSource entry',
         );
     },
   },
