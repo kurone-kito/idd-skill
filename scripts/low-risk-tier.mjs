@@ -57,7 +57,6 @@ export function isSafetyPath(path) {
  * `docs/` and `tests/`; `reason` names the first of those that applies.
  * `safetyPathHits` lists every safety path in input order.
  */
-// audit:ignore-dead-export: consumed by the audit output of a later roadmap; remove this comment when that child lands
 export function classifyLowRiskTier(paths) {
   const safetyPathHits = paths.filter(isSafetyPath);
   if (paths.length === 0) {
@@ -89,5 +88,46 @@ export function classifyLowRiskTier(paths) {
     lowRisk: true,
     reason: 'every changed path is under docs/ or tests/',
     safetyPathHits,
+  };
+}
+/** The reason for one head's verdict. It names the first path that decides it. */
+function headReason(paths, verdict) {
+  const hit = verdict.safetyPathHits[0];
+  if (hit !== undefined) return `${hit} is a safety path`;
+  if (paths.length === 0) return 'the changed-file list is empty';
+  if (verdict.lowRisk) return 'every changed file is under docs/ or tests/';
+  const outside =
+    paths.find(
+      (path) => !LOW_RISK_PREFIXES.some((prefix) => path.startsWith(prefix)),
+    ) ?? '';
+  return `${outside} is not under docs/ or tests/`;
+}
+/**
+ * The low-risk verdict of one head (kurone-kito/idd-skill#5506). The caller
+ * passes the changed-file record and the copilot state it read from GitHub.
+ * A file list that is not `complete` is never low risk, and a copilot state
+ * that is not known is pending, so both fail closed. `tier` is `low-risk` only
+ * when every path, the new and the previous paths of a rename alike, is under
+ * `docs/` or `tests/` and none is a safety path.
+ */
+// audit:ignore-dead-export: consumed by the merge-side waiver child and the later phase-2 children of roadmap #5504; remove this comment when those children land
+export function lowRiskTierHead(input) {
+  const copilotPending = !input.copilot.known || input.copilot.pending;
+  const changed = input.changed;
+  if (changed === null || changed.state !== 'complete') {
+    return {
+      tier: 'review-required',
+      reason: 'the changed-file list is unknown',
+      safetyPathHits: [],
+      copilotPending,
+    };
+  }
+  const combined = [...changed.paths, ...changed.previousPaths];
+  const verdict = classifyLowRiskTier(combined);
+  return {
+    tier: verdict.lowRisk ? 'low-risk' : 'review-required',
+    reason: headReason(combined, verdict),
+    safetyPathHits: verdict.safetyPathHits,
+    copilotPending,
   };
 }
