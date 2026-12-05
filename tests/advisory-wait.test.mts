@@ -1306,7 +1306,10 @@ test('resolveCopilotPendingChecked: GraphQL attempted with null or undefined log
     graphqlAttempted: true,
   };
   assert.deepEqual(
-    resolveCopilotPendingChecked({ ...base, graphqlRequestedReviewerLogins: null }),
+    resolveCopilotPendingChecked({
+      ...base,
+      graphqlRequestedReviewerLogins: null,
+    }),
     { known: false, pending: false },
   );
   assert.deepEqual(
@@ -1358,7 +1361,10 @@ test('resolveCopilotPendingChecked: a pending signal is always known', () => {
 });
 
 test('isDefaultCopilotPrimary: true for the default primary login, false otherwise', () => {
-  assert.equal(isDefaultCopilotPrimary(DEFAULT_ADVISORY_PRIMARY_BOT_LOGIN), true);
+  assert.equal(
+    isDefaultCopilotPrimary(DEFAULT_ADVISORY_PRIMARY_BOT_LOGIN),
+    true,
+  );
   assert.equal(isDefaultCopilotPrimary('octocat'), false);
 });
 
