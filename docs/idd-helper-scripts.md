@@ -9628,7 +9628,13 @@ dispositioned.
   on the current PR HEAD: `converged` = (the latest primary-bot review's
   `commit_id` equals the current HEAD **and** that review carries zero
   actionable items) **and** (every current-HEAD primary-bot-authored review
-  thread is resolved **or** carries a valid disposition marker).
+  thread is resolved **or** carries a valid disposition marker). The
+  low-risk no-review waiver (kurone-kito/idd-skill#5507) replaces the
+  matching-head and item-count clauses for a pull request with no Copilot
+  review at all, under the default Copilot bot, when the low-risk verdict is
+  `low-risk` and the copilot state is known and not pending. The
+  suppressed-threads, unrecognized-body, and copilot-decline clauses still
+  hold, and so do the scope condition and the thread condition.
 - Command: `node scripts/advisory-convergence.mjs --pr <pr-number>
   [--claim-issue <issue-number>] [--owner <owner>] [--repo <repo>]
   [--trusted-marker-logins "<login1,login2>"]
@@ -9653,7 +9659,8 @@ dispositioned.
   directly as `waiver.autoWaiverValid` and
   `waiver.decisionRuleApprovalValid`, since the other `waiver.*` fields
   stay gated behind the deadline/terminal precondition these two
-  disjuncts are not).
+  disjuncts are not). The low-risk waiver (kurone-kito/idd-skill#5507) reaches
+  `ready` through `converged`; it adds no disjunct to this formula.
 - **Structured `nextActions` (`#2143`)**: the verdict also reports a
   `nextActions` array populated from the same catalog the `--assert`
   failure stderr block uses (`collectAssertNextActions`). Each item
@@ -9740,12 +9747,18 @@ dispositioned.
   analysis in `runAdvisoryConvergenceWithPoll`'s doc comment
   (`src/scripts/advisory-convergence.mts`).
 - **Deadlock / deadline policy**: while the primary bot has not reviewed
-  the current HEAD, `pending` is `true` and the gate is not ready. After
+  the current HEAD, `pending` is `true` and the gate is not ready. The one
+  exception is a low-risk pull request with no Copilot review at all, under
+  the default Copilot bot, with a known copilot state that is not pending and
+  a `low-risk` verdict: there `pending` is `false`
+  (kurone-kito/idd-skill#5507), and `converged` can be `true` through the
+  waiver. A pull request with a Copilot review on an older commit keeps
+  `pending` `true`. After
   `advisoryWait.convergenceDeadline` (default 24h; see
   [policy constants](policy-constants.md#advisory-review-defaults)) has
   elapsed from when GitHub first recorded the current HEAD (its earliest
-  check suite), the only pass
-  path is a valid maintainer external-check waiver for that HEAD under the
+  check suite), the only pass path, apart from the low-risk exception above,
+  is a valid maintainer external-check waiver for that HEAD under the
   selector `idd-advisory-convergence` (reusing the same
   `<!-- idd-external-check-waiver: ... -->` marker format and validity
   rules as `external-check-waiver.mjs`). Gated by the same two-dimensional
@@ -9773,6 +9786,14 @@ dispositioned.
   does not change this waiver rule. Observed incident:
   kurone-kito/idd-skill#1562. See `idd-advisory-wait.instructions.md`'s
   Terminal routing section for the full hold/rerun sequence.
+- **Low-risk tier (`#5507`)**: the verdict also reports a `lowRiskTier`
+  field, present only when the collector read it: for a pull request with no
+  Copilot review at all, under the default Copilot bot. It has `tier`
+  (`low-risk` or `review-required`), `reason` (a string), `safetyPathHits`
+  (a string array, empty when the changed-file list is unknown), and
+  `copilotPending` (a boolean, `true` when the Copilot state is unknown or
+  pending). For any other pull request the field is absent, not `null`, and
+  the verdict is the same as it was before the field existed.
 - **Eligibility-relevant disposition-evidence counters (`#1719`)**: the
   verdict also reports a `dispositionEvidence` field —
   `{ missingRegularCommentCount, missingThreadCount }` — a narrow,
