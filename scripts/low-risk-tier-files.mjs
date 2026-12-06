@@ -258,7 +258,6 @@ function assertReadable(owner, repo, pullNumbers) {
  * passes stubs. The call throws before any read when the owner, the repo, or
  * a pull request number is not well formed.
  */
-// audit:ignore-dead-export: consumed by the audit output of a later roadmap; remove this comment when that child lands
 export function readChangedFilesForWindow(owner, repo, pullNumbers, deps = {}) {
   assertReadable(owner, repo, pullNumbers);
   const graphql = deps.graphql ?? ghGraphql;

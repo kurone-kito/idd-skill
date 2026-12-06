@@ -134,6 +134,8 @@ import {
   runHelperCli,
 } from './helper-cli-runner.mjs';
 import { loadIddConfig } from './idd-config.mjs';
+import { lowRiskTierHead } from './low-risk-tier.mjs';
+import { readChangedFilesForWindow } from './low-risk-tier-files.mjs';
 import {
   digestExternalCheckWaiverMarkerBody,
   isValidIsoTimestamp,
@@ -155,14 +157,18 @@ import {
   classifyPrLoopMembership,
   computeCopilotPendingCoversHead,
   filterTrustedClaimFamilyEvents,
+  findLastCopilotReviewCommit,
   hasTrustedReviewAckAfter,
   indexLatestGatingReviewsByAuthor,
+  isCopilotPending,
+  isDefaultCopilotPrimary,
   normalizeTrustedMarkerLogins,
   operationalMarkerPrefix,
   readClaimStaleAgeMs,
   resolveAdvisoryBotLogins,
   resolveClaimPrFirstCommitAt,
   resolveClosingIssueNumbersForClassifier,
+  resolveCopilotPendingChecked,
   resolvePrFirstCommitAt,
   resolveTrustedMarkerActors,
   selectAdvisoryThreadCommentIdsEditedAfterDisposition,
@@ -470,6 +476,10 @@ export const SELF_REFERENTIAL_WAIVER_DECISION_RULE_FILES = [
   // these two modules; PR #4000 changed both (Codex review, PR #4044).
   'src/scripts/review-clause.mts',
   'src/scripts/copilot-review-body.mts',
+  // #5507 (CodeRabbit review): the low-risk modules now decide whether this
+  // gate converges, so a change to them gets the same independent review.
+  'src/scripts/low-risk-tier.mts',
+  'src/scripts/low-risk-tier-files.mts',
 ];
 /** The full self-referential trigger set for this source repository: the
  * union of {@link SELF_REFERENTIAL_WAIVER_BOOTSTRAP_FILES} and
@@ -956,6 +966,22 @@ function verifySelfReferentialBootstrapWaiverArtifactBinding(
   return key.length > 0 && trusted.has(key);
 }
 /**
+ * kurone-kito/idd-skill#5507: true when the low-risk no-review waiver applies.
+ * The primary bot has no Copilot review at all (`reviewFound` false, from
+ * `resolveLatestCopilotReviewClause`), the primary bot is the default Copilot
+ * bot, and the low-risk verdict is `low-risk` with a known, not-pending copilot
+ * state. Re-checks every condition, so a caller cannot waive by passing only a
+ * verdict. It is a pure function.
+ */
+function isLowRiskNoReviewWaiver(input) {
+  return (
+    !input.reviewFound &&
+    isDefaultCopilotPrimary(input.primaryBotLogin) &&
+    input.lowRiskTier?.tier === 'low-risk' &&
+    input.lowRiskTier.copilotPending === false
+  );
+}
+/**
  * Compute the deterministic advisory-convergence verdict from already-
  * fetched PR evidence. Pure (no I/O), so it is directly unit-testable with
  * fixtures -- mirrors `buildPreMergeReadinessSummary` /
@@ -1131,7 +1157,16 @@ export function computeAdvisoryConvergenceVerdict(inputs, options) {
     prHeadSha,
     primaryBotLogin,
   );
-  const pending = scopeBlocksConvergenceEval ? false : !review.matchesHead;
+  // #5507: the low-risk no-review waiver. `rawPending` keeps the pre-waiver
+  // value, which the sameHeadReroll terms read so the reroll evidence does
+  // not change; `pending` is the effective value everywhere else.
+  const lowRiskNoReviewWaiver = isLowRiskNoReviewWaiver({
+    reviewFound: review.found,
+    primaryBotLogin,
+    lowRiskTier: inputs.lowRiskTier,
+  });
+  const rawPending = scopeBlocksConvergenceEval ? false : !review.matchesHead;
+  const pending = lowRiskNoReviewWaiver ? false : rawPending;
   if (!scopeBlocksConvergenceEval && pending) {
     reasons.push(
       review.found
@@ -1325,12 +1360,19 @@ export function computeAdvisoryConvergenceVerdict(inputs, options) {
     isCopilotDefaultPrimaryBot &&
     review.bodyShape === 'decline-no-reviewable-files' &&
     !hasValidReviewAck;
-  const reviewSatisfied =
-    review.matchesHead &&
-    itemCountClauseSatisfied &&
+  // #5507: the clauses other than the matching-head and item-count clauses.
+  // The no-review waiver stands in for those two, so it needs only these.
+  const reviewClausesExceptHeadAndItemCount =
     suppressedClauseSatisfied &&
     !unrecognizedBodyBlocksClause &&
     !copilotDeclineBlocksClause;
+  const rawReviewSatisfied =
+    review.matchesHead &&
+    itemCountClauseSatisfied &&
+    reviewClausesExceptHeadAndItemCount;
+  const reviewSatisfied = lowRiskNoReviewWaiver
+    ? reviewClausesExceptHeadAndItemCount
+    : rawReviewSatisfied;
   // Clause 1's "review is not clean" reason is pushed here, after Clause 2's
   // `threadClause` and the disposition-aware overrides above are available
   // -- deliberately deferred from the `pending` check above (whose own `if`
@@ -1527,7 +1569,10 @@ export function computeAdvisoryConvergenceVerdict(inputs, options) {
   // `SCOPE_NOT_APPLICABLE` token; see that token's doc row in
   // docs/idd-helper-scripts.md) fires for either non-`applicable` status.
   const scopeApplicableTerm = !scopeBlocksConvergenceEval;
-  const reviewNotPendingTerm = !pending;
+  // #5507: both reroll terms below read the pre-waiver values (`rawPending`,
+  // `rawReviewSatisfied`), so the no-review waiver does not change the reroll
+  // evidence.
+  const reviewNotPendingTerm = !rawPending;
   const threadsSatisfiedTerm = threadClause.satisfied;
   const noMissingRegularCommentsTerm =
     dispositionEvidence.missingRegularCommentCount === 0;
@@ -1543,7 +1588,7 @@ export function computeAdvisoryConvergenceVerdict(inputs, options) {
   // (`reviewSatisfied && hasValidReviewAck`) so a clean `itemCount: 0`
   // review still reports ONLY `review-item-count-not-positive`.
   const notAlreadySatisfiedViaReviewAckTerm = !(
-    reviewSatisfied &&
+    rawReviewSatisfied &&
     (hasValidReviewAck ||
       (citation.citedCount > 0 && citedDispositionsSatisfied))
   );
@@ -2059,6 +2104,7 @@ export function computeAdvisoryConvergenceVerdict(inputs, options) {
       waiver,
       sameHeadReroll,
       terminal,
+      lowRiskTier: inputs.lowRiskTier,
     },
     { triageRecord: options.triageRecord },
   );
@@ -2078,6 +2124,11 @@ export function computeAdvisoryConvergenceVerdict(inputs, options) {
     review: reviewReport,
     threads: threadClause,
     pending,
+    // #5507: present only when the collector read it, so a verdict built
+    // without it keeps exactly the shape it had before this field existed.
+    ...(inputs.lowRiskTier !== undefined
+      ? { lowRiskTier: inputs.lowRiskTier }
+      : {}),
     deadline,
     waiver,
     dispositionEvidence: dispositionEvidenceReport,
@@ -2988,6 +3039,121 @@ export function retryTransientGhFailure(task, deps = {}) {
   }
 }
 /**
+ * kurone-kito/idd-skill#5507: the production changed-file read. Returns the
+ * pull request's record, or `null` when the read throws, including for a
+ * malformed owner, repo, or number (`readChangedFilesForWindow` throws before
+ * any read in that case). A `files-unknown` record is returned unchanged.
+ */
+function readChangedFileRecord(owner, repo, prNumber) {
+  try {
+    return readChangedFilesForWindow(owner, repo, [prNumber])[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+/**
+ * kurone-kito/idd-skill#5507: the low-risk verdict of one pull request, read
+ * only for a pull request with no Copilot review at all under the default
+ * Copilot bot. Any other pull request reads nothing and returns `undefined`,
+ * so its verdict keeps the shape it had before this child.
+ *
+ * The copilot reads follow the gate that `readAdvisoryWaitState`
+ * (advisory-wait-state.mts) uses, which keeps its own copy: the REST requested
+ * reviewers and the timeline are always read, and the GraphQL requested
+ * reviewers only when neither already shows the primary bot pending.
+ * advisory-convergence-fake-provider.test.mts pins the two copies together.
+ * Each read has its own try. A thrown read makes the copilot state unknown,
+ * and a thrown changed-file read makes the file list unknown, so both fail
+ * closed through `lowRiskTierHead`.
+ */
+function collectLowRiskTier(input) {
+  // A reply-only review is skipped by `resolveLatestCopilotReviewClause`, so
+  // any primary-bot review, reply-only included, must end the waiver here.
+  if (
+    input.reviews.some((review) =>
+      isVerifiedCopilotAuthor(review.author, input.primaryBotLogin),
+    ) ||
+    !isDefaultCopilotPrimary(input.primaryBotLogin)
+  ) {
+    return undefined;
+  }
+  let readsKnown = true;
+  let requestedReviewers = [];
+  try {
+    requestedReviewers = input.port
+      .getChangeRequestRequestedReviewerLogins(input.prNumber)
+      .map((login) => ({ login }));
+  } catch {
+    readsKnown = false;
+  }
+  let timelineEvents = [];
+  try {
+    timelineEvents = input.port.getWorkItemTimeline(input.prNumber);
+  } catch {
+    readsKnown = false;
+  }
+  const lastCopilotCommit = findLastCopilotReviewCommit(
+    input.reviews,
+    input.primaryBotLogin,
+  );
+  const copilotPendingCoversHead = computeCopilotPendingCoversHead(
+    timelineEvents,
+    input.prHeadSha,
+    input.primaryBotLogin,
+  );
+  const graphqlAttempted =
+    !isCopilotPending(requestedReviewers, input.primaryBotLogin) &&
+    !(copilotPendingCoversHead && lastCopilotCommit !== input.prHeadSha);
+  let graphqlRequestedReviewerLogins = null;
+  if (graphqlAttempted) {
+    try {
+      graphqlRequestedReviewerLogins =
+        input.port.getChangeRequestRequestedReviewerLoginsGraphql(
+          input.prNumber,
+        );
+    } catch {
+      readsKnown = false;
+    }
+  }
+  const copilot = resolveCopilotPendingChecked({
+    requestedReviewers,
+    copilotPendingCoversHead,
+    lastCopilotCommit,
+    prHeadSha: input.prHeadSha,
+    graphqlAttempted,
+    graphqlRequestedReviewerLogins,
+    primaryBotLogin: input.primaryBotLogin,
+  });
+  // A Copilot review that lands during collection is missing from the snapshot
+  // taken before it. Read the reviews again after the copilot reads. A
+  // primary-bot review found now, or a failed re-read, leaves no tier, so the
+  // waiver stays off.
+  let reviewAppearedDuringCollection = true;
+  try {
+    reviewAppearedDuringCollection = input.port
+      .getChangeRequestReviewsWithHeadCommitDate(input.prNumber)
+      .reviews.some((node) =>
+        isVerifiedCopilotAuthor(
+          { login: node.authorLogin, __typename: node.authorTypename },
+          input.primaryBotLogin,
+        ),
+      );
+  } catch {
+    reviewAppearedDuringCollection = true;
+  }
+  if (reviewAppearedDuringCollection) return undefined;
+  let changed = null;
+  try {
+    changed = input.readChangedFiles();
+  } catch {
+    changed = null;
+  }
+  return lowRiskTierHead({
+    changed,
+    copilot: { known: readsKnown && copilot.known, pending: copilot.pending },
+  });
+}
+/**
  * `createPort` is injectable (defaults to the real GitHub adapter) so a test
  * can drive this collection entry end to end against
  * `createFakeProviderAdapter` fixtures instead of a live `gh` process
@@ -3016,7 +3182,11 @@ export function collectFromGitHub(
   createPort = createGithubProviderAdapter,
   deps = {},
 ) {
-  const { resolveRepository = resolveCurrentGithubRepository, sleep } = deps;
+  const {
+    resolveRepository = resolveCurrentGithubRepository,
+    sleep,
+    readChangedFiles = readChangedFileRecord,
+  } = deps;
   function retryGhRead(task) {
     return retryTransientGhFailure(task, { sleep });
   }
@@ -3741,6 +3911,30 @@ export function collectFromGitHub(
           ),
         ]
       : undefined;
+  // #5507: the low-risk tier. Reads happen only for a pull request with no
+  // Copilot review under the default Copilot bot (see collectLowRiskTier).
+  const lowRiskTier = collectLowRiskTier({
+    port,
+    prNumber: Number(args.prNumber),
+    prHeadSha,
+    reviews,
+    primaryBotLogin,
+    readChangedFiles: () => {
+      const record = readChangedFiles(owner, repo, Number(args.prNumber));
+      // The file list counts only while the head is still the one the verdict
+      // uses. A push before or during the file read makes it unknown, so the
+      // waiver fails closed.
+      try {
+        const headAfter = port
+          .getChangeRequestHeadShaAndAuthor(Number(args.prNumber))
+          .headSha.trim()
+          .toLowerCase();
+        return headAfter === prHeadSha ? record : null;
+      } catch {
+        return null;
+      }
+    },
+  });
   return {
     inputs: {
       prNumber: Number(args.prNumber),
@@ -3753,6 +3947,7 @@ export function collectFromGitHub(
       claimCandidateAmbiguous,
       loopMembership,
       prAuthorIsBot,
+      ...(lowRiskTier !== undefined ? { lowRiskTier } : {}),
       autoWaiverRunLookups,
       autoWaiverRunJobLookups,
       autoWaiverRunIdCandidates: Object.fromEntries(autoWaiverRunIdCandidates),
@@ -4289,7 +4484,15 @@ export function collectAssertNextActions(verdict, options = {}) {
       pointer,
     });
   }
-  if (!verdict.review.found) {
+  // #5507: a pull request the no-review waiver applies to needs no review
+  // request, so this item is dropped. The else-if below is limited to a found
+  // review, so the waived case cannot fall through to REQUEST_RE_REVIEW.
+  const lowRiskNoReviewWaiver = isLowRiskNoReviewWaiver({
+    reviewFound: verdict.review.found,
+    primaryBotLogin: verdict.primaryBotLogin,
+    lowRiskTier: verdict.lowRiskTier,
+  });
+  if (!verdict.review.found && !lowRiskNoReviewWaiver) {
     items.push({
       token: T.REQUEST_REVIEW,
       summary:
@@ -4300,7 +4503,7 @@ export function collectAssertNextActions(verdict, options = {}) {
         `It must snapshot the matching event and request node before any mutation, perform the account-typed fallback, revalidate the claim and HEAD, and post the advisory-wait marker only after status 0 evidence. Do not run separate add-reviewer or REST commands before entering E14.`,
       ].join('\n'),
     });
-  } else if (!verdict.review.matchesHead) {
+  } else if (verdict.review.found && !verdict.review.matchesHead) {
     const pointer = `node scripts/advisory-wait-state.mjs --pr ${pr} --claim-id <claim-id> --agent-id <agent-id> --trusted-marker-logins "<trusted-login-1>,<trusted-login-2>"`;
     const rerun = `node scripts/rerun-advisory-convergence.mjs --pr ${pr}`;
     items.push({

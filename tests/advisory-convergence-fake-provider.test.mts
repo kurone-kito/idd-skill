@@ -15,11 +15,14 @@ import {
   SELF_REFERENTIAL_WAIVER_POST_STEP_NAME,
 } from '../src/scripts/advisory-convergence.mts';
 import { DEFAULT_ADVISORY_TERMINAL_WINDOW_MINUTES } from '../src/scripts/advisory-wait-policy.mts';
+import { readAdvisoryWaitState } from '../src/scripts/advisory-wait-state.mts';
+import type { ChangedFilesRecord } from '../src/scripts/low-risk-tier-files.mts';
 import {
   digestExternalCheckWaiverMarkerBody,
   renderExternalCheckWaiverComment,
 } from '../src/scripts/marker-helpers.mts';
 import { createFakeProviderAdapter } from '../src/scripts/provider-adapter-fake.mts';
+import type { ProviderPort } from '../src/scripts/provider-port.mts';
 import { stubExecutable } from './test-utils.mts';
 
 // ---------------------------------------------------------------------------
@@ -89,6 +92,7 @@ test('collectFromGitHub against a fake provider without advisory-review support 
     const { options } = collectFromGitHub(
       parseArgs(['--pr', String(PR_NUMBER), '--owner', 'o', '--repo', 'r']),
       () => port,
+      { readChangedFiles: () => null },
     );
 
     assert.equal(options.reviewPolicy, 'no-advisory');
@@ -102,6 +106,7 @@ test('collectFromGitHub against a fake provider with every capability supported 
     const { options } = collectFromGitHub(
       parseArgs(['--pr', String(PR_NUMBER), '--owner', 'o', '--repo', 'r']),
       () => port,
+      { readChangedFiles: () => null },
     );
 
     // No .github/idd/config.json under the hermetic cwd, so rawConfig has
@@ -139,6 +144,7 @@ test('collectFromGitHub threads a Copilot-authored unresolved thread through lis
     const { inputs } = collectFromGitHub(
       parseArgs(['--pr', String(PR_NUMBER), '--owner', 'o', '--repo', 'r']),
       () => port,
+      { readChangedFiles: () => null },
     );
 
     assert.equal(inputs.threads?.length, 1);
@@ -168,6 +174,7 @@ test('collectFromGitHub retries one transient getChangeRequestConvergenceView fa
     const { inputs } = collectFromGitHub(
       parseArgs(['--pr', String(PR_NUMBER), '--owner', 'o', '--repo', 'r']),
       () => flakyPort,
+      { readChangedFiles: () => null },
     );
 
     // Retried past the transient failure instead of crashing the whole
@@ -201,7 +208,11 @@ test('collectFromGitHub retries one transient repository-lookup failure with an 
         created.push(`${owner}/${repo}`);
         return realPort;
       },
-      { resolveRepository, sleep: (ms) => sleeps.push(ms) },
+      {
+        resolveRepository,
+        sleep: (ms) => sleeps.push(ms),
+        readChangedFiles: () => null,
+      },
     );
 
     // Two lookups: the failed one and the retry. The injected sleep ran once
@@ -255,6 +266,7 @@ test('collectFromGitHub without deps takes the repository from the shared resolv
           created.push(`${owner}/${repo}`);
           return realPort;
         },
+        { readChangedFiles: () => null },
       );
       assert.deepEqual(created, ['env/variable']);
       assert.equal(inputs.prHeadSha, 'a'.repeat(40));
@@ -287,6 +299,7 @@ test('collectFromGitHub does not retry a definitive 404 from getChangeRequestCon
         collectFromGitHub(
           parseArgs(['--pr', String(PR_NUMBER), '--owner', 'o', '--repo', 'r']),
           () => missingPort,
+          { readChangedFiles: () => null },
         ),
       notFound,
     );
@@ -320,6 +333,7 @@ test('collectFromGitHub falls back to the default terminal window when advisoryW
     const { options } = collectFromGitHub(
       parseArgs(['--pr', String(PR_NUMBER), '--owner', 'o', '--repo', 'r']),
       () => port,
+      { readChangedFiles: () => null },
     );
 
     assert.equal(
@@ -335,6 +349,7 @@ test('collectFromGitHub derives loop membership for a none waiver (kurone-kito/i
     const claimless = collectFromGitHub(
       parseArgs(['--pr', String(PR_NUMBER), '--owner', 'o', '--repo', 'r']),
       () => claimlessPort,
+      { readChangedFiles: () => null },
     );
     assert.equal(claimless.inputs.loopMembership, 'out-of-loop-claimless');
 
@@ -351,6 +366,7 @@ test('collectFromGitHub derives loop membership for a none waiver (kurone-kito/i
     const inLoop = collectFromGitHub(
       parseArgs(['--pr', String(PR_NUMBER), '--owner', 'o', '--repo', 'r']),
       () => inLoopPort,
+      { readChangedFiles: () => null },
     );
     assert.equal(inLoop.inputs.loopMembership, 'in-loop');
   });
@@ -430,6 +446,7 @@ test("collectFromGitHub resolves a candidate self-referential-bootstrap-auto mar
     const { inputs, options } = collectFromGitHub(
       parseArgs(['--pr', String(PR_NUMBER), '--owner', 'o', '--repo', 'r']),
       () => port,
+      { readChangedFiles: () => null },
     );
 
     assert.deepEqual(inputs.autoWaiverRunLookups?.[RUN_ID], {
@@ -463,6 +480,7 @@ test('collectFromGitHub fetches and threads listChangeRequestChangedFiles into i
     const { inputs } = collectFromGitHub(
       parseArgs(['--pr', String(PR_NUMBER), '--owner', 'o', '--repo', 'r']),
       () => port,
+      { readChangedFiles: () => null },
     );
 
     assert.deepEqual(inputs.changedFilePaths, [
@@ -502,6 +520,7 @@ test('collectFromGitHub also merges listChangeRequestRenamedFromPaths into input
     const { inputs } = collectFromGitHub(
       parseArgs(['--pr', String(PR_NUMBER), '--owner', 'o', '--repo', 'r']),
       () => port,
+      { readChangedFiles: () => null },
     );
 
     assert.deepEqual(inputs.changedFilePaths, [
@@ -525,6 +544,7 @@ test('collectFromGitHub never fetches listChangeRequestChangedFiles when no cand
     const { inputs } = collectFromGitHub(
       parseArgs(['--pr', String(PR_NUMBER), '--owner', 'o', '--repo', 'r']),
       () => port,
+      { readChangedFiles: () => null },
     );
 
     assert.equal(inputs.changedFilePaths, undefined);
@@ -579,6 +599,7 @@ test('#4015: collectFromGitHub fetches changed files for a trusted approval with
         'maint',
       ]),
       () => port,
+      { readChangedFiles: () => null },
     );
     assert.deepEqual(inputs.changedFilePaths, [
       'src/scripts/advisory-convergence.mts',
@@ -606,6 +627,7 @@ test('#4015: collectFromGitHub skips the changed-file fetch for a trusted approv
         'maint',
       ]),
       () => port,
+      { readChangedFiles: () => null },
     );
     assert.equal(inputs.changedFilePaths, undefined);
   });
@@ -626,6 +648,7 @@ test('#4015: collectFromGitHub fetches changed files in the source repository ev
         'maint',
       ]),
       () => port,
+      { readChangedFiles: () => null },
     );
     assert.deepEqual(inputs.changedFilePaths, [
       'src/scripts/advisory-convergence.mts',
@@ -651,6 +674,7 @@ test('collectFromGitHub resolves a candidate run-id lookup failure to an {error}
     const { inputs } = collectFromGitHub(
       parseArgs(['--pr', String(PR_NUMBER), '--owner', 'o', '--repo', 'r']),
       () => port,
+      { readChangedFiles: () => null },
     );
 
     const lookup = inputs.autoWaiverRunLookups?.[RUN_ID];
@@ -684,6 +708,7 @@ test('collectFromGitHub never looks up a run id for a comment that is not this w
     const { inputs } = collectFromGitHub(
       parseArgs(['--pr', String(PR_NUMBER), '--owner', 'o', '--repo', 'r']),
       () => port,
+      { readChangedFiles: () => null },
     );
 
     assert.deepEqual(inputs.autoWaiverRunLookups, {});
@@ -723,6 +748,7 @@ test('collectFromGitHub never looks up a run id from a non-github-actions[bot] a
     const { inputs } = collectFromGitHub(
       parseArgs(['--pr', String(PR_NUMBER), '--owner', 'o', '--repo', 'r']),
       () => port,
+      { readChangedFiles: () => null },
     );
 
     assert.deepEqual(inputs.autoWaiverRunLookups, {});
@@ -761,6 +787,7 @@ test("collectFromGitHub never looks up a run id whose own marker HEAD does not m
     const { inputs } = collectFromGitHub(
       parseArgs(['--pr', String(PR_NUMBER), '--owner', 'o', '--repo', 'r']),
       () => port,
+      { readChangedFiles: () => null },
     );
 
     assert.deepEqual(inputs.autoWaiverRunLookups, {});
@@ -818,6 +845,7 @@ test('collectFromGitHub bounds the number of run-id lookups, keeping only the ea
     const { inputs } = collectFromGitHub(
       parseArgs(['--pr', String(PR_NUMBER), '--owner', 'o', '--repo', 'r']),
       () => port,
+      { readChangedFiles: () => null },
     );
 
     const lookedUpRunIds = Object.keys(inputs.autoWaiverRunLookups ?? {})
@@ -903,6 +931,7 @@ test('collectFromGitHub never counts a wrong-checkSelector marker toward the bou
     const { inputs } = collectFromGitHub(
       parseArgs(['--pr', String(PR_NUMBER), '--owner', 'o', '--repo', 'r']),
       () => port,
+      { readChangedFiles: () => null },
     );
 
     assert.deepEqual(Object.keys(inputs.autoWaiverRunLookups ?? {}), [
@@ -951,6 +980,7 @@ test('collectFromGitHub rejects a run-id token that is not a canonical positive 
     const { inputs } = collectFromGitHub(
       parseArgs(['--pr', String(PR_NUMBER), '--owner', 'o', '--repo', 'r']),
       () => port,
+      { readChangedFiles: () => null },
     );
 
     assert.deepEqual(inputs.autoWaiverRunLookups, {});
@@ -1004,6 +1034,7 @@ test("collectFromGitHub fetches getWorkflowRunJobs and threads the cited run's s
     const { inputs } = collectFromGitHub(
       parseArgs(['--pr', String(PR_NUMBER), '--owner', 'o', '--repo', 'r']),
       () => port,
+      { readChangedFiles: () => null },
     );
 
     assert.deepEqual(inputs.autoWaiverRunJobLookups?.[RUN_ID], {
@@ -1035,6 +1066,7 @@ test('collectFromGitHub resolves a candidate run-jobs lookup failure to an {erro
     const { inputs } = collectFromGitHub(
       parseArgs(['--pr', String(PR_NUMBER), '--owner', 'o', '--repo', 'r']),
       () => port,
+      { readChangedFiles: () => null },
     );
 
     const lookup = inputs.autoWaiverRunJobLookups?.[RUN_ID];
@@ -1054,6 +1086,7 @@ test('collectFromGitHub never fetches getWorkflowRunJobs when no candidate auto-
     const { inputs } = collectFromGitHub(
       parseArgs(['--pr', String(PR_NUMBER), '--owner', 'o', '--repo', 'r']),
       () => port,
+      { readChangedFiles: () => null },
     );
 
     assert.deepEqual(inputs.autoWaiverRunJobLookups, {});
@@ -1116,6 +1149,7 @@ test("end-to-end: a genuine marker whose comment id matches the cited run's own 
     const { inputs, options } = collectFromGitHub(
       parseArgs(['--pr', String(PR_NUMBER), '--owner', 'o', '--repo', 'r']),
       () => port,
+      { readChangedFiles: () => null },
     );
 
     const verdict = computeAdvisoryConvergenceVerdict(
@@ -1185,6 +1219,7 @@ test('end-to-end: collectFromGitHub genuinely resolves comment edit state throug
     const { inputs, options } = collectFromGitHub(
       parseArgs(['--pr', String(PR_NUMBER), '--owner', 'o', '--repo', 'r']),
       () => port,
+      { readChangedFiles: () => null },
     );
 
     // Confirms the wiring itself, independent of the verdict computation
@@ -1243,6 +1278,7 @@ test('collectFromGitHub records two distinct comments citing the same run id as 
     const { inputs, options } = collectFromGitHub(
       parseArgs(['--pr', String(PR_NUMBER), '--owner', 'o', '--repo', 'r']),
       () => port,
+      { readChangedFiles: () => null },
     );
 
     assert.deepEqual(inputs.autoWaiverRunIdCandidates?.[RUN_ID], [
@@ -1340,6 +1376,7 @@ test('end-to-end: a genuine marker deleted after posting leaves a same-run-id fo
     const { inputs, options } = collectFromGitHub(
       parseArgs(['--pr', String(PR_NUMBER), '--owner', 'o', '--repo', 'r']),
       () => port,
+      { readChangedFiles: () => null },
     );
 
     assert.deepEqual(inputs.autoWaiverRunIdCandidates?.[RUN_ID], [
@@ -1447,6 +1484,7 @@ test('end-to-end: a genuine comment EDITED in place after posting is rejected ev
     const { inputs, options } = collectFromGitHub(
       parseArgs(['--pr', String(PR_NUMBER), '--owner', 'o', '--repo', 'r']),
       () => port,
+      { readChangedFiles: () => null },
     );
 
     // The live candidate's own digest reflects the EDITED body -- never
@@ -1599,6 +1637,7 @@ function collectPrFirstCommitAt(
             ...extraArgs,
           ]),
           () => port,
+          { readChangedFiles: () => null },
         ).options.prFirstCommitAt,
     );
   } finally {
@@ -1644,3 +1683,425 @@ test('#3998: advisory convergence does not read linked PRs for an issue-plus-PR 
   });
   assert.equal(collectPrFirstCommitAt(port, []), '2026-05-12T10:30:30Z');
 });
+
+// --- #5507: the collector's low-risk read and its copilot gate ------------
+// Each case stays on the fake provider, with `readChangedFiles` stubbed, so no
+// `gh` process starts. The verdict itself is covered by
+// tests/advisory-convergence.test.mts.
+
+const COPILOT_BOT = 'copilot-pull-request-reviewer[bot]';
+
+function changedFilesRecord(
+  paths: string[],
+  state: 'complete' | 'files-unknown' = 'complete',
+): ChangedFilesRecord {
+  return { number: PR_NUMBER, state, paths, previousPaths: [] };
+}
+
+function noReviewFixture(extra: Record<string, unknown> = {}) {
+  return createFakeProviderAdapter({
+    ...baseFixture(),
+    // The sandwich read in collectFromGitHub re-reads the head, so the fake
+    // needs the same head the convergence view reports.
+    changeRequestHeadShaAndAuthor: {
+      [PR_NUMBER]: {
+        headSha: 'a'.repeat(40),
+        authorLogin: 'author-user',
+        baseRefName: 'main',
+      },
+    },
+    requestedReviewerLoginsGraphql: { [PR_NUMBER]: [] },
+    ...extra,
+  });
+}
+
+function collectWithChangedFiles(
+  port: ProviderPort,
+  readChangedFiles: () => ChangedFilesRecord | null,
+) {
+  return collectFromGitHub(
+    parseArgs(['--pr', String(PR_NUMBER), '--owner', 'o', '--repo', 'r']),
+    () => port,
+    { readChangedFiles },
+  );
+}
+
+/** Counts the GraphQL requested-reviewers reads a port receives. */
+function countGraphqlReads(port: ProviderPort): {
+  port: ProviderPort;
+  graphqlReads: () => number;
+} {
+  let reads = 0;
+  const counted = new Proxy(port, {
+    get(target, name) {
+      const member = Reflect.get(target, name) as unknown;
+      if (
+        name === 'getChangeRequestRequestedReviewerLoginsGraphql' &&
+        typeof member === 'function'
+      ) {
+        return (...args: unknown[]) => {
+          reads += 1;
+          return (member as (...callArgs: unknown[]) => unknown).apply(
+            target,
+            args,
+          );
+        };
+      }
+      return member;
+    },
+  });
+  return { port: counted, graphqlReads: () => reads };
+}
+
+test('#5507: a docs-only pull request with no Copilot review gets a low-risk tier and converges', () => {
+  withHermeticCwd(() => {
+    const { inputs, options } = collectWithChangedFiles(noReviewFixture(), () =>
+      changedFilesRecord(['docs/guide.md']),
+    );
+    assert.deepEqual(inputs.lowRiskTier, {
+      tier: 'low-risk',
+      reason: 'every changed file is under docs/ or tests/',
+      safetyPathHits: [],
+      copilotPending: false,
+    });
+    const verdict = computeAdvisoryConvergenceVerdict(inputs, options);
+    assert.equal(verdict.pending, false);
+    assert.equal(verdict.ready, true);
+    assert.deepEqual(verdict.reasons, []);
+    assert.deepEqual(verdict.nextActions, []);
+  });
+});
+
+test('#5507: a pull request that changes src/ keeps the not-reviewed reason and names the path in its tier', () => {
+  withHermeticCwd(() => {
+    const { inputs, options } = collectWithChangedFiles(noReviewFixture(), () =>
+      changedFilesRecord(['src/scripts/x.mts']),
+    );
+    const verdict = computeAdvisoryConvergenceVerdict(inputs, options);
+    assert.equal(verdict.ready, false);
+    assert.deepEqual(verdict.reasons, [
+      'copilot has not reviewed this pull request yet',
+    ]);
+    assert.equal(verdict.lowRiskTier?.tier, 'review-required');
+    assert.equal(
+      verdict.lowRiskTier?.reason,
+      'src/scripts/x.mts is a safety path',
+    );
+  });
+});
+
+test('#5507: a pull request whose changed-file list is unknown, or whose read throws, is review-required', () => {
+  withHermeticCwd(() => {
+    const unknown = collectWithChangedFiles(noReviewFixture(), () =>
+      changedFilesRecord([], 'files-unknown'),
+    );
+    assert.equal(unknown.inputs.lowRiskTier?.tier, 'review-required');
+    const thrown = collectWithChangedFiles(noReviewFixture(), () => {
+      throw new Error('changed-file read failed');
+    });
+    assert.equal(thrown.inputs.lowRiskTier?.tier, 'review-required');
+    for (const { inputs, options } of [unknown, thrown]) {
+      const verdict = computeAdvisoryConvergenceVerdict(inputs, options);
+      assert.equal(verdict.ready, false);
+      assert.equal(verdict.pending, true);
+    }
+  });
+});
+
+test('#5507: a pending Copilot request keeps a low-risk pull request not ready', () => {
+  withHermeticCwd(() => {
+    const { inputs, options } = collectWithChangedFiles(
+      noReviewFixture({
+        requestedReviewerLogins: { [PR_NUMBER]: [COPILOT_BOT] },
+      }),
+      () => changedFilesRecord(['docs/guide.md']),
+    );
+    assert.equal(inputs.lowRiskTier?.tier, 'low-risk');
+    assert.equal(inputs.lowRiskTier?.copilotPending, true);
+    const verdict = computeAdvisoryConvergenceVerdict(inputs, options);
+    assert.equal(verdict.pending, true);
+    assert.equal(verdict.ready, false);
+  });
+});
+
+test('#5507: a thrown GraphQL copilot read makes the copilot state unknown, so the pull request is not ready', () => {
+  withHermeticCwd(() => {
+    const base = noReviewFixture();
+    const failing = new Proxy(base, {
+      get(target, name) {
+        if (name === 'getChangeRequestRequestedReviewerLoginsGraphql') {
+          return () => {
+            throw new Error('graphql unavailable');
+          };
+        }
+        return Reflect.get(target, name);
+      },
+    });
+    const { inputs, options } = collectWithChangedFiles(failing, () =>
+      changedFilesRecord(['docs/guide.md']),
+    );
+    assert.equal(inputs.lowRiskTier?.tier, 'low-risk');
+    assert.equal(inputs.lowRiskTier?.copilotPending, true);
+    const verdict = computeAdvisoryConvergenceVerdict(inputs, options);
+    assert.equal(verdict.ready, false);
+  });
+});
+
+test('#5507: an older Copilot review reads no tier and keeps the verdict it had before', () => {
+  withHermeticCwd(() => {
+    const port = noReviewFixture({
+      reviewsWithHeadCommitDate: {
+        [PR_NUMBER]: {
+          reviews: [
+            {
+              id: 'PRR_old',
+              authorLogin: COPILOT_BOT,
+              authorTypename: 'Bot',
+              submittedAt: '2026-07-31T10:00:00Z',
+              commitId: 'b'.repeat(40),
+              commentCount: 0,
+              body: '',
+              state: 'COMMENTED',
+            },
+          ],
+          headCommittedAt: '2026-07-31T23:00:00Z',
+        },
+      },
+    });
+    const { inputs, options } = collectWithChangedFiles(port, () =>
+      changedFilesRecord(['docs/guide.md']),
+    );
+    assert.equal('lowRiskTier' in inputs, false);
+    const verdict = computeAdvisoryConvergenceVerdict(inputs, options);
+    assert.equal(verdict.review.found, true);
+    assert.equal(verdict.ready, false);
+    assert.equal('lowRiskTier' in verdict, false);
+  });
+});
+
+test('#5507: a thrown REST reviewer read makes the copilot state unknown, so the pull request is not ready', () => {
+  withHermeticCwd(() => {
+    const base = noReviewFixture();
+    const failing = new Proxy(base, {
+      get(target, name) {
+        if (name === 'getChangeRequestRequestedReviewerLogins') {
+          return () => {
+            throw new Error('REST reviewer unavailable');
+          };
+        }
+        return Reflect.get(target, name);
+      },
+    });
+    const { inputs, options } = collectWithChangedFiles(failing, () =>
+      changedFilesRecord(['docs/guide.md']),
+    );
+    assert.equal(inputs.lowRiskTier?.tier, 'low-risk');
+    assert.equal(inputs.lowRiskTier?.copilotPending, true);
+    const verdict = computeAdvisoryConvergenceVerdict(inputs, options);
+    assert.equal(verdict.pending, true);
+    assert.equal(verdict.ready, false);
+  });
+});
+
+test('#5507: a thrown timeline read makes the copilot state unknown, so the pull request is not ready', () => {
+  withHermeticCwd(() => {
+    const base = noReviewFixture();
+    const failing = new Proxy(base, {
+      get(target, name) {
+        if (name === 'getWorkItemTimeline') {
+          return () => {
+            throw new Error('timeline unavailable');
+          };
+        }
+        return Reflect.get(target, name);
+      },
+    });
+    const { inputs, options } = collectWithChangedFiles(failing, () =>
+      changedFilesRecord(['docs/guide.md']),
+    );
+    assert.equal(inputs.lowRiskTier?.tier, 'low-risk');
+    assert.equal(inputs.lowRiskTier?.copilotPending, true);
+    const verdict = computeAdvisoryConvergenceVerdict(inputs, options);
+    assert.equal(verdict.pending, true);
+    assert.equal(verdict.ready, false);
+  });
+});
+
+test('#5507: a head that moved after the verdict head was read makes the file list unknown, so the pull request is not ready', () => {
+  withHermeticCwd(() => {
+    const base = noReviewFixture();
+    const moved = new Proxy(base, {
+      get(target, name) {
+        if (name === 'getChangeRequestHeadShaAndAuthor') {
+          return () => ({
+            headSha: 'b'.repeat(40),
+            authorLogin: 'author-user',
+            baseRefName: 'main',
+          });
+        }
+        return Reflect.get(target, name);
+      },
+    });
+    const { inputs, options } = collectWithChangedFiles(moved, () =>
+      changedFilesRecord(['docs/guide.md']),
+    );
+    assert.equal(inputs.lowRiskTier?.tier, 'review-required');
+    const verdict = computeAdvisoryConvergenceVerdict(inputs, options);
+    assert.equal(verdict.ready, false);
+  });
+});
+
+test('#5507: a Copilot review that lands during collection reads no tier', () => {
+  withHermeticCwd(() => {
+    const base = noReviewFixture();
+    let reads = 0;
+    const landing = new Proxy(base, {
+      get(target, name) {
+        if (name === 'getChangeRequestReviewsWithHeadCommitDate') {
+          return (number: number) => {
+            reads += 1;
+            const first = Reflect.apply(Reflect.get(target, name), target, [
+              number,
+            ]);
+            if (reads === 1) return first;
+            return {
+              ...first,
+              reviews: [
+                {
+                  id: 'PRR_late',
+                  authorLogin: COPILOT_BOT,
+                  authorTypename: 'Bot',
+                  submittedAt: '2026-07-31T10:00:00Z',
+                  commitId: 'b'.repeat(40),
+                  commentCount: 0,
+                  body: '',
+                  state: 'COMMENTED',
+                },
+              ],
+            };
+          };
+        }
+        return Reflect.get(target, name);
+      },
+    });
+    const { inputs, options } = collectWithChangedFiles(landing, () =>
+      changedFilesRecord(['docs/guide.md']),
+    );
+    assert.equal('lowRiskTier' in inputs, false);
+    const verdict = computeAdvisoryConvergenceVerdict(inputs, options);
+    assert.equal(verdict.ready, false);
+  });
+});
+
+test('#5507: a reply-only Copilot review on an older commit reads no tier', () => {
+  withHermeticCwd(() => {
+    const port = noReviewFixture({
+      reviewsWithHeadCommitDate: {
+        [PR_NUMBER]: {
+          reviews: [
+            {
+              id: 'PRR_reply',
+              authorLogin: COPILOT_BOT,
+              authorTypename: 'Bot',
+              submittedAt: '2026-07-31T10:00:00Z',
+              commitId: 'b'.repeat(40),
+              commentCount: 0,
+              body: '',
+              state: 'COMMENTED',
+              replyOnly: true,
+            },
+          ],
+          headCommittedAt: '2026-07-31T23:00:00Z',
+        },
+      },
+    });
+    const { inputs, options } = collectWithChangedFiles(port, () =>
+      changedFilesRecord(['docs/guide.md']),
+    );
+    assert.equal('lowRiskTier' in inputs, false);
+    const verdict = computeAdvisoryConvergenceVerdict(inputs, options);
+    assert.equal(verdict.ready, false);
+    assert.equal(verdict.pending, true);
+  });
+});
+
+test('#5507: a non-default primary bot reads no tier and never waives', () => {
+  withHermeticCwd(() => {
+    mkdirSync(join(process.cwd(), '.github', 'idd'), { recursive: true });
+    writeFileSync(
+      join(process.cwd(), '.github', 'idd', 'config.json'),
+      JSON.stringify({ advisoryWait: { primaryBotLogin: 'octocat' } }),
+    );
+    const { inputs, options } = collectWithChangedFiles(noReviewFixture(), () =>
+      changedFilesRecord(['docs/guide.md']),
+    );
+    assert.equal(options.primaryBotLogin, 'octocat');
+    assert.equal('lowRiskTier' in inputs, false);
+    const verdict = computeAdvisoryConvergenceVerdict(inputs, options);
+    assert.equal(verdict.pending, true);
+    assert.equal(verdict.ready, false);
+  });
+});
+
+const GATE_CASES = [
+  {
+    name: 'the REST requested reviewers already list the bot',
+    fixture: { requestedReviewerLogins: { [PR_NUMBER]: [COPILOT_BOT] } },
+    graphqlReads: 0,
+  },
+  {
+    name: 'the timeline shows a Copilot request after the head commit',
+    fixture: {
+      timelines: {
+        [PR_NUMBER]: [
+          { event: 'committed', sha: HEAD_SHA },
+          {
+            event: 'review_requested',
+            requested_reviewer: { login: COPILOT_BOT },
+          },
+        ],
+      },
+    },
+    graphqlReads: 0,
+  },
+  {
+    name: 'neither signal is present',
+    fixture: {},
+    graphqlReads: 1,
+  },
+];
+
+for (const gateCase of GATE_CASES) {
+  test(`#5507: the collector's GraphQL gate reads exactly when readAdvisoryWaitState's does, when ${gateCase.name}`, () => {
+    withHermeticCwd(() => {
+      // readAdvisoryWaitState also reads the head SHA, which the collector
+      // gets from the convergence view, so the fixture names it explicitly.
+      const gateFixture = {
+        ...baseFixture(),
+        changeRequestHeadShas: { [PR_NUMBER]: HEAD_SHA },
+        ...gateCase.fixture,
+      };
+      const collected = countGraphqlReads(
+        createFakeProviderAdapter(gateFixture),
+      );
+      collectWithChangedFiles(collected.port, () =>
+        changedFilesRecord(['docs/guide.md']),
+      );
+      const waitState = countGraphqlReads(
+        createFakeProviderAdapter(gateFixture),
+      );
+      readAdvisoryWaitState(waitState.port, {
+        prNumber: PR_NUMBER,
+        owner: 'o',
+        repo: 'r',
+        trustedMarkerLogins: '',
+        claimId: '',
+        agentId: '',
+        now: '',
+        clock: () => Date.parse('2026-08-01T00:00:00Z'),
+      });
+      assert.equal(collected.graphqlReads(), gateCase.graphqlReads);
+      assert.equal(waitState.graphqlReads(), gateCase.graphqlReads);
+    });
+  });
+}

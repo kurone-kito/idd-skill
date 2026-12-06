@@ -493,6 +493,7 @@ export const advisoryConvergenceKeys = [
   'review',
   'threads',
   'pending',
+  'lowRiskTier',
   'deadline',
   'waiver',
   'dispositionEvidence',
