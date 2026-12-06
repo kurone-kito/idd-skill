@@ -199,7 +199,7 @@
     },
     "lowRiskTier": {
       "type": "object",
-      "description": "#5507: the low-risk verdict of the current HEAD (#5506), present only when the collector read it: a primary-bot pull request with no Copilot review at all, under the default Copilot bot. The low-risk no-review waiver applies only when tier is low-risk and copilotPending is false, and then pending is false and reasons stays empty.",
+      "description": "#5507: the low-risk verdict of the current HEAD (#5506), present only when the collector read it: a primary-bot pull request with no Copilot review at all, under the default Copilot bot. The low-risk no-review waiver applies only when tier is low-risk and copilotPending is false, and then pending is false. The waiver does not clear other blockers, such as an unresolved Copilot thread, so reasons can still be populated.",
       "required": ["tier", "reason", "safetyPathHits", "copilotPending"],
       "additionalProperties": false,
       "properties": {

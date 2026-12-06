@@ -678,6 +678,8 @@ jobs:
             "src/scripts/protocol-helpers.mts"
             "src/scripts/review-clause.mts"
             "src/scripts/copilot-review-body.mts"
+            "src/scripts/low-risk-tier.mts"
+            "src/scripts/low-risk-tier-files.mts"
           )
           # kurone-kito/idd-skill#2657 (Codex review, PR #2895): `gh pr
           # diff --name-only` documents itself as "Display only names of

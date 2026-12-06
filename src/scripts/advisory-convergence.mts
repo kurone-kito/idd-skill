@@ -509,6 +509,10 @@ export const SELF_REFERENTIAL_WAIVER_DECISION_RULE_FILES = [
   // these two modules; PR #4000 changed both (Codex review, PR #4044).
   'src/scripts/review-clause.mts',
   'src/scripts/copilot-review-body.mts',
+  // #5507 (CodeRabbit review): the low-risk modules now decide whether this
+  // gate converges, so a change to them gets the same independent review.
+  'src/scripts/low-risk-tier.mts',
+  'src/scripts/low-risk-tier-files.mts',
 ] as const;
 
 /** The full self-referential trigger set for this source repository: the
@@ -4104,12 +4108,12 @@ function collectLowRiskTier(input: {
   primaryBotLogin: string;
   readChangedFiles: () => ChangedFilesRecord | null;
 }): ReturnType<typeof lowRiskTierHead> | undefined {
+  // A reply-only review is skipped by `resolveLatestCopilotReviewClause`, so
+  // any primary-bot review, reply-only included, must end the waiver here.
   if (
-    resolveLatestCopilotReviewClause(
-      input.reviews,
-      input.prHeadSha,
-      input.primaryBotLogin,
-    ).found ||
+    input.reviews.some((review) =>
+      isVerifiedCopilotAuthor(review.author, input.primaryBotLogin),
+    ) ||
     !isDefaultCopilotPrimary(input.primaryBotLogin)
   ) {
     return undefined;
@@ -4998,8 +5002,21 @@ export function collectFromGitHub(
     prHeadSha,
     reviews,
     primaryBotLogin,
-    readChangedFiles: () =>
-      readChangedFiles(owner, repo, Number(args.prNumber)),
+    readChangedFiles: () => {
+      const record = readChangedFiles(owner, repo, Number(args.prNumber));
+      // The file list counts only while the head is still the one the verdict
+      // uses. A push before or during the file read makes it unknown, so the
+      // waiver fails closed.
+      try {
+        const headAfter = port
+          .getChangeRequestHeadShaAndAuthor(Number(args.prNumber))
+          .headSha.trim()
+          .toLowerCase();
+        return headAfter === prHeadSha ? record : null;
+      } catch {
+        return null;
+      }
+    },
   });
 
   return {

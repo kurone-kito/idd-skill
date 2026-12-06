@@ -5393,6 +5393,8 @@ test('#4015: every trigger file is in exactly one of the bootstrap and decision-
     'src/scripts/advisory-convergence.mts',
     'src/scripts/advisory-wait-policy.mts',
     'src/scripts/copilot-review-body.mts',
+    'src/scripts/low-risk-tier-files.mts',
+    'src/scripts/low-risk-tier.mts',
     'src/scripts/protocol-helpers.mts',
     'src/scripts/review-clause.mts',
   ]);

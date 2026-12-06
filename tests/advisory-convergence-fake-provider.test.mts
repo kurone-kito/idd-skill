@@ -1701,6 +1701,15 @@ function changedFilesRecord(
 function noReviewFixture(extra: Record<string, unknown> = {}) {
   return createFakeProviderAdapter({
     ...baseFixture(),
+    // The sandwich read in collectFromGitHub re-reads the head, so the fake
+    // needs the same head the convergence view reports.
+    changeRequestHeadShaAndAuthor: {
+      [PR_NUMBER]: {
+        headSha: 'a'.repeat(40),
+        authorLogin: 'author-user',
+        baseRefName: 'main',
+      },
+    },
     requestedReviewerLoginsGraphql: { [PR_NUMBER]: [] },
     ...extra,
   });
@@ -1867,6 +1876,38 @@ test('#5507: an older Copilot review reads no tier and keeps the verdict it had 
     assert.equal(verdict.review.found, true);
     assert.equal(verdict.ready, false);
     assert.equal('lowRiskTier' in verdict, false);
+  });
+});
+
+test('#5507: a reply-only Copilot review on an older commit reads no tier', () => {
+  withHermeticCwd(() => {
+    const port = noReviewFixture({
+      reviewsWithHeadCommitDate: {
+        [PR_NUMBER]: {
+          reviews: [
+            {
+              id: 'PRR_reply',
+              authorLogin: COPILOT_BOT,
+              authorTypename: 'Bot',
+              submittedAt: '2026-07-31T10:00:00Z',
+              commitId: 'b'.repeat(40),
+              commentCount: 0,
+              body: '',
+              state: 'COMMENTED',
+              replyOnly: true,
+            },
+          ],
+          headCommittedAt: '2026-07-31T23:00:00Z',
+        },
+      },
+    });
+    const { inputs, options } = collectWithChangedFiles(port, () =>
+      changedFilesRecord(['docs/guide.md']),
+    );
+    assert.equal('lowRiskTier' in inputs, false);
+    const verdict = computeAdvisoryConvergenceVerdict(inputs, options);
+    assert.equal(verdict.ready, false);
+    assert.equal(verdict.pending, true);
   });
 });
 
