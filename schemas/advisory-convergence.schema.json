@@ -195,7 +195,33 @@
     },
     "pending": {
       "type": "boolean",
-      "description": "True while the primary bot has not yet produced a review covering the current HEAD; forced false when applicability.status is not_applicable or indeterminate."
+      "description": "True while the primary bot has not yet produced a review covering the current HEAD; forced false when applicability.status is not_applicable or indeterminate, and forced false when the low-risk no-review waiver applies (see lowRiskTier)."
+    },
+    "lowRiskTier": {
+      "type": "object",
+      "description": "#5507: the low-risk verdict of the current HEAD (#5506), present only when the collector read it: a primary-bot pull request with no Copilot review at all, under the default Copilot bot. The low-risk no-review waiver applies only when tier is low-risk and copilotPending is false, and then pending is false and reasons stays empty.",
+      "required": ["tier", "reason", "safetyPathHits", "copilotPending"],
+      "additionalProperties": false,
+      "properties": {
+        "tier": {
+          "type": "string",
+          "description": "low-risk only when every changed path is under docs/ or tests/ and no changed path is a safety path; review-required otherwise, including when the changed-file list is unknown.",
+          "enum": ["low-risk", "review-required"]
+        },
+        "reason": {
+          "type": "string",
+          "description": "The collector's one-line reason naming the first path or condition that decides the tier."
+        },
+        "safetyPathHits": {
+          "type": "array",
+          "description": "Every changed path that is a safety path, in input order.",
+          "items": { "type": "string" }
+        },
+        "copilotPending": {
+          "type": "boolean",
+          "description": "True when the copilot state is pending or not known; an unknown state fails closed to true."
+        }
+      }
     },
     "deadline": {
       "type": "object",

@@ -10635,3 +10635,151 @@ test('decline (#4142): a decline on an earlier head does not affect a genuine la
     'copilot-declined-no-reviewable-files',
   );
 });
+
+// --- #5507: the low-risk no-review waiver --------------------------------
+// The collector reads the tier (tests/advisory-convergence-fake-provider.test.mts
+// covers that read); these cases drive the pure verdict with a tier already
+// read, so the waiver rules are pinned without any provider.
+
+function lowRiskTier(
+  overrides: Partial<
+    NonNullable<AdvisoryConvergenceInputs['lowRiskTier']>
+  > = {},
+): NonNullable<AdvisoryConvergenceInputs['lowRiskTier']> {
+  return {
+    tier: 'low-risk',
+    reason: 'every changed file is under docs/ or tests/',
+    safetyPathHits: [],
+    copilotPending: false,
+    ...overrides,
+  };
+}
+
+test('#5507 low-risk waiver: a docs-only head with no Copilot review converges and needs no review request', () => {
+  const verdict = computeAdvisoryConvergenceVerdict(
+    baseInputs({ reviews: [], lowRiskTier: lowRiskTier() }),
+    baseOptions(),
+  );
+  assertValidVerdict(verdict);
+  assert.equal(verdict.pending, false);
+  assert.equal(verdict.review.found, false);
+  assert.equal(verdict.review.satisfied, true);
+  assert.equal(verdict.converged, true);
+  assert.equal(verdict.ready, true);
+  assert.deepEqual(verdict.reasons, []);
+  assert.deepEqual(verdict.nextActions, []);
+  assert.deepEqual(verdict.lowRiskTier, lowRiskTier());
+});
+
+test('#5507 low-risk waiver: a review-required tier or a pending copilot state keeps the no-review verdict', () => {
+  const cases = [
+    lowRiskTier({
+      tier: 'review-required',
+      reason: 'src/scripts/x.mts is a safety path',
+      safetyPathHits: ['src/scripts/x.mts'],
+    }),
+    lowRiskTier({ copilotPending: true }),
+  ];
+  for (const tier of cases) {
+    const verdict = computeAdvisoryConvergenceVerdict(
+      baseInputs({ reviews: [], lowRiskTier: tier }),
+      baseOptions(),
+    );
+    assertValidVerdict(verdict);
+    assert.equal(verdict.pending, true);
+    assert.equal(verdict.converged, false);
+    assert.equal(verdict.ready, false);
+    assert.deepEqual(verdict.reasons, [
+      'copilot has not reviewed this pull request yet',
+    ]);
+    assert.ok(
+      verdict.nextActions.some(
+        (action) =>
+          action.token ===
+          ADVISORY_CONVERGENCE_NEXT_ACTION_TOKEN.REQUEST_REVIEW,
+      ),
+    );
+  }
+});
+
+test('#5507 low-risk waiver: a non-default primary bot never waives', () => {
+  const verdict = computeAdvisoryConvergenceVerdict(
+    baseInputs({ reviews: [], lowRiskTier: lowRiskTier() }),
+    baseOptions({ primaryBotLogin: 'octocat' }),
+  );
+  assertValidVerdict(verdict);
+  assert.equal(verdict.pending, true);
+  assert.equal(verdict.ready, false);
+  assert.deepEqual(verdict.reasons, [
+    'octocat has not reviewed this pull request yet',
+  ]);
+});
+
+test('#5507 low-risk waiver: an older Copilot review keeps the verdict it had without the tier', () => {
+  const reviews = [copilotReview({ commitId: OTHER_SHA })];
+  const without = computeAdvisoryConvergenceVerdict(
+    baseInputs({ reviews }),
+    baseOptions(),
+  );
+  const withTier = computeAdvisoryConvergenceVerdict(
+    baseInputs({ reviews, lowRiskTier: lowRiskTier() }),
+    baseOptions(),
+  );
+  assertValidVerdict(withTier);
+  assert.equal(withTier.review.found, true);
+  assert.equal(withTier.pending, true);
+  assert.equal(withTier.converged, without.converged);
+  assert.equal(withTier.ready, without.ready);
+  assert.deepEqual(withTier.reasons, without.reasons);
+  assert.deepEqual(withTier.nextActions, without.nextActions);
+});
+
+test('#5507 low-risk waiver: the sameHeadReroll evidence is unchanged by the waiver', () => {
+  const without = computeAdvisoryConvergenceVerdict(
+    baseInputs({ reviews: [] }),
+    baseOptions(),
+  );
+  const withTier = computeAdvisoryConvergenceVerdict(
+    baseInputs({ reviews: [], lowRiskTier: lowRiskTier() }),
+    baseOptions(),
+  );
+  assert.deepEqual(withTier.sameHeadReroll, without.sameHeadReroll);
+});
+
+test('#5507 low-risk waiver: a waived pull request with an unresolved Copilot thread stays not ready and drops only the review request', () => {
+  const verdict = computeAdvisoryConvergenceVerdict(
+    baseInputs({
+      reviews: [],
+      lowRiskTier: lowRiskTier(),
+      threads: [
+        {
+          id: 'PRT_1',
+          isResolved: false,
+          comments: {
+            nodes: [
+              {
+                author: { login: COPILOT_LOGIN },
+                body: 'nit: consider extracting this into a helper',
+                createdAt: OLD,
+                updatedAt: OLD,
+              },
+            ],
+          },
+        },
+      ],
+    }),
+    baseOptions(),
+  );
+  assertValidVerdict(verdict);
+  assert.equal(verdict.pending, false);
+  assert.equal(verdict.converged, false);
+  assert.equal(verdict.ready, false);
+  assert.equal(
+    verdict.nextActions.some(
+      (action) =>
+        action.token === ADVISORY_CONVERGENCE_NEXT_ACTION_TOKEN.REQUEST_REVIEW,
+    ),
+    false,
+  );
+  assert.ok(verdict.reasons.some((reason) => reason.includes('PRT_1')));
+});
