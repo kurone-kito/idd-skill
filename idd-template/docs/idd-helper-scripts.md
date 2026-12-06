@@ -9746,8 +9746,10 @@ dispositioned.
   still-polling sibling is not re-derived here; see the full poll
   analysis in `runAdvisoryConvergenceWithPoll`'s doc comment
   (`src/scripts/advisory-convergence.mts`).
-- **Deadlock / deadline policy**: while the primary bot has not reviewed
-  the current HEAD, `pending` is `true` and the gate is not ready. The one
+- **Deadlock / deadline policy**: while convergence is evaluated (applicability
+  is not `not_applicable` or indeterminate) and the primary bot has not
+  reviewed the current HEAD, `pending` is `true` and the gate is not ready.
+  The one
   exception is a low-risk pull request with no Copilot review at all, under
   the default Copilot bot, with a known copilot state that is not pending and
   a `low-risk` verdict: there `pending` is `false`
