@@ -1927,6 +1927,30 @@ test('#5507: a thrown timeline read makes the copilot state unknown, so the pull
   });
 });
 
+test('#5507: a head that moved after the verdict head was read makes the file list unknown, so the pull request is not ready', () => {
+  withHermeticCwd(() => {
+    const base = noReviewFixture();
+    const moved = new Proxy(base, {
+      get(target, name) {
+        if (name === 'getChangeRequestHeadShaAndAuthor') {
+          return () => ({
+            headSha: 'b'.repeat(40),
+            authorLogin: 'author-user',
+            baseRefName: 'main',
+          });
+        }
+        return Reflect.get(target, name);
+      },
+    });
+    const { inputs, options } = collectWithChangedFiles(moved, () =>
+      changedFilesRecord(['docs/guide.md']),
+    );
+    assert.equal(inputs.lowRiskTier?.tier, 'review-required');
+    const verdict = computeAdvisoryConvergenceVerdict(inputs, options);
+    assert.equal(verdict.ready, false);
+  });
+});
+
 test('#5507: a reply-only Copilot review on an older commit reads no tier', () => {
   withHermeticCwd(() => {
     const port = noReviewFixture({
