@@ -1879,6 +1879,54 @@ test('#5507: an older Copilot review reads no tier and keeps the verdict it had 
   });
 });
 
+test('#5507: a thrown REST reviewer read makes the copilot state unknown, so the pull request is not ready', () => {
+  withHermeticCwd(() => {
+    const base = noReviewFixture();
+    const failing = new Proxy(base, {
+      get(target, name) {
+        if (name === 'getChangeRequestRequestedReviewerLogins') {
+          return () => {
+            throw new Error('REST reviewer unavailable');
+          };
+        }
+        return Reflect.get(target, name);
+      },
+    });
+    const { inputs, options } = collectWithChangedFiles(failing, () =>
+      changedFilesRecord(['docs/guide.md']),
+    );
+    assert.equal(inputs.lowRiskTier?.tier, 'low-risk');
+    assert.equal(inputs.lowRiskTier?.copilotPending, true);
+    const verdict = computeAdvisoryConvergenceVerdict(inputs, options);
+    assert.equal(verdict.pending, true);
+    assert.equal(verdict.ready, false);
+  });
+});
+
+test('#5507: a thrown timeline read makes the copilot state unknown, so the pull request is not ready', () => {
+  withHermeticCwd(() => {
+    const base = noReviewFixture();
+    const failing = new Proxy(base, {
+      get(target, name) {
+        if (name === 'getWorkItemTimeline') {
+          return () => {
+            throw new Error('timeline unavailable');
+          };
+        }
+        return Reflect.get(target, name);
+      },
+    });
+    const { inputs, options } = collectWithChangedFiles(failing, () =>
+      changedFilesRecord(['docs/guide.md']),
+    );
+    assert.equal(inputs.lowRiskTier?.tier, 'low-risk');
+    assert.equal(inputs.lowRiskTier?.copilotPending, true);
+    const verdict = computeAdvisoryConvergenceVerdict(inputs, options);
+    assert.equal(verdict.pending, true);
+    assert.equal(verdict.ready, false);
+  });
+});
+
 test('#5507: a reply-only Copilot review on an older commit reads no tier', () => {
   withHermeticCwd(() => {
     const port = noReviewFixture({
