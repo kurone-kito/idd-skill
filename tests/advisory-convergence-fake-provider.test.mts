@@ -1951,6 +1951,48 @@ test('#5507: a head that moved after the verdict head was read makes the file li
   });
 });
 
+test('#5507: a Copilot review that lands during collection reads no tier', () => {
+  withHermeticCwd(() => {
+    const base = noReviewFixture();
+    let reads = 0;
+    const landing = new Proxy(base, {
+      get(target, name) {
+        if (name === 'getChangeRequestReviewsWithHeadCommitDate') {
+          return (number: number) => {
+            reads += 1;
+            const first = Reflect.apply(Reflect.get(target, name), target, [
+              number,
+            ]);
+            if (reads === 1) return first;
+            return {
+              ...first,
+              reviews: [
+                {
+                  id: 'PRR_late',
+                  authorLogin: COPILOT_BOT,
+                  authorTypename: 'Bot',
+                  submittedAt: '2026-07-31T10:00:00Z',
+                  commitId: 'b'.repeat(40),
+                  commentCount: 0,
+                  body: '',
+                  state: 'COMMENTED',
+                },
+              ],
+            };
+          };
+        }
+        return Reflect.get(target, name);
+      },
+    });
+    const { inputs, options } = collectWithChangedFiles(landing, () =>
+      changedFilesRecord(['docs/guide.md']),
+    );
+    assert.equal('lowRiskTier' in inputs, false);
+    const verdict = computeAdvisoryConvergenceVerdict(inputs, options);
+    assert.equal(verdict.ready, false);
+  });
+});
+
 test('#5507: a reply-only Copilot review on an older commit reads no tier', () => {
   withHermeticCwd(() => {
     const port = noReviewFixture({

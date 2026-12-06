@@ -4168,6 +4168,24 @@ function collectLowRiskTier(input: {
     graphqlRequestedReviewerLogins,
     primaryBotLogin: input.primaryBotLogin,
   });
+  // A Copilot review that lands during collection is missing from the snapshot
+  // taken before it. Read the reviews again after the copilot reads. A
+  // primary-bot review found now, or a failed re-read, leaves no tier, so the
+  // waiver stays off.
+  let reviewAppearedDuringCollection = true;
+  try {
+    reviewAppearedDuringCollection = input.port
+      .getChangeRequestReviewsWithHeadCommitDate(input.prNumber)
+      .reviews.some((node) =>
+        isVerifiedCopilotAuthor(
+          { login: node.authorLogin, __typename: node.authorTypename },
+          input.primaryBotLogin,
+        ),
+      );
+  } catch {
+    reviewAppearedDuringCollection = true;
+  }
+  if (reviewAppearedDuringCollection) return undefined;
   let changed: ChangedFilesRecord | null = null;
   try {
     changed = input.readChangedFiles();
