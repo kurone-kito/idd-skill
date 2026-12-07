@@ -2026,7 +2026,7 @@
         "reason": {
           "type": "string",
           "minLength": 1,
-          "description": "Machine-readable reason: active-claim-not-provided, not-pending, same-head-marker-present, recovery-marker-only-no-request-marker (#2327), proven-covers-head, recovery-cap-exhausted, recovery-attempt-eligible, recheck-budget-unspent (#2327), non-pending-recovery-attempt-eligible (#2327), or copilot-declined-no-reviewable-files (#4142, a declined head, which never yields an attempt)."
+          "description": "Machine-readable reason: active-claim-not-provided, not-pending, same-head-marker-present, recovery-marker-only-no-request-marker (#2327), low-risk-tier-head (#5525, a settled low-risk tier head, which never yields an attempt), proven-covers-head, recovery-cap-exhausted, recovery-attempt-eligible, recheck-budget-unspent (#2327), non-pending-recovery-attempt-eligible (#2327), or copilot-declined-no-reviewable-files (#4142, a declined head, which never yields an attempt)."
         }
       },
       "additionalProperties": false

@@ -1,5 +1,12 @@
 import { strict as assert } from 'node:assert';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -11,12 +18,15 @@ import {
   buildCopilotRecoverySummary,
   evaluateStaleRequestRecoveryAction,
   hasCurrentHeadCopilotReview,
+  lowRiskTierHeadFlag,
   parseArgs,
   readAdvisoryWaitState,
+  readChangedFilesRecordForPr,
   resolveNowFlag,
   resolveWaitFlags,
   waitForAdvisoryWaitState,
 } from '../src/scripts/advisory-wait-state.mts';
+import type { ChangedFilesRecord } from '../src/scripts/low-risk-tier-files.mts';
 import {
   NOW_FLAG_USAGE_MESSAGE,
   renderAdvisoryWaitMarker,
@@ -24,6 +34,7 @@ import {
 } from '../src/scripts/marker-helpers.mts';
 import {
   buildAdvisoryWaitSummary,
+  evaluateAdvisoryWaitF3Outcome,
   renderAdvisoryWaitRecoveryMarker,
 } from '../src/scripts/protocol-helpers.mts';
 import {
@@ -1604,6 +1615,11 @@ if (path === 'graphql') {
     } } } }));
     process.exit(0);
   }
+  // #5525: the changed-file read; no pr<N> alias, so the reader reports files-unknown.
+  if (text.includes('changedFiles')) {
+    process.stdout.write(JSON.stringify({ data: { repository: {} } }));
+    process.exit(0);
+  }
 }
 fail('unexpected call: ' + args.join(' ').slice(0, 200));
 `;
@@ -1728,6 +1744,8 @@ const WAIT_READ_METHODS = new Set([
   'getWorkItemTimeline',
   'listWorkItemComments',
   'getCollaboratorPermission',
+  'listChangeRequestChangedFiles',
+  'listChangeRequestRenamedFromPaths',
 ]);
 
 const isoSeconds = (ms: number): string =>
@@ -2314,8 +2332,10 @@ test('bin/idd-advisory-wait-state.mjs: a failing second read ends with the same 
   assert.equal(waited.status, control.status, JSON.stringify(waited));
   assert.equal(waited.stdout, '', 'nothing is printed when a poll fails');
   assert.deepEqual(waited.envelope, control.envelope);
-  // One served head read, then the failing one: the failure is the second read.
-  assert.equal(headReads, '2');
+  // One served head read, then the settled-tier flag's head check (the flag
+  // reads the head again and turns a failed read into false), then the
+  // failing second read, which is the failure this test is about.
+  assert.equal(headReads, '3');
 });
 
 // --- #4378: the instruction sentence and the helper reference ----------------
@@ -2399,4 +2419,681 @@ test('F3 requires claim-bound stale recovery evidence before allowing a merge', 
       `${path} retains the obsolete f3Outcome-only authority wording`,
     );
   }
+});
+
+// --- #5525: the settled low-risk tier flag ----------------------------------
+
+/** A changed-file record as the production reader returns it. */
+function changedRecord(
+  paths: string[],
+  previousPaths: string[] = [],
+  state: 'complete' | 'files-unknown' = 'complete',
+): ChangedFilesRecord {
+  return { number: WAIT_PR, state, paths, previousPaths };
+}
+
+const LOW_RISK_RECORD = changedRecord(['docs/guide.md']);
+/** Independent lists that agree with LOW_RISK_RECORD (the second read). */
+const LOW_RISK_INDEPENDENT = { paths: ['docs/guide.md'], previousPaths: [] };
+const WAIT_READ = { ...WAIT_INPUT, now: '', clock: () => WAIT_START_MS };
+
+/** A reader stub that records each call and returns `record`. */
+function readerStub(record: ChangedFilesRecord | null) {
+  const calls: [string, string, number][] = [];
+  const reader = (owner: string, repo: string, prNumber: number) => {
+    calls.push([owner, repo, prNumber]);
+    return record;
+  };
+  return { calls, reader };
+}
+
+/** A head with every flag input satisfied and no same-head marker. */
+function settledFixture(
+  overrides: { comments?: ProviderComment[]; reviews?: unknown[] } = {},
+): FakeProviderFixture {
+  return {
+    ...waitFixture({ markerAgeMinutes: null, ...overrides }),
+    requestedReviewerLoginsGraphql: { [WAIT_PR]: [] },
+    changedFiles: { [WAIT_PR]: ['docs/guide.md'] },
+  };
+}
+
+/** Copilot's error-template and decline review bodies, as the default bot posts them. */
+const COPILOT_ERROR_BODY =
+  'Copilot encountered an error and was unable to review this pull request. You can try again by re-requesting a review.';
+const COPILOT_DECLINE_BODY =
+  "Copilot wasn't able to review any files in this pull request. Check if the **files changed** in this pull request are included in [default exclusions](https://docs.github.com/en/copilot/reference/review-excluded-files).";
+
+function copilotReviewRow(commitId: string, body: string) {
+  return {
+    state: 'COMMENTED',
+    user: COPILOT_REVIEW_AUTHOR,
+    submitted_at: '2026-10-16T00:00:00Z',
+    commit_id: commitId,
+    body,
+  };
+}
+
+/** A recovery-cycle marker of this claim and agent on `headSha`, `ageMinutes` old. */
+function recoveryMarkerComment(
+  id: number,
+  headSha: string,
+  ageMinutes: number,
+): ProviderComment {
+  const at = isoSeconds(WAIT_START_MS - ageMinutes * MINUTE_MS);
+  return {
+    id,
+    body: renderAdvisoryWaitRecoveryMarker({
+      agentId: CLAIMED_WAIT_INPUT.agentId,
+      headSha,
+      timestamp: at,
+      claimId: CLAIMED_WAIT_INPUT.claimId,
+      attempt: 1,
+    }),
+    createdAt: at,
+    updatedAt: at,
+    authorLogin: 'idd-bot',
+    lastEditedAt: null,
+  };
+}
+
+/** Run `run` in an empty directory whose policy config holds `advisoryWait`. */
+function withAdvisoryConfigCwd<T>(
+  advisoryWait: Record<string, unknown>,
+  run: () => T,
+): T {
+  const previous = process.cwd();
+  const dir = mkdtempSync(join(tmpdir(), 'idd-aw-config-'));
+  mkdirSync(join(dir, '.github', 'idd'), { recursive: true });
+  writeFileSync(
+    join(dir, '.github', 'idd', 'config.json'),
+    JSON.stringify({ advisoryWait }),
+  );
+  process.chdir(dir);
+  try {
+    return run();
+  } finally {
+    process.chdir(previous);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** A port whose `listReviews` answers `responses` in call order, then repeats the last. */
+function reviewSequencePort(
+  fixture: FakeProviderFixture,
+  responses: unknown[][],
+): { port: ProviderPort; listReviewCalls: () => number } {
+  const inner = createFakeProviderAdapter(fixture);
+  let calls = 0;
+  const port: ProviderPort = new Proxy(inner, {
+    get(target, name) {
+      if (name === 'listReviews') {
+        return () => {
+          const response = responses[Math.min(calls, responses.length - 1)];
+          calls += 1;
+          return response;
+        };
+      }
+      const member = Reflect.get(target, name) as unknown;
+      return typeof member === 'function'
+        ? (member as (...args: unknown[]) => unknown).bind(target)
+        : member;
+    },
+  });
+  return { port, listReviewCalls: () => calls };
+}
+
+test('#5525 flag: a settled head with no Copilot review and no same-head marker is SATISFIED', () => {
+  const stub = readerStub(LOW_RISK_RECORD);
+  const report = withEmptyCwd(() =>
+    readAdvisoryWaitState(meteredPort(settledFixture()).port, {
+      ...WAIT_READ,
+      readChangedFilesRecord: stub.reader,
+    }),
+  );
+  assert.equal(report.outcome, 'SATISFIED');
+  assert.equal(report.secondaryRequestNeeded, false);
+  assert.deepEqual(stub.calls, [['o', 'r', WAIT_PR]]);
+  assert.deepEqual(validate(report, advisoryWaitStateSchema), []);
+});
+
+for (const [name, record] of [
+  ['null', null],
+  ['files-unknown', changedRecord([], [], 'files-unknown')],
+] as const) {
+  test(`#5525 flag: the same head with the reader returning ${name} is REQUEST_NEEDED`, () => {
+    const stub = readerStub(record);
+    const report = withEmptyCwd(() =>
+      readAdvisoryWaitState(meteredPort(settledFixture()).port, {
+        ...WAIT_READ,
+        readChangedFilesRecord: stub.reader,
+      }),
+    );
+    assert.equal(report.outcome, 'REQUEST_NEEDED');
+    assert.equal(stub.calls.length, 1);
+  });
+}
+
+test('#5525 flag: with the cap reached, a settled head keeps the secondary request as it does without the flag', () => {
+  const fixture = settledFixture({
+    comments: [markerComment(2, WAIT_OTHER_SHA, 30)],
+  });
+  const config = { requestCap: 1, secondaryBotLogin: 'secondary-bot' };
+  const flagged = withAdvisoryConfigCwd(config, () =>
+    readAdvisoryWaitState(meteredPort(fixture).port, {
+      ...WAIT_READ,
+      readChangedFilesRecord: readerStub(LOW_RISK_RECORD).reader,
+    }),
+  );
+  assert.equal(flagged.requestCap, 1);
+  assert.deepEqual(flagged.secondaryBotLogins, ['secondary-bot']);
+  assert.equal(flagged.outcome, 'SATISFIED');
+  assert.equal(flagged.secondaryRequestNeeded, true);
+  const unflagged = withAdvisoryConfigCwd(config, () =>
+    readAdvisoryWaitState(meteredPort(fixture).port, {
+      ...WAIT_READ,
+      readChangedFilesRecord: readerStub(null).reader,
+    }),
+  );
+  assert.equal(unflagged.outcome, 'CAP_EXHAUSTED');
+  assert.equal(unflagged.secondaryRequestNeeded, true);
+});
+
+test('#5525 flag: a same-head marker is WAIT inside the settled window and SATISFIED at it, with or without the flag', () => {
+  for (const [ageMinutes, expected] of [
+    [6, 'WAIT'],
+    [10, 'SATISFIED'],
+  ] as const) {
+    const fixture = {
+      ...waitFixture({ markerAgeMinutes: ageMinutes }),
+      requestedReviewerLoginsGraphql: { [WAIT_PR]: [] },
+      changedFiles: { [WAIT_PR]: LOW_RISK_INDEPENDENT.paths },
+      renamedFromPaths: { [WAIT_PR]: LOW_RISK_INDEPENDENT.previousPaths },
+    };
+    const flagged = readerStub(LOW_RISK_RECORD);
+    const withFlag = withEmptyCwd(() =>
+      readAdvisoryWaitState(meteredPort(fixture).port, {
+        ...WAIT_READ,
+        readChangedFilesRecord: flagged.reader,
+      }),
+    );
+    const withoutFlag = withEmptyCwd(() =>
+      readAdvisoryWaitState(meteredPort(fixture).port, {
+        ...WAIT_READ,
+        readChangedFilesRecord: readerStub(null).reader,
+      }),
+    );
+    assert.equal(
+      withFlag.outcome,
+      expected,
+      `marker ${ageMinutes} minutes old`,
+    );
+    assert.equal(
+      withoutFlag.outcome,
+      expected,
+      `marker ${ageMinutes} minutes old`,
+    );
+    assert.equal(flagged.calls.length, 1);
+  }
+});
+
+test('#5525 flag: a pending Copilot request keeps the flag false, so f3Outcome is unchanged', () => {
+  const fixture = {
+    ...waitFixture({ markerAgeMinutes: null }),
+    requestedReviewerLogins: { [WAIT_PR]: [COPILOT_REVIEW_AUTHOR.login] },
+    requestedReviewerLoginsGraphql: {
+      [WAIT_PR]: [COPILOT_REVIEW_AUTHOR.login],
+    },
+  };
+  const stub = readerStub(LOW_RISK_RECORD);
+  const withRecord = withEmptyCwd(() =>
+    readAdvisoryWaitState(meteredPort(fixture).port, {
+      ...WAIT_READ,
+      readChangedFilesRecord: stub.reader,
+    }),
+  );
+  const withNull = withEmptyCwd(() =>
+    readAdvisoryWaitState(meteredPort(fixture).port, {
+      ...WAIT_READ,
+      readChangedFilesRecord: readerStub(null).reader,
+    }),
+  );
+  assert.equal(withRecord.copilotPending, true);
+  assert.deepEqual(stub.calls, []);
+  assert.equal(withRecord.f3Outcome, withNull.f3Outcome);
+  assert.equal(withRecord.outcome, withNull.outcome);
+});
+
+test('#5525 flag: an explicit lowRiskTierSettled does not override an unreadable same-head primary-bot review', () => {
+  const outcomeWith = (lowRiskTierSettled: boolean) =>
+    buildAdvisoryWaitSummary(
+      {
+        prHeadSha: WAIT_SHA,
+        reviews: [
+          {
+            user: COPILOT_REVIEW_AUTHOR,
+            submitted_at: '2026-10-16T00:00:00Z',
+            commit_id: WAIT_SHA,
+            body: 'Copilot left a remark without a recognized shape.',
+          },
+        ],
+        requestedReviewers: [],
+        timelineEvents: [],
+        comments: [],
+        graphqlRequestedReviewerLogins: [],
+      },
+      { now: '2026-10-16T00:30:00Z', lowRiskTierSettled },
+    ).outcome;
+  assert.equal(outcomeWith(true), 'DISPOSITION_NEEDED');
+  assert.equal(outcomeWith(false), 'DISPOSITION_NEEDED');
+});
+
+test('#5525 flag: a decline-shaped primary-bot review makes the flag false, so the outcome is REQUEST_NEEDED', () => {
+  const stub = readerStub(LOW_RISK_RECORD);
+  const report = withEmptyCwd(() =>
+    readAdvisoryWaitState(
+      meteredPort(
+        settledFixture({
+          reviews: [copilotReviewRow(WAIT_OTHER_SHA, COPILOT_DECLINE_BODY)],
+        }),
+      ).port,
+      { ...WAIT_READ, readChangedFilesRecord: stub.reader },
+    ),
+  );
+  assert.equal(report.outcome, 'REQUEST_NEEDED');
+  assert.deepEqual(stub.calls, []);
+});
+
+test('#5525 flag: an error-template review as the only review on the head makes the flag false', () => {
+  const stub = readerStub(LOW_RISK_RECORD);
+  const report = withEmptyCwd(() =>
+    readAdvisoryWaitState(
+      meteredPort(
+        settledFixture({
+          reviews: [copilotReviewRow(WAIT_SHA, COPILOT_ERROR_BODY)],
+        }),
+      ).port,
+      { ...WAIT_READ, readChangedFilesRecord: stub.reader },
+    ),
+  );
+  assert.equal(report.outcome, 'REQUEST_NEEDED');
+  assert.deepEqual(stub.calls, []);
+});
+
+test('#5525 flag: lowRiskTierHeadFlag treats GraphQL primary-bot review rows as reviews', () => {
+  const copilot = { known: true, pending: false };
+  const row = (body: string) => ({
+    author: { login: 'copilot-pull-request-reviewer', __typename: 'Bot' },
+    body,
+    replyOnly: false,
+  });
+  assert.equal(
+    lowRiskTierHeadFlag({
+      primaryBotLogin: 'copilot',
+      reviews: [],
+      copilot,
+      changed: LOW_RISK_RECORD,
+      independent: LOW_RISK_INDEPENDENT,
+    }),
+    true,
+  );
+  assert.equal(
+    lowRiskTierHeadFlag({
+      primaryBotLogin: 'copilot',
+      reviews: [row(COPILOT_ERROR_BODY)],
+      copilot,
+      changed: LOW_RISK_RECORD,
+      independent: LOW_RISK_INDEPENDENT,
+    }),
+    false,
+  );
+  assert.equal(
+    lowRiskTierHeadFlag({
+      primaryBotLogin: 'copilot',
+      reviews: [row(COPILOT_DECLINE_BODY)],
+      copilot,
+      changed: LOW_RISK_RECORD,
+      independent: LOW_RISK_INDEPENDENT,
+    }),
+    false,
+  );
+});
+
+test('#5525 flag: a primary-bot review posted between the two review reads leaves the flag false', () => {
+  const { port, listReviewCalls } = reviewSequencePort(settledFixture(), [
+    [],
+    [copilotReviewRow(WAIT_SHA, CLEAN_OVERVIEW_V2_BODY)],
+  ]);
+  const stub = readerStub(LOW_RISK_RECORD);
+  const report = withEmptyCwd(() =>
+    readAdvisoryWaitState(port, {
+      ...WAIT_READ,
+      readChangedFilesRecord: stub.reader,
+    }),
+  );
+  assert.equal(report.outcome, 'REQUEST_NEEDED');
+  assert.equal(listReviewCalls(), 2);
+  assert.deepEqual(stub.calls, []);
+});
+
+test('#5525 flag: a safety path in the changed-file record keeps the flag false', () => {
+  const stub = readerStub(changedRecord(['docs/guide.md', 'src/a.mts']));
+  const report = withEmptyCwd(() =>
+    readAdvisoryWaitState(meteredPort(settledFixture()).port, {
+      ...WAIT_READ,
+      readChangedFilesRecord: stub.reader,
+    }),
+  );
+  assert.equal(report.outcome, 'REQUEST_NEEDED');
+  assert.equal(stub.calls.length, 1);
+});
+
+test('#5525 flag: a non-default primary bot never reads the changed files', () => {
+  const stub = readerStub(LOW_RISK_RECORD);
+  const report = withAdvisoryConfigCwd(
+    { primaryBotLogin: 'coderabbitai' },
+    () =>
+      readAdvisoryWaitState(meteredPort(settledFixture()).port, {
+        ...WAIT_READ,
+        readChangedFilesRecord: stub.reader,
+      }),
+  );
+  assert.equal(report.outcome, 'REQUEST_NEEDED');
+  assert.deepEqual(stub.calls, []);
+  // Control: under the default bot the same head settles and reads the files.
+  const control = readerStub(LOW_RISK_RECORD);
+  const defaultBot = withEmptyCwd(() =>
+    readAdvisoryWaitState(meteredPort(settledFixture()).port, {
+      ...WAIT_READ,
+      readChangedFilesRecord: control.reader,
+    }),
+  );
+  assert.equal(defaultBot.outcome, 'SATISFIED');
+  assert.equal(control.calls.length, 1);
+});
+
+test('#5525 flag: without a GraphQL reviewer list, or with a pending request, the changed files are not read', () => {
+  const fixtures = [
+    waitFixture({ markerAgeMinutes: null }),
+    {
+      ...waitFixture({ markerAgeMinutes: null }),
+      requestedReviewerLogins: { [WAIT_PR]: [COPILOT_REVIEW_AUTHOR.login] },
+      requestedReviewerLoginsGraphql: {
+        [WAIT_PR]: [COPILOT_REVIEW_AUTHOR.login],
+      },
+    },
+  ];
+  for (const fixture of fixtures) {
+    const stub = readerStub(LOW_RISK_RECORD);
+    const report = withEmptyCwd(() =>
+      readAdvisoryWaitState(meteredPort(fixture).port, {
+        ...WAIT_READ,
+        readChangedFilesRecord: stub.reader,
+      }),
+    );
+    assert.equal(report.outcome, 'REQUEST_NEEDED');
+    assert.deepEqual(stub.calls, []);
+  }
+});
+
+test('#5525 stale verdict: a settled head with an aged request marker and budget left is not-applicable, not attempt', () => {
+  const fixture = {
+    ...waitFixture({ markerAgeMinutes: 11 }),
+    requestedReviewerLoginsGraphql: { [WAIT_PR]: [] },
+    changedFiles: { [WAIT_PR]: ['docs/guide.md'] },
+  };
+  const flagged = withEmptyCwd(() =>
+    readAdvisoryWaitState(meteredPort(fixture).port, {
+      ...CLAIMED_WAIT_INPUT,
+      now: '',
+      clock: () => WAIT_START_MS,
+      readChangedFilesRecord: readerStub(LOW_RISK_RECORD).reader,
+    }),
+  );
+  assert.deepEqual(flagged.staleRequestRecovery, {
+    action: 'not-applicable',
+    reason: 'low-risk-tier-head',
+  });
+  const unflagged = withEmptyCwd(() =>
+    readAdvisoryWaitState(meteredPort(fixture).port, {
+      ...CLAIMED_WAIT_INPUT,
+      now: '',
+      clock: () => WAIT_START_MS,
+      readChangedFilesRecord: readerStub(null).reader,
+    }),
+  );
+  assert.deepEqual(unflagged.staleRequestRecovery, {
+    action: 'attempt',
+    reason: 'non-pending-recovery-attempt-eligible',
+  });
+});
+
+test('#5525 stale verdict: a settled head at the recovery cap is not-applicable, not cap-exhausted', () => {
+  const fixture = {
+    ...waitFixture({
+      markerAgeMinutes: 11,
+      comments: [recoveryMarkerComment(3, WAIT_SHA, 5)],
+    }),
+    requestedReviewerLoginsGraphql: { [WAIT_PR]: [] },
+    changedFiles: { [WAIT_PR]: ['docs/guide.md'] },
+  };
+  const config = { recoveryCycleCap: 1 };
+  const flagged = withAdvisoryConfigCwd(config, () =>
+    readAdvisoryWaitState(meteredPort(fixture).port, {
+      ...CLAIMED_WAIT_INPUT,
+      now: '',
+      clock: () => WAIT_START_MS,
+      readChangedFilesRecord: readerStub(LOW_RISK_RECORD).reader,
+    }),
+  );
+  assert.equal(flagged.copilotRecovery.remainingBudget, 0);
+  assert.deepEqual(flagged.staleRequestRecovery, {
+    action: 'not-applicable',
+    reason: 'low-risk-tier-head',
+  });
+  const unflagged = withAdvisoryConfigCwd(config, () =>
+    readAdvisoryWaitState(meteredPort(fixture).port, {
+      ...CLAIMED_WAIT_INPUT,
+      now: '',
+      clock: () => WAIT_START_MS,
+      readChangedFilesRecord: readerStub(null).reader,
+    }),
+  );
+  assert.deepEqual(unflagged.staleRequestRecovery, {
+    action: 'cap-exhausted',
+    reason: 'recovery-cap-exhausted',
+  });
+});
+
+test('#5525 classifier: the flag precedes the elapsed and budget checks on the non-pending path', () => {
+  assert.deepEqual(
+    evaluateStaleRequestRecoveryAction({
+      ...ELAPSED_NON_PENDING_EVIDENCE,
+      lowRiskTierSettled: true,
+    }),
+    { action: 'not-applicable', reason: 'low-risk-tier-head' },
+  );
+  assert.deepEqual(
+    evaluateStaleRequestRecoveryAction({
+      ...ELAPSED_NON_PENDING_EVIDENCE,
+      remainingBudget: 0,
+      lowRiskTierSettled: true,
+    }),
+    { action: 'not-applicable', reason: 'low-risk-tier-head' },
+  );
+  assert.deepEqual(
+    evaluateStaleRequestRecoveryAction({
+      ...ELAPSED_NON_PENDING_EVIDENCE,
+      lowRiskTierSettled: false,
+    }),
+    { action: 'attempt', reason: 'non-pending-recovery-attempt-eligible' },
+  );
+});
+
+test('#5525 F3: a head with no pending Copilot request and no same-head review is SATISFIED', () => {
+  assert.equal(
+    evaluateAdvisoryWaitF3Outcome({
+      lastCopilotCommit: '',
+      prHeadSha: WAIT_SHA,
+      copilotPending: false,
+      copilotPendingCoversHead: false,
+      sameHeadMarkerPresent: false,
+      requestMarkerCount: 0,
+      elapsedMinutes: 0,
+    }),
+    'SATISFIED',
+  );
+});
+
+test('#5525 reader seam: readChangedFilesRecordForPr returns null for a malformed owner, without a read', () => {
+  assert.equal(readChangedFilesRecordForPr('', 'r', WAIT_PR), null);
+});
+
+// --- #5525 (option B): the independent second read --------------------------
+
+/** A port whose named read methods throw; every other method answers as the fake does. */
+function faultingPort(
+  fixture: FakeProviderFixture,
+  faultyMethods: readonly string[],
+): ProviderPort {
+  const inner = createFakeProviderAdapter(fixture);
+  return new Proxy(inner, {
+    get(target, name) {
+      if (typeof name === 'string' && faultyMethods.includes(name)) {
+        return () => {
+          throw new Error(`fake provider: ${name} failed`);
+        };
+      }
+      const member = Reflect.get(target, name) as unknown;
+      return typeof member === 'function'
+        ? (member as (...args: unknown[]) => unknown).bind(target)
+        : member;
+    },
+  });
+}
+
+test('#5525 second read: a safety path in the independent read keeps the flag false, so the outcome is REQUEST_NEEDED', () => {
+  const fixture = {
+    ...settledFixture(),
+    changedFiles: { [WAIT_PR]: ['docs/guide.md', 'src/a.mts'] },
+  };
+  const stub = readerStub(LOW_RISK_RECORD);
+  const report = withEmptyCwd(() =>
+    readAdvisoryWaitState(meteredPort(fixture).port, {
+      ...WAIT_READ,
+      readChangedFilesRecord: stub.reader,
+    }),
+  );
+  assert.equal(report.outcome, 'REQUEST_NEEDED');
+  assert.equal(report.copilotPending, false);
+  assert.equal(stub.calls.length, 1);
+});
+
+const DISAGREEING_SECOND_READS: [
+  string,
+  string[],
+  string[],
+  string[],
+  string[],
+][] = [
+  [
+    'the same length, with a different path',
+    ['docs/guide.md'],
+    [],
+    ['docs/other.md'],
+    [],
+  ],
+  [
+    'the independent list is a prefix of the first',
+    ['docs/a.md', 'docs/b.md'],
+    [],
+    ['docs/a.md'],
+    [],
+  ],
+  [
+    'the first list is a prefix of the independent list',
+    ['docs/a.md'],
+    [],
+    ['docs/a.md', 'docs/b.md'],
+    [],
+  ],
+  [
+    'the renamed-from lists differ',
+    ['docs/new.md'],
+    ['docs/old.md'],
+    ['docs/new.md'],
+    ['docs/older.md'],
+  ],
+];
+
+for (const [
+  name,
+  firstPaths,
+  firstPrevious,
+  secondPaths,
+  secondPrevious,
+] of DISAGREEING_SECOND_READS) {
+  test(`#5525 second read: ${name} keeps the flag false, so the outcome is REQUEST_NEEDED`, () => {
+    const fixture = {
+      ...settledFixture(),
+      changedFiles: { [WAIT_PR]: secondPaths },
+      renamedFromPaths: { [WAIT_PR]: secondPrevious },
+    };
+    const stub = readerStub(changedRecord(firstPaths, firstPrevious));
+    const report = withEmptyCwd(() =>
+      readAdvisoryWaitState(meteredPort(fixture).port, {
+        ...WAIT_READ,
+        readChangedFilesRecord: stub.reader,
+      }),
+    );
+    assert.equal(report.outcome, 'REQUEST_NEEDED');
+    assert.equal(stub.calls.length, 1);
+  });
+}
+
+for (const method of [
+  'listChangeRequestChangedFiles',
+  'listChangeRequestRenamedFromPaths',
+]) {
+  test(`#5525 second read: a throwing ${method} keeps the flag false, so the outcome is REQUEST_NEEDED`, () => {
+    const stub = readerStub(LOW_RISK_RECORD);
+    const report = withEmptyCwd(() =>
+      readAdvisoryWaitState(faultingPort(settledFixture(), [method]), {
+        ...WAIT_READ,
+        readChangedFilesRecord: stub.reader,
+      }),
+    );
+    assert.equal(report.outcome, 'REQUEST_NEEDED');
+    assert.equal(stub.calls.length, 1);
+  });
+}
+
+test('#5525 second read: agreeing paths and renamed-from paths keep the flag, so the outcome is SATISFIED', () => {
+  const fixture = {
+    ...settledFixture(),
+    changedFiles: { [WAIT_PR]: ['docs/new.md'] },
+    renamedFromPaths: { [WAIT_PR]: ['docs/old.md'] },
+  };
+  const stub = readerStub(changedRecord(['docs/new.md'], ['docs/old.md']));
+  const report = withEmptyCwd(() =>
+    readAdvisoryWaitState(meteredPort(fixture).port, {
+      ...WAIT_READ,
+      readChangedFilesRecord: stub.reader,
+    }),
+  );
+  assert.equal(report.outcome, 'SATISFIED');
+  assert.deepEqual(stub.calls, [['o', 'r', WAIT_PR]]);
+});
+
+test('#5525 second read: lowRiskTierHeadFlag is false when the independent read is null', () => {
+  assert.equal(
+    lowRiskTierHeadFlag({
+      primaryBotLogin: 'copilot',
+      reviews: [],
+      copilot: { known: true, pending: false },
+      changed: LOW_RISK_RECORD,
+      independent: null,
+    }),
+    false,
+  );
 });
