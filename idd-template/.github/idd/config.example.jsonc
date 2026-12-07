@@ -185,8 +185,9 @@
   //   // workflows; the post-merge cleanup workflow uses its own reviewed
   //   // commit instead under ephemeral-npx or user-global. The example is a
   //   // placeholder: replace its last segment with a reviewed full
-  //   // 40-character commit, because distribution selection accepts only
-  //   // that form. Only letters, digits, and @:/_.+^#%- are allowed.
+  //   // 40-character commit in lowercase hexadecimal, because distribution
+  //   // selection accepts only that form. Only letters, digits, and
+  //   // @:/_.+^#%- are allowed.
   //   "packageSpec": "https://codeload.github.com/kurone-kito/idd-skill/tar.gz/REPLACE_WITH_REVIEWED_COMMIT"
   // },
 
