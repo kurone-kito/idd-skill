@@ -171,8 +171,9 @@ re-import procedure:
    install recorded makes the next install refuse it (preventive; no observed
    incident yet). On a home that chezmoi has already written to, the first run
    on that machine follows
-   [Migrate a copy-managed home](#migrate-a-copy-managed-home). Observed in issue
-   `#5469`: the install refused an existing skill file that no receipt owned.
+   [Migrate a copy-managed home](#migrate-a-copy-managed-home). Observed
+   2026-12-03 in issue `#5469`: the install refused an existing skill file that
+   no receipt owned.
 1. The script first creates the parents that the installer does not create: the
    data root's parent, `~/.claude`, `~/.agents`, and `~/.config` when OpenCode
    is selected, plus any other parent that [Preconditions](#preconditions)
@@ -195,8 +196,11 @@ re-import procedure:
    yet verified.
 5. Binds stay per session, outside the script. In each repository session, when
    activation reports `binding-required`, run
-   `node scripts/idd-onboard.mjs --distribution bind --session-id <id>`, then
-   rerun activation. It reports `ready` only after step 3 has succeeded.
+   `node <checkout>/scripts/idd-onboard.mjs --distribution bind --session-id <id>`
+   from the repository, or `idd-onboard` once it is on `PATH`, then rerun
+   activation. An adopter repository does not ship `scripts/idd-onboard.mjs`, so
+   the checkout path is needed (observed 2026-12-08, issue `#5552`). It reports
+   `ready` only after step 3 has succeeded.
 
 The verification below was measured on the released tag `v0.19.0` under the
 earlier receipt-restore flow of issue `#5469`, in which chezmoi captured the
@@ -460,7 +464,10 @@ Then run this sequence. It was verified on Linux (WSL) in the replays of
    installed payload leaves `migration-required` (observed 2026-12-08, issue
    `#5552`). A pinned repository needs the set for its pin; see the paragraph on
    pins below.
-5. From a directory outside Git, run this. It reports `coherent-candidate`:
+5. From a directory outside Git, run this once step 4 has prepared the installed
+   build. It reports `coherent-candidate`, while a set prepared only for another
+   commit, such as a pinned repository's, leaves `migration-required` there
+   (observed 2026-12-08, issue `#5552`):
 
    ```sh
    node <checkout>/scripts/idd-onboard.mjs --distribution inspect \
