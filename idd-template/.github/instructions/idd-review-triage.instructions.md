@@ -304,10 +304,13 @@ reviewer feedback:
   - Detect it from `threads.resolvedPendingDecisionIds` in the
     `idd-advisory-convergence` verdict, or from its reason or next action that
     says to reopen; both name only threads resolved by a login not confirmed
-    as an IDD agent, trusted marker login, or maintainer. A failed permission
-    lookup reads the same way, so read the thread's `resolvedBy { login }`
-    (a `reviewThreads` node) first and re-run the check instead if a login
-    with maintain or admin permission resolved it. An F2
+    as an IDD agent, trusted marker login, or maintainer (an advisory bot is
+    never a trusted resolver, even as a trusted marker login). A failed
+    permission lookup reads the same way, so read the thread's
+    `resolvedBy { login }` (a `reviewThreads` node) first and re-run the check
+    instead if a login with maintain or admin permission resolved it. If that
+    thread is still listed after one re-run, keep the hold and report the
+    thread and its resolver to the maintainer; do not reopen it. An F2
     `missingThreads[]` entry with `reason: pending-decision` and
     `isResolved: true` can also come from a trusted resolver (F2 has no
     current review watermark, or feedback is newer than it), so for an F2-only

@@ -9082,9 +9082,12 @@ Compare the live base and default for D3.5 with
   `reason: pending-decision` and its own `hint` (keep the hold and wait for
   the maintainer, do not post `**Accepted**` early), in place of the
   stale-disposition hint above.
-  `advisory-convergence.mjs` lists the same threads in
-  `threads.pendingDecisionIds`, a subset of `threads.blockingIds`, and gives
-  them a `reasons[]` entry that names them. The `disposition-threads` next
+  `advisory-convergence.mjs` lists the Copilot-authored threads among them
+  that still block in `threads.pendingDecisionIds`, a subset of
+  `threads.blockingIds`, so it omits a pending thread that a trusted account
+  resolved; F2's `missingThreads[]` can still list that thread when no review
+  watermark exists. It gives the listed threads a `reasons[]` entry that names
+  them. The `disposition-threads` next
   action says to hold them, and the `disposition-posted-items` action names
   them to skip (the list is PR-wide, and the action stays whenever the latest
   review has items). Resolving a pending thread settles it for both gates only
@@ -9104,10 +9107,15 @@ Compare the live base and default for D3.5 with
   resolved it and no feedback is newer than the watermark; without a
   watermark it lists the thread whoever resolved it.
   `advisory-convergence.mjs` applies the rule to Clause 2 and to the
-  latest-review count. `threads.resolvedPendingDecisionIds` lists the resolved
-  entries of `threads.pendingDecisionIds` (present only when non-empty), and
-  the `reasons[]` entry and the next action say to reopen them. Reopen such a
-  thread with GitHub's `unresolveReviewThread` mutation and keep the hold.
+  latest-review count. `threads.resolvedPendingDecisionIds` lists only the
+  resolved entries of `threads.pendingDecisionIds` whose resolver is not
+  confirmed as trusted (present only when non-empty); a thread that a trusted
+  account resolved appears in neither list. The `reasons[]` entry and the next
+  action say to reopen those listed entries. Reopen such a thread with
+  GitHub's `unresolveReviewThread` mutation and keep the hold. Reopen no
+  thread that a login with maintain or admin permission resolved and that is
+  still listed after one re-run (a lookup that keeps failing): keep the hold
+  and report the thread and its resolver to the maintainer instead.
   Leave a pending thread unresolved until the decision.
   `resolve-review-thread --apply` refuses a `--body` that carries the marker
   before any network call. A thread target would resolve the thread, so post
