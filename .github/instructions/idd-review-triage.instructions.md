@@ -302,6 +302,26 @@ reviewer feedback:
   gate structurally — instead post the hold comment stating you will
   **not** merge until the decision appears, and stop. Either way, wait
   for the response in a future E1 pass (see the transitions below).
+  E1 never snapshots a resolved thread, so an answer posted on a review
+  thread that another actor resolved goes unseen, though the gates still
+  block merge on that thread unless a trusted login resolved it (observed
+  2026-11-21 on PR `#5302`, where Copilot resolved one).
+  - Detect it from `threads.resolvedPendingDecisionIds` in the
+    `idd-advisory-convergence` verdict, or from its reason or next action that
+    says to reopen; both name only threads resolved by a login not confirmed
+    as an IDD agent, trusted marker login, or maintainer. A failed permission
+    lookup reads the same way, so read the thread's `resolvedBy { login }`
+    (a `reviewThreads` node) first and re-run the check instead if a login
+    with maintain or admin permission resolved it. An F2
+    `missingThreads[]` entry with `reason: pending-decision` and
+    `isResolved: true` can also come from a trusted resolver (F2 has no
+    current review watermark, or feedback is newer than it), so for an F2-only
+    entry re-run E1 first and reopen only if it is still listed under the
+    fresh watermark. Never reopen a thread a trusted login resolved: the
+    gates would block again until a settled reply follows.
+  - Reopen it with the GraphQL `unresolveReviewThread` mutation (its listed
+    id is the `threadId`) and keep the hold, so E1 sees the answer. If the
+    mutation fails, keep the hold and report it; the gates still block.
 - **Partly settled item**: when you fixed part of an item and the rest
   needs a maintainer, open the reply with
   `**Awaiting maintainer decision** — {question}`, then state the fixed
