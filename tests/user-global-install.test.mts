@@ -38,6 +38,7 @@ import {
   planInstall,
   planUninstall,
   prepareDistributionSet,
+  type UnrecordedPath,
   type UserGlobalOptions,
   uninstallPayload,
 } from '../src/scripts/user-global-install.mts';
@@ -4362,6 +4363,212 @@ test('a byte-identical file that was there before install is never listed, so th
     assert.equal(isListed(home, path), false);
     assert.equal(result.lines.includes(`remove ${path}`), false);
   }
+});
+
+/** A home that a real install filled, so its files hold the shipped bytes. */
+function seededPayloadHome(): string {
+  const seed = makeHome();
+  installPayload(optionsFor(seed));
+  return seed;
+}
+
+const listedPaths = (home: string): string[] =>
+  readReceiptEntries(home).map((entry) => entry.path);
+
+const hasUnrecorded = (
+  unrecorded: readonly UnrecordedPath[],
+  path: string,
+  role: UnrecordedPath['role'],
+): boolean =>
+  unrecorded.some((item) => item.path === path && item.role === role);
+
+test('a clean install and a repeat install name no unrecorded path', () => {
+  const home = makeHome();
+  assert.deepEqual(installPayload(optionsFor(home)).unrecordedKept, []);
+  const repeat = installPayload(optionsFor(home));
+  assert.deepEqual(repeat.unrecordedKept, []);
+  assert.equal(
+    repeat.lines.some((line) => line.includes('(not recorded)')),
+    false,
+  );
+});
+
+test('an identical payload file under an unlisted version directory is kept, named, and never recorded', () => {
+  const seed = seededPayloadHome();
+  const home = makeHome();
+  const destination = join(versionDirOf(home), ENTRY_RELATIVE);
+  nodeFs.mkdirSync(dirname(destination), { recursive: true });
+  nodeFs.copyFileSync(join(versionDirOf(seed), ENTRY_RELATIVE), destination);
+
+  const planned = planInstall(optionsFor(home));
+  assert.ok(hasUnrecorded(planned.unrecordedKept, destination, 'payload-file'));
+  assert.ok(planned.lines.includes(`keep ${destination} (not recorded)`));
+
+  const result = installPayload(optionsFor(home));
+  assert.ok(hasUnrecorded(result.unrecordedKept, destination, 'payload-file'));
+  assert.equal(listedPaths(home).includes(destination), false);
+  assert.ok(nodeFs.existsSync(destination));
+});
+
+test('an identical global SKILL.md that the receipt does not list is kept, named, and never recorded', () => {
+  const seed = seededPayloadHome();
+  const home = makeHome();
+  const copies: string[] = [];
+  for (const root of ['.claude', '.agents'] as const) {
+    for (const skill of ['issue-authoring', 'idd-spec-audit']) {
+      const destination = join(home, root, 'skills', skill, 'SKILL.md');
+      nodeFs.mkdirSync(dirname(destination), { recursive: true });
+      nodeFs.copyFileSync(
+        join(seed, root, 'skills', skill, 'SKILL.md'),
+        destination,
+      );
+      copies.push(destination);
+    }
+  }
+
+  const planned = planInstall(optionsFor(home));
+  for (const destination of copies) {
+    assert.ok(hasUnrecorded(planned.unrecordedKept, destination, 'skill-file'));
+  }
+
+  const result = installPayload(optionsFor(home));
+
+  for (const destination of copies) {
+    assert.ok(hasUnrecorded(result.unrecordedKept, destination, 'skill-file'));
+    assert.equal(listedPaths(home).includes(destination), false);
+  }
+});
+
+test('an unlisted version directory is named as unrecorded and gets no receipt entry', () => {
+  const home = makeHome();
+  nodeFs.mkdirSync(versionDirOf(home), { recursive: true });
+
+  const planned = planInstall(optionsFor(home));
+  assert.ok(
+    hasUnrecorded(
+      planned.unrecordedKept,
+      versionDirOf(home),
+      'version-directory',
+    ),
+  );
+
+  const result = installPayload(optionsFor(home));
+
+  assert.ok(
+    hasUnrecorded(
+      result.unrecordedKept,
+      versionDirOf(home),
+      'version-directory',
+    ),
+  );
+  assert.equal(listedPaths(home).includes(versionDirOf(home)), false);
+});
+
+test('an unlisted current link already pointing at the version directory is kept, named, and not recorded', {
+  skip: NO_LINKS,
+}, () => {
+  const seed = seededPayloadHome();
+  const home = makeHome();
+  nodeFs.cpSync(versionDirOf(seed), versionDirOf(home), { recursive: true });
+  nodeFs.symlinkSync(versionDirOf(home), currentOf(home));
+
+  const planned = planInstall(optionsFor(home));
+  assert.ok(
+    planned.lines.includes(
+      `keep ${currentOf(home)} (not recorded) (already points at ${versionDirOf(home)})`,
+    ),
+  );
+
+  const result = installPayload(optionsFor(home));
+  assert.ok(
+    hasUnrecorded(result.unrecordedKept, currentOf(home), 'current-link'),
+  );
+  assert.equal(listedPaths(home).includes(currentOf(home)), false);
+  assert.equal(nodeFs.readlinkSync(currentOf(home)), versionDirOf(home));
+});
+
+test('an unlisted current link to another version is repointed, and the line says it was not recorded', {
+  skip: NO_LINKS,
+}, () => {
+  const home = makeHome();
+  const prior = join(dataRootOf(home), '0.0.1');
+  nodeFs.mkdirSync(prior, { recursive: true });
+  nodeFs.symlinkSync(prior, currentOf(home));
+
+  const planned = planInstall(optionsFor(home));
+  assert.ok(
+    planned.lines.includes(
+      `repoint ${currentOf(home)} -> ${versionDirOf(home)} (not recorded) (prior target ${prior})`,
+    ),
+  );
+
+  const result = installPayload(optionsFor(home));
+  assert.ok(
+    hasUnrecorded(result.unrecordedKept, currentOf(home), 'current-link'),
+  );
+  assert.equal(listedPaths(home).includes(currentOf(home)), false);
+});
+
+test('a current link the receipt lists keeps its plain line and is not named as unrecorded', {
+  skip: NO_LINKS,
+}, () => {
+  const home = makeHome();
+  installPayload(optionsFor(home));
+
+  const planned = planInstall(optionsFor(home));
+
+  assert.ok(
+    planned.lines.includes(
+      `keep ${currentOf(home)} (already points at ${versionDirOf(home)})`,
+    ),
+  );
+  assert.equal(
+    planned.unrecordedKept.some((item) => item.path === currentOf(home)),
+    false,
+  );
+});
+
+test('an identical entry-file block that the receipt does not list keeps its own line and is not named', () => {
+  const home = makeHome();
+  const options = optionsFor(home, { harnesses: ['claude'] });
+  installPayload(options);
+  const claudeEntry = join(home, '.claude', 'CLAUDE.md');
+  const receipt = JSON.parse(nodeFs.readFileSync(receiptOf(home), 'utf8')) as {
+    entries: { path: string }[];
+  };
+  receipt.entries = receipt.entries.filter(
+    (entry) => entry.path !== claudeEntry,
+  );
+  nodeFs.writeFileSync(receiptOf(home), `${JSON.stringify(receipt)}\n`);
+
+  const planned = planInstall(options);
+
+  assert.ok(
+    planned.lines.includes(
+      `keep ${claudeEntry} (the managed block is current; not recorded)`,
+    ),
+  );
+  assert.equal(
+    planned.unrecordedKept.some((item) => item.path === claudeEntry),
+    false,
+  );
+});
+
+test('a payload file with different bytes that the receipt does not list is still refused', () => {
+  const home = makeHome();
+  const destination = join(versionDirOf(home), ENTRY_RELATIVE);
+  nodeFs.mkdirSync(dirname(destination), { recursive: true });
+  nodeFs.writeFileSync(destination, 'user text\n');
+
+  assert.throws(
+    () => planInstall(optionsFor(home)),
+    /not listed by the receipt/,
+  );
+  assert.throws(
+    () => installPayload(optionsFor(home)),
+    /not listed by the receipt/,
+  );
+  assert.equal(nodeFs.readFileSync(destination, 'utf8'), 'user text\n');
 });
 
 test('a stale temporary file beside a dropped skill file makes install refuse before any write', () => {
