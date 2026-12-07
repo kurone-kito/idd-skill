@@ -3194,16 +3194,27 @@ function collectLowRiskTier(input) {
   // The requested reviewers can gain the primary bot during the reads too.
   // Read them once more after the reads. A pending or unreadable answer keeps
   // the tier but marks the Copilot state pending, so the waiver stays off.
+  // The GraphQL list is read too, as the first pending check does. A null list
+  // is a failed read here, so it counts as unknown.
   let requestState = 'clear';
   try {
-    requestState = isCopilotPending(
+    const restPending = isCopilotPending(
       input.port
         .getChangeRequestRequestedReviewerLogins(input.prNumber)
         .map((login) => ({ login })),
       input.primaryBotLogin,
-    )
-      ? 'pending'
-      : 'clear';
+    );
+    const graphqlLogins =
+      input.port.getChangeRequestRequestedReviewerLoginsGraphql(input.prNumber);
+    if (graphqlLogins === null) {
+      requestState = 'unknown';
+    } else {
+      const graphqlPending = isCopilotPending(
+        [...graphqlLogins],
+        input.primaryBotLogin,
+      );
+      requestState = restPending || graphqlPending ? 'pending' : 'clear';
+    }
   } catch {
     requestState = 'unknown';
   }
