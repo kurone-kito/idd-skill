@@ -4036,12 +4036,16 @@ what that manager resolves; under `package-manager` the workflows run the
 installed helper and do not read the spec. Distribution selection accepts only
 a spec that ends in a full 40-character commit, in lowercase hexadecimal, after
 a `/` or `#`, such as
-`https://codeload.github.com/kurone-kito/idd-skill/tar.gz/<commit>`, and
-reports `not-verified-usable` with recovery `reselect` for any other form,
-whatever is prepared. A checkout that opts into
-`instructionsSource: repository-local` skips distribution selection, so that
-rule does not stop it. Observed in the adopter report dated 2026-12-02 (issue
-`#5554`): a tag-form spec passed validation and failed selection.
+`https://codeload.github.com/kurone-kito/idd-skill/tar.gz/<commit>`. For an
+unbound selection, where the session has no binding yet, it reports
+`not-verified-usable` with recovery `reselect` for any other form, whatever is
+prepared. A previously bound session on the repository-local instruction route
+compares the bound spec first, so a changed `packageSpec` returns
+`migration-required` with recovery `migrate` before the pin check. A checkout
+that opts into `instructionsSource: repository-local` skips distribution
+selection, so that rule does not stop it. Observed in the adopter report dated
+2026-12-02 (issue `#5554`): a tag-form spec passed validation and failed
+selection.
 
 ### Reviewed cleanup helper pin
 
