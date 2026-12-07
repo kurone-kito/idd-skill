@@ -11526,14 +11526,16 @@ test('bin/idd-onboard.mjs --help warns that a broad --allow-root removes confine
 //
 // Every run uses a sandbox HOME with XDG_DATA_HOME, XDG_CONFIG_HOME, and
 // CODEX_HOME set explicitly (or removed), so no test touches the real home
-// directory. The installer refuses on Windows before any write (the no-follow
-// opens it needs are unavailable), so each test that installs skips there;
-// the usage-error tests run everywhere.
+// directory. The installer runs on Windows since issue #5290, but each
+// user-global file operation there starts PowerShell: the 2026-12-07 replay
+// took about 4.5 minutes to install and about 23 to prepare. That exceeds the
+// 15-minute `lint-windows` job, which does not include this file, so each test
+// that installs skips there; the usage-error tests run everywhere.
 // ---------------------------------------------------------------------------
 
 const NO_USER_GLOBAL_INSTALL =
   process.platform === 'win32'
-    ? 'the installer refuses on Windows before any write: no-follow opens are unavailable'
+    ? 'each user-global file operation starts PowerShell on Windows (about 4.5 minutes to install and about 23 to prepare), more than the 15-minute lint-windows job, which does not run this file'
     : false;
 const PACKAGE_JSON = JSON.parse(
   readFileSync(join(REPO_ROOT, 'package.json'), 'utf8'),
@@ -12066,7 +12068,8 @@ test('an unknown or empty --harness name is a usage error and writes nothing', (
 test('the user-global modes reject every other flag and every other stage with exit 2 and write nothing', () => {
   // An empty sandbox shows that no install happens. A sandbox that already
   // holds an install shows that no uninstall happens, which an empty one
-  // cannot. The installer refuses on Windows, so only the empty one runs there.
+  // cannot. The install is skipped on Windows (see NO_USER_GLOBAL_INSTALL), so
+  // only the empty one runs there.
   const sandboxes = [makeUserGlobalSandbox()];
   if (!NO_USER_GLOBAL_INSTALL) {
     const installed = makeUserGlobalSandbox();
