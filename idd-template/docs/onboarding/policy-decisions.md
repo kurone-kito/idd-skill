@@ -684,7 +684,10 @@ Keep these rules in mind:
 - set `helperRuntime.packageSpec` only when the repository has pinned a
   reviewed tarball, mirror URL, or commit archive for its `ephemeral-npx`,
   `package-manager`, or `user-global` install; omit it to keep the mutable
-  default archive URL. An omitted `packageSpec` under these profiles is a
+  default archive URL. A repository using the user-global distribution pins
+  a full 40-character commit, the one form distribution selection accepts (see
+  [Package spec forms by consumer](../idd-helper-scripts.md#package-spec-forms-by-consumer)).
+  An omitted `packageSpec` under these profiles is a
   deliberate, supported choice, but
   `idd-onboard.mjs --verify` surfaces it as a non-blocking reminder (see
   [Helper runtime profile](#helper-runtime-profile) above)
