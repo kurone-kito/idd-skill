@@ -4043,9 +4043,13 @@ prepared. A previously bound session on the repository-local instruction route
 compares the bound spec first, so a changed `packageSpec` returns
 `migration-required` with recovery `migrate` before the pin check. A checkout
 that opts into `instructionsSource: repository-local` skips distribution
-selection, so that rule does not stop it. Observed in the adopter report dated
-2026-12-02 (issue `#5554`): a tag-form spec passed validation and failed
-selection.
+selection, so that rule does not stop it, but only while its instruction files
+match a committed instruction tree: the default branch's tree, or the tree at
+the checkout's branch point. An opted-in checkout with no committed instruction
+tree, or with files that match neither tree, still reaches distribution
+selection, where that rule applies. Observed in the adopter report dated
+2026-12-02 (issue `kurone-kito/idd-skill#5554`): a tag-form spec passed
+validation and failed selection.
 
 ### Reviewed cleanup helper pin
 
