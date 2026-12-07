@@ -932,7 +932,10 @@ restated verbatim: the latest primary-bot review's `commit_id` equals
 the current HEAD **and** that review carries zero actionable items
 **and** every current-HEAD primary-bot-authored review thread is
 resolved **or** carries a valid disposition marker. Do not add or
-relax a conjunct. Treat a missing review, an unreadable
+relax a conjunct. The script's thread conjunct reads no resolver, so it does
+not apply the helper's pending-decision resolver rule (see the comment above
+`THREADS_JSON`); the `MISSING_THREADS` count stays the backstop. Treat a
+missing review, an unreadable
 `commit_id`/`HEAD`, or an unreadable item count as not converged.
 
 **`dispositionEvidence` half — semantics.** Derive the same
@@ -1109,6 +1112,13 @@ CONJUNCT2=$([ "${ACTIONABLE_ITEM_COUNT}" = "0" ] && echo true || echo false)
 # Current-HEAD primary-bot threads: resolved OR a *fresh* **Accepted** /
 # **Rejected** reply (after the latest non-disposition comment).
 # Paginate until hasNextPage is false.
+# This conjunct reads no resolvedBy, so it can count a resolved **Awaiting
+# maintainer decision** thread that the helper blocks (preventive; no observed
+# incident yet). The MISSING_THREADS count below still lists that thread
+# whoever resolved it, so F2 does not proceed; reopen it only as
+# idd-review-triage.instructions.md's "Exception to immediate resolution"
+# bullet says, which needs that thread's node id and resolvedBy read with a
+# separate GraphQL query.
 THREADS_JSON=$(gh api graphql --paginate -f query='
   query($owner:String!, $repo:String!, $number:Int!, $endCursor:String) {
     repository(owner:$owner, name:$repo) {

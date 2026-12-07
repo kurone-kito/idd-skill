@@ -453,10 +453,12 @@ with a `hint` names this step; the hint never changes the verdict.
   needs a stamped or legacy trusted IDD disposition (or resolution for
   Clause 2). An unmarked human `ok` must not clear those advisory
   threads. That `--assert` check only enforces the _unresolved_
-  Copilot-authored subset of `missingThreads` (resolution alone satisfies
-  its own Clause 2 without a fresh disposition); it never covers a
-  non-Copilot thread or any `missingRegularComments` entry, so this check
-  stays necessary even when that one passes. Treat
+  Copilot-authored subset of `missingThreads`, plus a resolved
+  Copilot-authored `pending-decision` entry whose resolver is not trusted
+  (otherwise resolution satisfies its own Clause 2 without a fresh
+  disposition); it never covers a non-Copilot thread or any
+  `missingRegularComments` entry, so this check stays necessary even when
+  that one passes. Treat
   a missing or malformed `dispositionEvidence` object, or a non-list
   `missingRegularComments`/`missingThreads`, as unmet, never vacuously
   satisfied. A `route: return-to-e1` result routes to E1/E4 with that

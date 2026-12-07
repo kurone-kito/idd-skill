@@ -9068,11 +9068,17 @@ Compare the live base and default for D3.5 with
   through the collaborator-permission lookup. An advisory bot never counts,
   even when it is also a trusted marker login, and a null or unknown resolver,
   a failed lookup, or a Write-only collaborator keeps the thread blocking.
-  Readiness applies the rule where a snapshot boundary would otherwise drop a
-  resolved thread, and `advisory-convergence.mjs` applies it to Clause 2 and
-  to the latest-review count. A resolved thread that keeps blocking is listed
-  with `isResolved: true`, and `threads.resolvedPendingDecisionIds` names it;
-  reopen it (with GitHub's review-thread reopen mutation) and keep the hold.
+  `isTrustedThreadResolver` is that rule. Readiness applies it where a
+  snapshot boundary (a review watermark) would otherwise drop a resolved
+  thread, so with a watermark F2's disposition evidence lists the thread with
+  `reason: pending-decision` and `isResolved: true` unless a trusted account
+  resolved it and no feedback is newer than the watermark; without a
+  watermark it lists the thread whoever resolved it.
+  `advisory-convergence.mjs` applies the rule to Clause 2 and to the
+  latest-review count. `threads.resolvedPendingDecisionIds` lists the resolved
+  entries of `threads.pendingDecisionIds` (present only when non-empty), and
+  the `reasons[]` entry and the next action say to reopen them. Reopen such a
+  thread with GitHub's `unresolveReviewThread` mutation and keep the hold.
   Leave a pending thread unresolved until the decision.
   `resolve-review-thread --apply` refuses a `--body` that carries the marker
   before any network call. A thread target would resolve the thread, so post
@@ -9960,7 +9966,7 @@ gate pass on anything but the primary bot's own real signal.
 
 | Field               | Meaning                                                                                                                                                                                                                                                                                                                                                                                                   |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `eligible`          | `matchesHead: true`, `itemCount` known AND (`itemCount > 0` OR `suppressedCount > 0`, #1880), every Copilot-authored thread resolved or validly dispositioned, AND no outstanding regular-comment disposition evidence (`dispositionEvidence.missingRegularCommentCount === 0`) -- the static count is the ONLY thing keeping `converged` false, with no other triage work still outstanding.             |
+| `eligible`          | `matchesHead: true`, `itemCount` known AND (`itemCount > 0` OR `suppressedCount > 0`, #1880), Clause 2 satisfied (`threads.satisfied`), AND no outstanding regular-comment disposition evidence (`dispositionEvidence.missingRegularCommentCount === 0`) -- the static count is the ONLY thing keeping `converged` false, with no other triage work still outstanding.                                    |
 | `ineligibleReasons` | `#1719`: one stable, machine-readable token per failing term of the `eligible` conjunction above (empty exactly when `eligible` is `true`), so a caller can self-diagnose a stuck reroll without re-deriving the rule by hand. See below for the token list and the report-mode example.                                                                                                                  |
 | `count`             | Trusted `advisory-reroll:` marker count matching the current HEAD (resets on a new push, since a new HEAD's markers start over). `advisory-reroll:` is a deliberate restrict-only exception to the edited-comment rejection elsewhere in this issue (kurone-kito/idd-skill#3249): an edited marker still counts, since ignoring an edit would lower the count and could wrongly lift an exhausted budget. |
 | `cap`               | Configured bounded budget, `advisoryWait.sameHeadRerollCap` (default 2, deliberately conservative but > 1: same-SHA re-review is not a guaranteed one-shot off-ramp).                                                                                                                                                                                                                                     |
@@ -9969,8 +9975,9 @@ gate pass on anything but the primary bot's own real signal.
 | `inFlight`          | `true` while a reroll marker exists, no primary-bot review has been submitted after it yet, **and** the configured `advisoryWait.pendingWindow` has not yet elapsed since it was posted. Recomputed fresh from GitHub state on every call (never in-session memory), so a crash mid-poll can never cause a duplicate reroll request.                                                                      |
 | `requestable`       | `eligible && !exhausted && !inFlight` -- the exact instant it is safe to request a fresh same-HEAD reroll.                                                                                                                                                                                                                                                                                                |
 
-In the `eligible` row, a thread that holds a pending decision counts as
-resolved only when a trusted account resolved it (kurone-kito/idd-skill#5546).
+In the `eligible` row, Clause 2 counts a thread that holds a pending decision
+as resolved only when a trusted account resolved it
+(kurone-kito/idd-skill#5546).
 
 **`ineligibleReasons` tokens (`#1719`)**: one entry per failing term, in
 the same order the `eligible` conjunction is written in
