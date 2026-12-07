@@ -1785,13 +1785,19 @@ function inspectWithContext(
         );
         if (matches.length > 1) {
           const commits = new Set(matches.map((set) => set.commit));
+          if (version !== null && commits.size > 1) {
+            return baseReport(ctx, receipt.status, {
+              source: 'repository-local',
+              verdict: 'distinct-builds',
+              packageVersion: version,
+              compatibility: 'unknown',
+              recovery: 'reselect',
+            });
+          }
           return baseReport(ctx, receipt.status, {
             cause: { code: 'ambiguous-match' },
             source: 'repository-local',
-            verdict:
-              version !== null && commits.size > 1
-                ? 'distinct-builds'
-                : 'not-verified-usable',
+            verdict: 'not-verified-usable',
             packageVersion: version,
             compatibility: 'unknown',
             recovery: 'reselect',

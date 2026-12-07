@@ -3414,3 +3414,21 @@ test('a ready-route verdict carries no cause', () => {
   assert.equal(boundReport.verdict, 'session-bound');
   assert.equal(boundReport.cause, undefined);
 });
+
+test('same-version commits on a repository-local route stay distinct without a cause', () => {
+  const fixture = makeFixture();
+  fixture.addPreparedSet(COMMIT_A, 'same');
+  fixture.addPreparedSet(COMMIT_B, 'same');
+  fixture.installCurrent(COMMIT_A, '1.0.0', 'same');
+  const core = join(
+    fixture.repo,
+    '.github/instructions/idd-overview-core.instructions.md',
+  );
+  fs.mkdirSync(dirname(core), { recursive: true });
+  fs.writeFileSync(core, 'x\n');
+  const report = inspectDistributionSelection(fixture.options());
+  assert.equal(report.verdict, 'distinct-builds');
+  assert.equal(report.packageVersion, '1.0.0');
+  assert.equal(report.selected, null);
+  assert.equal(report.cause, undefined);
+});
