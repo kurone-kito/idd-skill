@@ -46,9 +46,15 @@ the rule does not apply to it.
 Run the installer with `node scripts/idd-onboard.mjs` from a checkout of
 `kurone-kito/idd-skill`. The package `@kurone-kito/idd-skill` is private in this
 checkout, so this page does not assume a registry install. After a successful
-install the installer prints `npm install -g` and `pnpm add -g` commands for the
-package version. It never runs them itself. Use them only when that version is
-published.
+install the installer prints `npm install -g` and `pnpm add -g` commands that
+name the commit archive below. It never runs them itself. Replace `<commit>`
+with the full 40-character commit of the reviewed checkout, which is the
+`sourceCommit` that `--distribution prepare` reports.
+
+```text
+npm install -g https://codeload.github.com/kurone-kito/idd-skill/tar.gz/<commit>
+pnpm add -g https://codeload.github.com/kurone-kito/idd-skill/tar.gz/<commit>
+```
 
 ```sh
 node scripts/idd-onboard.mjs --install-user-global [--harness <list>] [--dry-run]
@@ -74,6 +80,14 @@ refusal or a failure goes to stderr as `idd-onboard: refuse: ...` or
 `idd-onboard: fail: ...`, and names the path or variable it stopped at. An
 invalid `HOME` or data root can fail before any path exists. The message then
 names the unresolved root or variable instead.
+
+A file or `current` link that install keeps without recording it is shown with
+`(not recorded)` in its plan line. A version directory has no plan line, so it
+appears only in the list after the plan. Each listed path names the selection
+routes it blocks. The recovery is to move the skill directory that holds each
+named `SKILL.md`, or the named version directory, aside (rename it; do not
+delete it), remove a `current` link that the receipt does not list or that
+points at a moved directory, and rerun `--install-user-global`.
 
 Exit codes: 0 means done, or planned with `--dry-run`. 1 means the run refused
 before writing anything, or failed after a clean plan. 2 means a usage error.
@@ -605,8 +619,16 @@ PowerShell. Those
 executables are deployed by the host setup; `--install-user-global` installs
 the payload and does not copy CLI helpers or write to `~/.local/bin`. The
 onboarding output prints separate `npm install -g` and `pnpm add -g` commands
-for installing the package CLI. From a checkout of this repository, run `node
-scripts/idd-activation.mjs [--cwd <path>]`.
+for installing the package CLI from its commit archive, with `<commit>` as the
+reviewed checkout's full commit:
+
+```text
+npm install -g https://codeload.github.com/kurone-kito/idd-skill/tar.gz/<commit>
+pnpm add -g https://codeload.github.com/kurone-kito/idd-skill/tar.gz/<commit>
+```
+
+From a checkout of this repository, run `node scripts/idd-activation.mjs
+[--cwd <path>]`.
 
 The gate checks these rules in order and stops at the first match:
 

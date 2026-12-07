@@ -129,6 +129,7 @@ import {
 import type {
   PrepareDistributionOptions,
   PreparedDistributionResult,
+  UnrecordedPath,
 } from './user-global-install.mts';
 import {
   installPayload,
@@ -7180,10 +7181,54 @@ function formatUserGlobalLine(line: string): string {
     : `${status}${rest}`;
 }
 
-/** The two user-level install commands a successful install prints. */
-function userGlobalInstallCommands(version: string): string[] {
-  const spec = `@kurone-kito/idd-skill@${version}`;
-  return [`npm install -g ${spec}`, `pnpm add -g ${spec}`];
+/**
+ * The two user-level install commands a successful install prints. The
+ * package is not published to a registry (issue #5551), so both name the
+ * commit archive. `<commit>` stays a placeholder: the installer does not know
+ * the commit, and printing it would need a child process.
+ */
+const USER_GLOBAL_ARCHIVE_SPEC =
+  'https://codeload.github.com/kurone-kito/idd-skill/tar.gz/<commit>';
+
+function userGlobalInstallCommands(): string[] {
+  return [
+    `npm install -g ${USER_GLOBAL_ARCHIVE_SPEC}`,
+    `pnpm add -g ${USER_GLOBAL_ARCHIVE_SPEC}`,
+  ];
+}
+
+/** Each role, with the selection routes its path blocks (see the issue). */
+const UNRECORDED_ROLE_LABEL: Record<UnrecordedPath['role'], string> = {
+  'payload-file':
+    'payload file in the version directory; blocks the unpinned and outside-Git routes',
+  'skill-file': 'global SKILL.md; blocks the unpinned and outside-Git routes',
+  'version-directory':
+    'version directory; blocks the unpinned and outside-Git routes, and bind',
+  'current-link':
+    'current link; blocks the unpinned and outside-Git routes, and bind',
+};
+
+/**
+ * Name each path that install kept without recording it, with the selection
+ * routes it blocks and the move-aside recovery. It starts after a blank line,
+ * so the plan lines above it still read as one status line per path.
+ */
+function writeUnrecordedKept(paths: readonly UnrecordedPath[]): void {
+  if (paths.length === 0) {
+    return;
+  }
+  const rows = paths.map(
+    (item) => `  ${item.path} (${UNRECORDED_ROLE_LABEL[item.role]})`,
+  );
+  process.stdout.write(
+    [
+      '',
+      'Kept but not recorded in the receipt. Each path below blocks distribution selection on the routes named after it:',
+      ...rows,
+      'Recovery: move the skill directory that holds each named SKILL.md, or the named version directory, aside (rename it; do not delete it). Remove a current link that the receipt does not list, or that points at a moved directory. Then rerun --install-user-global.',
+      '',
+    ].join('\n'),
+  );
 }
 
 /** Report a refusal (nothing written) or a failure (after the plan passed). */
@@ -7260,7 +7305,7 @@ function runUserGlobalCli(args: ParsedArgs): HelperCliResult {
     args.harness === undefined
       ? [...ENTRY_HARNESSES]
       : parseHarnessSelection(args.harness);
-  let plan: { lines: string[] };
+  let plan: { lines: string[]; unrecordedKept?: readonly UnrecordedPath[] };
   try {
     plan = install ? planInstall({ harnesses }) : planUninstall();
   } catch (error) {
@@ -7268,18 +7313,20 @@ function runUserGlobalCli(args: ParsedArgs): HelperCliResult {
   }
   if (args.dryRun) {
     writeUserGlobalLines(plan.lines);
+    writeUnrecordedKept(plan.unrecordedKept ?? []);
     return 0;
   }
   try {
     if (install) {
       const result = installPayload({ harnesses });
       writeUserGlobalLines(result.lines);
+      writeUnrecordedKept(result.unrecordedKept);
       process.stdout.write(
-        `\nThis command does not install the helper commands. Run one yourself:\n${userGlobalInstallCommands(
-          result.version,
-        )
+        `\nThis command does not install the helper commands. Run one yourself:\n${userGlobalInstallCommands()
           .map((command) => `  ${command}`)
-          .join('\n')}\n`,
+          .join(
+            '\n',
+          )}\nThe package is not published to a registry. <commit> is the full 40-character commit of the reviewed checkout (the sourceCommit that --distribution prepare reports).\n`,
       );
     } else {
       writeUserGlobalLines(uninstallPayload().lines);
@@ -8788,7 +8835,10 @@ failure goes to stderr as "idd-onboard: refuse: ..." or "idd-onboard:
 fail: ..." and names the path (or variable) it stopped at. After a
 successful install the two
 user-level commands that put the helpers on PATH are printed (npm install
--g and pnpm add -g, at the package version); this CLI never runs them.
+-g and pnpm add -g, each naming the commit archive, since the package is not
+published); this CLI never runs them. A path install kept without recording
+it, such as an unlisted skill copy, version directory, or current link, is
+named after the plan with its move-aside recovery.
 These modes take no --target, --source, --profile, --hold, --force,
 --apply, or --allow-root, and are exclusive with the other stages; any
 such flag is a usage error (exit 2) and nothing is written.
