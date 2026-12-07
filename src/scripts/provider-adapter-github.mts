@@ -2735,6 +2735,12 @@ interface RawThreadCommentNode {
 interface RawThreadNode {
   id: string;
   isResolved: boolean | null;
+  /** The login of the thread's `resolvedBy` user, `null` when GitHub reports
+   * none or the login is not a non-empty string. Every caller of
+   * {@link fetchReviewThreadsGeneric} fetches it, but only
+   * `listChangeRequestReviewThreadsWithComments` and
+   * `listChangeRequestReviewThreadsWithAuthorType` return it. */
+  resolvedByLogin: string | null;
   path: string | null;
   comments: RawThreadCommentNode[];
 }
@@ -2777,6 +2783,7 @@ function fetchReviewThreadsGeneric(
         nodes {
           id
           isResolved
+          resolvedBy { login }
           path
           comments(first:100) {
             nodes { ${commentFieldsFragment} }
@@ -2869,6 +2876,7 @@ function fetchReviewThreadsGeneric(
               nodes?: {
                 id?: unknown;
                 isResolved?: unknown;
+                resolvedBy?: { login?: unknown } | null;
                 path?: unknown;
                 comments?: {
                   nodes?: RawThreadCommentNode[];
@@ -2888,6 +2896,11 @@ function fetchReviewThreadsGeneric(
         id: threadId,
         isResolved:
           typeof node.isResolved === 'boolean' ? node.isResolved : null,
+        resolvedByLogin:
+          typeof node.resolvedBy?.login === 'string' &&
+          node.resolvedBy.login !== ''
+            ? node.resolvedBy.login
+            : null,
         path: node.path == null ? null : String(node.path),
         comments: walkThreadComments(
           threadId,
@@ -4879,6 +4892,7 @@ export function createGithubProviderAdapter(
       return nodes.map((node) => ({
         id: node.id,
         isResolved: node.isResolved,
+        resolvedByLogin: node.resolvedByLogin,
         comments: node.comments.map((comment) => ({
           id: comment.id == null ? undefined : String(comment.id),
           body: String(comment.body ?? ''),
@@ -5537,6 +5551,7 @@ export function createGithubProviderAdapter(
       return nodes.map((node) => ({
         id: node.id,
         isResolved: node.isResolved,
+        resolvedByLogin: node.resolvedByLogin,
         comments: node.comments.map((comment) => ({
           id: comment.id == null ? undefined : String(comment.id),
           body: String(comment.body ?? ''),

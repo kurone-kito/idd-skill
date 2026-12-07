@@ -172,7 +172,8 @@ test('normalizeThread maps a ProviderPort review-thread node, including nested c
   assert.deepEqual(
     normalizeThread({
       id: 'RT_1',
-      isResolved: false,
+      isResolved: true,
+      resolvedByLogin: 'reviewer-user',
       comments: [
         {
           id: 'PRRC_1',
@@ -187,7 +188,8 @@ test('normalizeThread maps a ProviderPort review-thread node, including nested c
     }),
     {
       id: 'RT_1',
-      isResolved: false,
+      isResolved: true,
+      resolvedBy: { login: 'reviewer-user' },
       updatedAt: '',
       comments: {
         pageInfo: { hasNextPage: false },
@@ -205,6 +207,20 @@ test('normalizeThread maps a ProviderPort review-thread node, including nested c
       },
     },
   );
+});
+
+test('normalizeThread maps resolvedByLogin to resolvedBy, null when no resolver is known', () => {
+  const resolvedByOf = (resolvedByLogin?: string | null) =>
+    normalizeThread({
+      id: 'RT_2',
+      isResolved: true,
+      comments: [],
+      ...(resolvedByLogin === undefined ? {} : { resolvedByLogin }),
+    }).resolvedBy;
+  assert.deepEqual(resolvedByOf('reviewer-user'), { login: 'reviewer-user' });
+  assert.equal(resolvedByOf(null), null);
+  assert.equal(resolvedByOf(undefined), null);
+  assert.equal(resolvedByOf(''), null);
 });
 
 // ---------------------------------------------------------------------------
