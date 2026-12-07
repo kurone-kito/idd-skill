@@ -8517,8 +8517,8 @@ function printHelp(): void {
        node scripts/idd-onboard.mjs --hear --apply --answers <file> --target <dir>
        node scripts/idd-onboard.mjs --hear --target <dir>   (interactive TTY wizard)
        node scripts/idd-onboard.mjs --record-policy --transcript <file> --target <dir> [--issue-mediated] [--apply] [--write-policy-doc <path>] [--force]
-       node scripts/idd-onboard.mjs --distribution [inspect|prepare|bind] --session-id <id> [--target <repo>]
-       node scripts/idd-onboard.mjs --distribution prepare --session-id <id> --source <checkout> [--source-commit <sha>] [--helper-argv-json <json-array>]
+       node scripts/idd-onboard.mjs --distribution [inspect|prepare|bind] --session-id <id> [--target <repo>] [--allow-root <dir>]
+       node scripts/idd-onboard.mjs --distribution prepare --session-id <id> --source <checkout> [--allow-root <dir>] [--source-commit <sha>] [--helper-argv-json <json-array>]
        node scripts/idd-onboard.mjs --install-user-global [--harness <list>] [--dry-run]
        node scripts/idd-onboard.mjs --uninstall [--dry-run]
 
@@ -8531,7 +8531,9 @@ persist a verified selection. Every operation requires a stable, caller-supplied
 --session-id; this command never mints one. Preparation verifies the checkout
 commit and generated manifest, preserves the repository pin, and does not bind.
 --helper-argv-json is parsed as JSON data and is never passed through a shell.
-Bare idd-onboard remains a usage error.
+--source and --target must sit inside the working directory or a root named by
+--allow-root <dir> (repeat it for more than one root); a path elsewhere is
+refused. Bare idd-onboard remains a usage error.
 
 Exit codes: 0 for a valid inspection or verified preparation/binding; 1 for a
 refused/partial/failed operation; 2 for invalid flags or configuration.

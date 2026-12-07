@@ -3414,6 +3414,43 @@ test('bin/idd-onboard.mjs --help lists --profile values sourced from PROFILE_NAM
   }
 });
 
+test('bin/idd-onboard.mjs --help names --allow-root for distribution prepare', () => {
+  const help = execFileSync(process.execPath, [BIN_PATH, '--help'], {
+    encoding: 'utf8',
+  });
+  const lines = help.split('\n').map((line) => line.trim());
+  assert.ok(
+    lines.some(
+      (line) =>
+        line.startsWith(
+          'node scripts/idd-onboard.mjs --distribution prepare',
+        ) && line.includes('[--allow-root <dir>]'),
+    ),
+    '--help prepare usage line is missing [--allow-root <dir>]',
+  );
+  assert.ok(
+    lines.some(
+      (line) =>
+        line.includes('--distribution [inspect|prepare|bind]') &&
+        line.includes('[--allow-root <dir>]'),
+    ),
+    '--help general --distribution usage line is missing [--allow-root <dir>]',
+  );
+  const start = help.indexOf('--distribution (issue #4705):');
+  const end = help.indexOf('--substitute (wave 1):');
+  assert.ok(start !== -1, '--help is missing the --distribution paragraph');
+  assert.ok(end > start, '--help is missing the --substitute paragraph');
+  const paragraph = help.slice(start, end);
+  assert.ok(
+    paragraph.includes('--target'),
+    '--distribution paragraph does not name --target',
+  );
+  assert.ok(
+    paragraph.includes('--allow-root <dir>'),
+    '--distribution paragraph does not name --allow-root <dir>',
+  );
+});
+
 test('bin/idd-onboard.mjs --help documents --hold', () => {
   const help = execFileSync(process.execPath, [BIN_PATH, '--help'], {
     encoding: 'utf8',
