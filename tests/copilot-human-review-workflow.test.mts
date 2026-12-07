@@ -258,6 +258,7 @@ function runStep(
             PR_NODE_ID: NODE_ID,
             BOT_REST_LOGIN,
             BOT_REST_LOGIN_BARE,
+            BOT_ALIAS_LOGIN: 'copilot',
             ...extraEnv,
           },
         },
@@ -694,4 +695,71 @@ test('the rung 3 mutation uses union true for the user branch', () => {
   const query = call.join(' ');
   assert.ok(query.includes('userIds'));
   assert.ok(query.includes('union:true'));
+});
+
+// --- Review regressions (Copilot threads on the first head) ------------------
+
+test('a registration on an earlier head is not accepted once the live head has moved', () => {
+  const result = runStep(
+    CHECK_BODY,
+    baseScenario({
+      timelines: [[committed(HEAD_SHA), requested(9)]],
+      pulls: [
+        pull({
+          head: {
+            ref: 'feature/readme',
+            sha: NEW_SHA,
+            repo: { full_name: OWNER_REPO },
+          },
+        }),
+      ],
+    }),
+  );
+  assert.equal(result.status, 1);
+  assert.ok(
+    !result.stdout.includes('registered:'),
+    'no registration is reported',
+  );
+  assert.ok(
+    result.stdout.includes(
+      'fail: PR head or state changed during the run; no further mutation',
+    ),
+  );
+  assert.equal(mutations(result).length, 0);
+});
+
+test('a pull request that becomes a draft during the run gets no further mutation', () => {
+  const result = runStep(
+    CHECK_BODY,
+    baseScenario({ pulls: [pull(), pull({ draft: true })] }),
+  );
+  assert.equal(result.status, 1);
+  assert.ok(
+    result.stdout.includes(
+      'fail: PR became a draft during the run; no further mutation',
+    ),
+  );
+  assert.equal(countCalls(result, isAdd), 0);
+});
+
+test('the bare copilot login counts as a registration', () => {
+  const result = runStep(
+    CHECK_BODY,
+    baseScenario({
+      timelines: [[committed(HEAD_SHA), requested(9, 'copilot')]],
+    }),
+  );
+  assert.equal(result.status, 0);
+  assert.ok(result.stdout.includes('registered: review_requested event 9'));
+});
+
+test('the bare copilot login on a pending request is removed as stale', () => {
+  const result = runStep(
+    CHECK_BODY,
+    baseScenario({
+      timelines: [[requested(5, 'copilot'), committed(HEAD_SHA)]],
+      graphql: [pendingGraphql('copilot')],
+    }),
+  );
+  assert.equal(countCalls(result, isRemove), 1);
 });

@@ -23,6 +23,7 @@ jobs:
       PR_NUMBER: ${{ github.event.pull_request.number || github.event.inputs.pr_number }}
       BOT_REST_LOGIN: "copilot-pull-request-reviewer[bot]"
       BOT_REST_LOGIN_BARE: "copilot-pull-request-reviewer"
+      BOT_ALIAS_LOGIN: "copilot"
     steps:
       - id: decide
         name: Decide whether a request is needed
@@ -98,8 +99,13 @@ jobs:
             fi
             sha="$(jq -r '.head.sha // ""' <<<"$json")"
             state="$(jq -r '.state // ""' <<<"$json")"
+            draft="$(jq -r '.draft // false' <<<"$json")"
             if [ "$sha" != "$PR_HEAD_SHA" ] || [ "$state" != "open" ]; then
               log "fail: PR head or state changed during the run; no further mutation"
+              exit 1
+            fi
+            if [ "$draft" = "true" ]; then
+              log "fail: PR became a draft during the run; no further mutation"
               exit 1
             fi
           }
@@ -123,7 +129,7 @@ jobs:
           }
           # "<index> <id>" of the newest Copilot review_requested event, or empty.
           copilot_event() {
-            jq -r --arg bot "$BOT_REST_LOGIN" --arg bare "$BOT_REST_LOGIN_BARE" 'to_entries | map(select(.value.event == "review_requested" and ((.value.requested_reviewer.login // "") == $bot or (.value.requested_reviewer.login // "") == $bare))) | last | if . == null then empty else "\(.key) \(.value.id)" end' <<<"$1"
+            jq -r --arg bot "$BOT_REST_LOGIN" --arg bare "$BOT_REST_LOGIN_BARE" --arg alias "$BOT_ALIAS_LOGIN" 'to_entries | map(select(.value.event == "review_requested" and ((.value.requested_reviewer.login // "") == $bot or (.value.requested_reviewer.login // "") == $bare or (.value.requested_reviewer.login // "") == $alias))) | last | if . == null then empty else "\(.key) \(.value.id)" end' <<<"$1"
           }
           # Part (b) also reads pending requests through GraphQL, which
           # reports whether a Copilot node is still requested.
@@ -136,7 +142,7 @@ jobs:
             if [ "$pages" != "false" ]; then
               log "fail: state unreadable"; exit 1
             fi
-            count="$(jq -r --arg bot "$BOT_REST_LOGIN" --arg bare "$BOT_REST_LOGIN_BARE" '[.data.repository.pullRequest.reviewRequests.nodes[] | select(.requestedReviewer.login == $bot or .requestedReviewer.login == $bare)] | length' <<<"$json")" || count="error"
+            count="$(jq -r --arg bot "$BOT_REST_LOGIN" --arg bare "$BOT_REST_LOGIN_BARE" --arg alias "$BOT_ALIAS_LOGIN" '[.data.repository.pullRequest.reviewRequests.nodes[] | select(.requestedReviewer.login == $bot or .requestedReviewer.login == $bare or .requestedReviewer.login == $alias)] | length' <<<"$json")" || count="error"
             if [ "$count" = "error" ]; then
               log "fail: state unreadable"; exit 1
             fi
@@ -159,6 +165,7 @@ jobs:
           fi
           ce="$(copilot_event "$TL")"
           if [ -n "$ce" ] && [ "${ce%% *}" -gt "$h" ]; then
+            live_guard
             log "registered: review_requested event ${ce#* } after head index ${h}; no request made"
             exit 0
           fi
@@ -199,6 +206,7 @@ jobs:
             idx="${ce_now%% *}"
             id="${ce_now#* }"
             if [ "$id" != "$event_before" ] && [ "$idx" -gt "$hh" ]; then
+              live_guard
               log "proof: review_requested event ${id} index ${idx} after head index ${hh} (rung ${1}, attempt ${2}/3)"
               return 0
             fi
