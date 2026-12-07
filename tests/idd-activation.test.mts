@@ -1815,3 +1815,13 @@ test('#5497 4l: a skill tree equal to the default branch keeps the mismatch outp
     OPT_IN_MISMATCH,
   );
 });
+
+// #5550: the cause belongs to `inspect`. Activation embeds the routing report
+// without it, so a refused routing result keeps today's activation output.
+test('#5550 activation omits the cause from the report it embeds', () => {
+  for (const receipt of ['conflict', 'legacy'] as const) {
+    const output = JSON.stringify(optInScenario({ receipt }));
+    assert.match(output, /"report"/, `${receipt}: no embedded report`);
+    assert.doesNotMatch(output, /"cause"/, `${receipt}: cause leaked`);
+  }
+});
