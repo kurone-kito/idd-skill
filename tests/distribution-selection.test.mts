@@ -25,6 +25,7 @@ import {
   readReceipt,
   writeReceipt,
 } from '../src/scripts/user-global-receipt.mts';
+import { validate } from '../src/scripts/validate-schemas.mts';
 import type { NoFollowDeps } from '../src/scripts/windows-nofollow.mts';
 
 /**
@@ -3234,6 +3235,22 @@ const CAUSE_CASES: readonly CauseCase[] = [
     },
   },
   {
+    code: 'current-not-receipt-owned',
+    verdict: 'migration-required',
+    recovery: 'migrate',
+    paths: ['current'],
+    setup: (fixture) => {
+      fixture.addPreparedSet(COMMIT_A, 'one');
+      fixture.installCurrent(COMMIT_A, '1.0.0', 'one');
+      const current = join(fixture.dataRoot, 'current');
+      const outside = join(fixture.root, 'outside-current');
+      fs.mkdirSync(outside, { recursive: true });
+      fs.rmSync(current, { force: true });
+      fs.symlinkSync(outside, current, 'dir');
+      dropReceiptEntries(fixture, (path) => path === current);
+    },
+  },
+  {
     code: 'unowned-skill-copy',
     verdict: 'migration-required',
     recovery: 'migrate',
@@ -3381,6 +3398,7 @@ test('the cause names the check behind each refused verdict', () => {
     assert.equal(report.verdict, testCase.verdict, `${label}: verdict`);
     assert.equal(report.recovery, testCase.recovery, `${label}: recovery`);
     assert.equal(report.cause?.code, testCase.code, `${label}: cause.code`);
+    assert.deepEqual(validate(report, schema), [], `${label}: schema`);
     assert.deepEqual(report.cause?.paths, testCase.paths, `${label}: paths`);
     for (const path of report.cause?.paths ?? []) {
       assert.equal(pathPattern.test(path), true, `${label}: path ${path}`);
