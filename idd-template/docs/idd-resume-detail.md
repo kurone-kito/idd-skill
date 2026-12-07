@@ -915,6 +915,49 @@ and the next action below. The codes for steps 4 to 6 are in
 | `watermark-unauthenticated` | Hold. The review watermark for this claim cannot be authenticated. Rerun F4 step 2 after the review snapshot is recorded again.                                                                                                                                                                                                                                                                                                                                                  |
 | `claim-activation-unknown`  | Hold. The activation time of this claim cannot be read. The operator checks the claim record on the issue.                                                                                                                                                                                                                                                                                                                                                                       |
 
+## Pull requests Resume relates to an issue
+
+Resume relates an open pull request to an issue only in the ways below. A pull
+request that names the issue in any other way reads as no pull request, so
+Resume can route to a `no-pr-*` reason even while that pull request is open.
+
+1. Closing keyword (`findIssueRelatedOpenPrs` in `resume-route-selection`). The
+   pull request body relates to the issue when it contains a closing keyword
+   followed by a reference to this repository's issue. The keywords are the
+   ones matched by `CLOSING_KEYWORD_PATTERN`: `close`, `closes`, `closed`,
+   `fix`, `fixes`, `fixed`, `resolve`, `resolves`, and `resolved`, in any
+   letter case, with an optional colon, then whitespace, then `#N` or
+   `owner/repo#N`. Whitespace is required, so `Closes:#N` is not matched. Text
+   in block quotes and code is ignored, and the title and commit messages are
+   not read. Issue `#3763` chose this rule. The keyword list is fixed in the
+   code, so no config key or extension point changes it.
+2. A `Refs` line does not relate the pull request. `Refs #N`, `Part of #N`, and
+   a bare mention read as no relation, and `Refs: #N`, with a colon, is never
+   matched by either matcher. An adopter reported this on 2026-12-03 for pull
+   requests that carried `Refs #N` lines and expected Resume to see them.
+3. Provisional-source route (`findProvisionalSourceOpenPrs`, issue `#4534`). A
+   pull request that must stay related without closing the issue relates only
+   when all three hold. First, its body names the issue with `Ref` or `Refs` in
+   any letter case, then whitespace (no colon), then `#N` or a same-repository
+   `owner/repo#N`, outside quotes and code. Second, every provisional decision
+   record marker on the issue is trusted and unedited, and at least one exists.
+   Third, the head ref starts with `issue/<N>-`. The matcher reads only those
+   recorded markers, never `dangerouslyAutoDecide`.
+4. Claim A5(d) (`a5d-open-pr`, in `idd-helper-scripts.md`). It uses the
+   closing-keyword matcher and GitHub's linked pull request data
+   (`fetchOpenLinkedPrReferences`), which covers closing references and links
+   added in the Development sidebar. A `Refs` line is not a reference there
+   either.
+5. Resume Step 1 (`resume-claim-routing`) reads the same linked pull request
+   data, through `readOpenLinkedPrs` for the released-claim inheritance check and
+   through `resolveResumeLinkedPrState` for the forced-handoff check. A
+   `Refs`-only pull request is invisible there too, so the inheritance check can
+   pass while such a pull request is open. This follows from the code, not from
+   a run (preventive; no observed incident yet).
+6. For a pull request that must not close its claimed issue, see "A pull request
+   that must not close its claimed issue" under "E/F edge cases from field
+   reports" in `idd-workflow.md`.
+
 ## §W1 — PR exists (1 match), no worktree
 
 Run `git fetch origin` from the primary worktree (this is a
