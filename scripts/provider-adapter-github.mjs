@@ -2292,6 +2292,7 @@ function fetchReviewThreadsGeneric(
         nodes {
           id
           isResolved
+          resolvedBy { login }
           path
           comments(first:100) {
             nodes { ${commentFieldsFragment} }
@@ -2371,6 +2372,11 @@ function fetchReviewThreadsGeneric(
         id: threadId,
         isResolved:
           typeof node.isResolved === 'boolean' ? node.isResolved : null,
+        resolvedByLogin:
+          typeof node.resolvedBy?.login === 'string' &&
+          node.resolvedBy.login !== ''
+            ? node.resolvedBy.login
+            : null,
         path: node.path == null ? null : String(node.path),
         comments: walkThreadComments(
           threadId,
@@ -4008,6 +4014,7 @@ export function createGithubProviderAdapter(owner, repo, deps = DEFAULT_DEPS) {
       return nodes.map((node) => ({
         id: node.id,
         isResolved: node.isResolved,
+        resolvedByLogin: node.resolvedByLogin,
         comments: node.comments.map((comment) => ({
           id: comment.id == null ? undefined : String(comment.id),
           body: String(comment.body ?? ''),
@@ -4505,6 +4512,7 @@ export function createGithubProviderAdapter(owner, repo, deps = DEFAULT_DEPS) {
       return nodes.map((node) => ({
         id: node.id,
         isResolved: node.isResolved,
+        resolvedByLogin: node.resolvedByLogin,
         comments: node.comments.map((comment) => ({
           id: comment.id == null ? undefined : String(comment.id),
           body: String(comment.body ?? ''),

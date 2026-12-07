@@ -318,6 +318,7 @@ test('listChangeRequestReviewThreadsWithComments: GitHub and fake adapters agree
                     {
                       id: 'RT_resolved',
                       isResolved: true,
+                      resolvedBy: { login: 'Copilot' },
                       path: 'src/x.mts',
                       comments: {
                         nodes: [
@@ -337,6 +338,7 @@ test('listChangeRequestReviewThreadsWithComments: GitHub and fake adapters agree
                     {
                       id: 'RT_open',
                       isResolved: false,
+                      resolvedBy: null,
                       path: 'src/y.mts',
                       comments: {
                         nodes: [
@@ -370,6 +372,7 @@ test('listChangeRequestReviewThreadsWithComments: GitHub and fake adapters agree
         {
           id: 'RT_resolved',
           isResolved: true,
+          resolvedByLogin: 'Copilot',
           comments: [
             {
               id: 'PRRC_resolved',
@@ -385,6 +388,7 @@ test('listChangeRequestReviewThreadsWithComments: GitHub and fake adapters agree
         {
           id: 'RT_open',
           isResolved: false,
+          resolvedByLogin: null,
           comments: [
             {
               id: 'PRRC_open',

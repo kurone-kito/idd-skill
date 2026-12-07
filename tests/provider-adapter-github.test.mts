@@ -3088,6 +3088,7 @@ test('listChangeRequestReviewThreadsWithComments and listChangeRequestReviewThre
               {
                 id: 't1',
                 isResolved: true,
+                resolvedBy: { login: 'resolver-user' },
                 path: 'src/foo.mts',
                 comments: {
                   nodes: [
@@ -3134,6 +3135,7 @@ test('listChangeRequestReviewThreadsWithComments and listChangeRequestReviewThre
     {
       id: 't1',
       isResolved: true,
+      resolvedByLogin: 'resolver-user',
       comments: [
         {
           id: 'PRRC_1',
@@ -3167,6 +3169,85 @@ test('listChangeRequestReviewThreadsWithComments and listChangeRequestReviewThre
   assert.notEqual(capturedQueries[0], capturedQueries[1]);
   assert.match(capturedQueries[0], /pullRequestReview \{ id \}/);
   assert.doesNotMatch(capturedQueries[1], /pullRequestReview/);
+});
+
+test('review thread reads select resolvedBy and map its login', () => {
+  const capturedQueries: string[] = [];
+  const comment = (id: string) => ({
+    id,
+    body: 'body',
+    createdAt: '2026-01-01T00:00:00Z',
+    updatedAt: '2026-01-01T00:00:00Z',
+    author: { login: 'reviewer', __typename: 'User' },
+    pullRequestReview: { id: 'PRR_1' },
+    lastEditedAt: null,
+  });
+  const thread = (id: string, extra: Record<string, unknown>) => ({
+    id,
+    isResolved: true,
+    ...extra,
+    comments: {
+      nodes: [comment(`PRRC_${id}`)],
+      pageInfo: { hasNextPage: false, endCursor: null },
+    },
+  });
+  const singlePage = JSON.stringify({
+    data: {
+      repository: {
+        pullRequest: {
+          reviewThreads: {
+            nodes: [
+              thread('t-copilot', { resolvedBy: { login: 'Copilot' } }),
+              thread('t-null', { resolvedBy: null }),
+              // No `resolvedBy` key at all (an unresolved thread, or a payload
+              // that omits the field).
+              thread('t-absent', {}),
+              // A login that is not a non-empty string is no resolver.
+              thread('t-empty', { resolvedBy: { login: '' } }),
+              thread('t-number', { resolvedBy: { login: 42 } }),
+            ],
+            pageInfo: { hasNextPage: false, endCursor: null },
+          },
+        },
+      },
+    },
+  });
+  const port = createGithubProviderAdapter(
+    'o',
+    'r',
+    fakeDeps({
+      ghText: (args) => {
+        const queryArg = args.find((arg) =>
+          arg.startsWith('query=query($owner'),
+        );
+        if (queryArg) capturedQueries.push(queryArg);
+        return singlePage;
+      },
+    }),
+  );
+  const expectedLogins = [
+    ['t-copilot', 'Copilot'],
+    ['t-null', null],
+    ['t-absent', null],
+    ['t-empty', null],
+    ['t-number', null],
+  ];
+  assert.deepEqual(
+    port
+      .listChangeRequestReviewThreadsWithComments(7)
+      .map((node) => [node.id, node.resolvedByLogin]),
+    expectedLogins,
+  );
+  assert.deepEqual(
+    port
+      .listChangeRequestReviewThreadsWithAuthorType(7)
+      .map((node) => [node.id, node.resolvedByLogin]),
+    expectedLogins,
+  );
+  assert.equal(capturedQueries.length, 2);
+  for (const query of capturedQueries) {
+    assert.match(query, /resolvedBy \{ login \}/);
+  }
 });
 
 test('listBranchRules resolves not-found on a 404 and rethrows any other failure', () => {
@@ -4981,6 +5062,7 @@ test('listChangeRequestReviewThreadsWithAuthorType selects author.__typename, di
               {
                 id: 't1',
                 isResolved: false,
+                resolvedBy: null,
                 comments: {
                   nodes: [
                     {
@@ -5020,6 +5102,7 @@ test('listChangeRequestReviewThreadsWithAuthorType selects author.__typename, di
     {
       id: 't1',
       isResolved: false,
+      resolvedByLogin: null,
       comments: [
         {
           id: 'PRRC_1',

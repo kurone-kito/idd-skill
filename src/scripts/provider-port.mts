@@ -338,6 +338,12 @@ export interface ProviderReviewThreadComment {
 export interface ProviderReviewThreadWithComments {
   id: string;
   isResolved: boolean | null;
+  /** The login of GitHub's `PullRequestReviewThread.resolvedBy` (the actor
+   * that resolved the thread). `null`, or an absent field, means no resolver
+   * is known: the thread is unresolved, GitHub reports none, or its login is
+   * not a non-empty string. Optional so a fixture that predates the field,
+   * such as the in-memory fake adapter's, still compiles. */
+  resolvedByLogin?: string | null;
   comments: ProviderReviewThreadComment[];
 }
 
@@ -491,6 +497,8 @@ export interface ProviderReviewThreadCommentWithAuthorType {
 export interface ProviderReviewThreadWithAuthorType {
   id: string;
   isResolved: boolean | null;
+  /** See {@link ProviderReviewThreadWithComments.resolvedByLogin}. */
+  resolvedByLogin?: string | null;
   comments: ProviderReviewThreadCommentWithAuthorType[];
 }
 

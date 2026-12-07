@@ -3767,12 +3767,22 @@ export function normalizeReview(review: ReviewPayload) {
  * `lastEditedAt` (already returned by the port since #3246, but never
  * mapped into this shape until #3269) is what
  * `effectiveThreadCommentActivityAt` reads to tell a genuinely unedited
- * comment from an edited one at all.
+ * comment from an edited one at all. The thread's `resolvedByLogin`
+ * (#5545) becomes `resolvedBy: { login }`, the GraphQL shape the other
+ * fields already follow (`author: { login }`), and `resolvedBy: null` when
+ * no resolver is known (a `null` or absent `resolvedByLogin`, or one that
+ * is not a non-empty string). This only carries the value to the collector;
+ * no verdict reads it yet.
  */
 export function normalizeThread(thread: ProviderReviewThreadWithComments) {
+  const resolvedByLogin = thread.resolvedByLogin;
   return {
     id: thread.id,
     isResolved: Boolean(thread.isResolved),
+    resolvedBy:
+      typeof resolvedByLogin === 'string' && resolvedByLogin !== ''
+        ? { login: resolvedByLogin }
+        : null,
     updatedAt: '',
     comments: {
       pageInfo: { hasNextPage: false },
