@@ -3449,6 +3449,21 @@ test('bin/idd-onboard.mjs --help names --allow-root for distribution prepare', (
     paragraph.includes('--allow-root <dir>'),
     '--distribution paragraph does not name --allow-root <dir>',
   );
+  // The paragraph wraps across lines, so match the confinement rule on
+  // whitespace-normalized text.
+  const flat = paragraph.replace(/\s+/g, ' ');
+  assert.ok(
+    paragraph.includes('--source'),
+    '--distribution paragraph does not name --source',
+  );
+  assert.ok(
+    flat.includes('working directory'),
+    '--distribution paragraph does not name the working directory',
+  );
+  assert.ok(
+    flat.includes('a path elsewhere is refused'),
+    '--distribution paragraph does not state that a path elsewhere is refused',
+  );
 });
 
 test('bin/idd-onboard.mjs --help documents --hold', () => {
