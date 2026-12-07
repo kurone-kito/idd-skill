@@ -124,6 +124,19 @@ export interface UserGlobalResult {
  */
 export interface UserGlobalInstallResult extends UserGlobalResult {
   version: string;
+  /** Each path install kept without recording it (see UnrecordedPath). */
+  unrecordedKept: UnrecordedPath[];
+}
+
+/**
+ * A path that exists before the run and that the receipt does not list after
+ * it. Install keeps it unrecorded, and distribution selection needs each one
+ * receipt-owned, so the installer names it and never adopts it (#4243 Case 1;
+ * operator decision Q3). `role` says which selection check needs it.
+ */
+export interface UnrecordedPath {
+  path: string;
+  role: 'payload-file' | 'skill-file' | 'version-directory' | 'current-link';
 }
 
 /** Provenance attached to one immutable source tree. */
@@ -2873,6 +2886,7 @@ interface InstallPlan {
     | { action: 'keep'; versionDir: string };
   lines: string[];
   entrySteps: EntryStep[];
+  unrecordedKept: UnrecordedPath[];
 }
 
 /** A listed entry that passed the ownership and containment checks. */
@@ -3056,6 +3070,20 @@ function buildInstallPlan(
   const writes: Write[] = [];
   const lines: string[] = [];
   const refusals: string[] = [];
+  const unrecordedKept: UnrecordedPath[] = [];
+
+  // A version directory that exists before the run and that the receipt does
+  // not list. Install writes nothing there, so it is named, not recorded.
+  let versionDirPresent = false;
+  try {
+    versionDirPresent =
+      checkContainment(ctx.dataRoot, versionDir, fs).finalKind === 'directory';
+  } catch {
+    // A link above the version directory is refused by the target checks below.
+  }
+  if (versionDirPresent && !entries.has(versionDir)) {
+    unrecordedKept.push({ path: versionDir, role: 'version-directory' });
+  }
 
   // A listed path must sit under exactly one root with no link above it,
   // even when this run writes nothing there.
@@ -3111,7 +3139,16 @@ function buildInstallPlan(
           );
         }
         if (current === target.sha256) {
-          lines.push(`keep ${target.dest}`);
+          if (listed === undefined) {
+            // Kept, never recorded: the receipt does not list it before or after.
+            const role = target.dest.startsWith(`${versionDir}${sep}`)
+              ? 'payload-file'
+              : 'skill-file';
+            unrecordedKept.push({ path: target.dest, role });
+            lines.push(`keep ${target.dest} (not recorded)`);
+          } else {
+            lines.push(`keep ${target.dest}`);
+          }
         } else if (listed !== undefined) {
           // Refused here, before any write: replaceFileByRename would refuse a
           // second hard link only at apply time, after earlier writes.
@@ -3149,6 +3186,8 @@ function buildInstallPlan(
   );
 
   let current: InstallPlan['current'];
+  // True when the current link exists and the receipt does not list it.
+  let currentUnlisted = false;
   try {
     refuseStaleTemp(ctx.currentPath, fs);
     const walk = checkContainment(ctx.dataRoot, ctx.currentPath, fs);
@@ -3177,6 +3216,7 @@ function buildInstallPlan(
           `${ctx.currentPath} points at ${resolved}, but the receipt records ${recorded}; it was retargeted or its receipt write lagged, so refusing to replace it`,
         );
       }
+      currentUnlisted = listedCurrent === undefined;
       if (priorTarget === versionDir) {
         current = { action: 'keep', versionDir };
       } else {
@@ -3238,14 +3278,22 @@ function buildInstallPlan(
   }
 
   for (const dir of mkdirs) lines.push(`create ${dir.path}`);
+  // An unlisted link is kept or repointed without a receipt entry (#4243), so
+  // its line carries the same marker as an unlisted file.
+  const note = currentUnlisted ? ' (not recorded)' : '';
+  if (currentUnlisted) {
+    unrecordedKept.push({ path: ctx.currentPath, role: 'current-link' });
+  }
   if (current.action === 'create') {
     lines.push(`create link ${ctx.currentPath} -> ${versionDir}`);
   } else if (current.action === 'repoint') {
     lines.push(
-      `repoint ${ctx.currentPath} -> ${versionDir} (prior target ${current.priorTarget})`,
+      `repoint ${ctx.currentPath} -> ${versionDir}${note} (prior target ${current.priorTarget})`,
     );
   } else {
-    lines.push(`keep ${ctx.currentPath} (already points at ${versionDir})`);
+    lines.push(
+      `keep ${ctx.currentPath}${note} (already points at ${versionDir})`,
+    );
   }
   lines.push(...entryLines, ...pruned.lines);
   return {
@@ -3256,6 +3304,7 @@ function buildInstallPlan(
     current,
     lines,
     entrySteps,
+    unrecordedKept,
   };
 }
 
@@ -3792,6 +3841,7 @@ export function planInstall(
     lines: plan.lines,
     priorCurrentTarget: priorTargetOf(plan),
     version,
+    unrecordedKept: plan.unrecordedKept,
   };
 }
 
@@ -3802,7 +3852,11 @@ export function installPayload(
   const ctx = resolveContext(options);
   return withReceiptMutationLock(ctx, () => {
     const { plan, version } = contextAndPlan(ctx, options);
-    return { ...applyInstall(ctx, plan, version), version };
+    return {
+      ...applyInstall(ctx, plan, version),
+      version,
+      unrecordedKept: plan.unrecordedKept,
+    };
   });
 }
 
