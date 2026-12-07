@@ -3213,7 +3213,18 @@ function collectLowRiskTier(input) {
         [...graphqlLogins],
         input.primaryBotLogin,
       );
-      requestState = restPending || graphqlPending ? 'pending' : 'clear';
+      // The timeline signal of the first pending check is read again too.
+      const timeline = input.port.getWorkItemTimeline(input.prNumber);
+      const timelinePending =
+        computeCopilotPendingCoversHead(
+          timeline,
+          input.prHeadSha,
+          input.primaryBotLogin,
+        ) &&
+        findLastCopilotReviewCommit(input.reviews, input.primaryBotLogin) !==
+          input.prHeadSha;
+      requestState =
+        restPending || graphqlPending || timelinePending ? 'pending' : 'clear';
     }
   } catch {
     requestState = 'unknown';
