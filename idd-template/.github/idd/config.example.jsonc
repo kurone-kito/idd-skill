@@ -171,7 +171,9 @@
   //   // - "user-global": each operator installs the helper commands once,
   //   //   and repositories find them on PATH.
   //   "profile": "package-manager",
-  //   // The launcher for ephemeral-npx; the other profiles ignore it.
+  //   // The launcher for ephemeral-npx; the other profiles ignore it. The
+  //   // shipped CI workflows do not use it: they run npx under
+  //   // ephemeral-npx and user-global.
   //   // - "npx" (default): npx --yes --package <spec> <command>.
   //   // - "pnpm-dlx": pnpm dlx --package <spec> <command>.
   //   // - "auto": pnpm-dlx when the repository's pnpm is version 10 or
@@ -182,8 +184,9 @@
   //   // the main branch for emitted helper commands and the advisory
   //   // workflows; the post-merge cleanup workflow uses its own reviewed
   //   // commit instead under ephemeral-npx or user-global. The example is a
-  //   // placeholder: replace its last segment with a reviewed commit or
-  //   // release tag. Only letters, digits, and @:/_.+^#%- are allowed.
+  //   // placeholder: replace its last segment with a reviewed full
+  //   // 40-character commit, because distribution selection accepts only
+  //   // that form. Only letters, digits, and @:/_.+^#%- are allowed.
   //   "packageSpec": "https://codeload.github.com/kurone-kito/idd-skill/tar.gz/REPLACE_WITH_REVIEWED_COMMIT"
   // },
 

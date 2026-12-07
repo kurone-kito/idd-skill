@@ -3920,7 +3920,9 @@ Node.js helper path.
   assuming pnpm. `--package-spec` (or a configured
   `helperRuntime.packageSpec`, same as `ephemeral-npx` below) pins the
   emitted `devDependencies` entry and install command to a reviewed
-  tarball, mirror URL, or commit archive instead of the mutable default.
+  tarball, mirror URL, or commit archive instead of the mutable default; the
+  forms each consumer accepts are in
+  [Package spec forms by consumer](#package-spec-forms-by-consumer).
 - `vendored-node`: use the manifest's `managedFiles` list to copy the
   helper bundle into matching paths in the target repository, then run
   the emitted local `node scripts/...` commands. The profile output also
@@ -3937,7 +3939,10 @@ Node.js helper path.
   paragraph below) without copying helper files
   into the repository. The default helper package spec is an HTTPS
   archive URL, and `--package-spec` lets adopters pin a reviewed tarball
-  or mirror URL explicitly. Persist that same pin in
+  or mirror URL for the emitted helper commands; distribution selection
+  needs a commit instead (see
+  [Package spec forms by consumer](#package-spec-forms-by-consumer)).
+  Persist that same pin in
   `.github/idd/config.json` as the optional `helperRuntime.packageSpec`
   field so it is reflected consistently in every helper-emitted
   `ephemeral-npx` invocation string (including the manifest CLI's own
@@ -3970,6 +3975,8 @@ Node.js helper path.
   commit at or after the merge commit of kurone-kito/idd-skill#3829 on
   main, `bb9d7d7bca5cea2df863333102882491916a900a`, or the first release
   tag that contains it once one exists; no release tag contains it yet.
+  Distribution selection needs the commit rather than the tag (see
+  [Package spec forms by consumer](#package-spec-forms-by-consumer)).
   A ref that predates that commit still carries the `prepare` script, which
   pnpm can refuse for a git-hosted package. Before the fix, the commit-SHA
   form was refused by every pnpm version tried, and the `refs/heads/main`
@@ -4017,6 +4024,24 @@ Node.js helper path.
   `packageSpec` to the same reviewed build the operators install.
 - `instructions-only`: keep helper dependencies, helper files, and helper
   wrapper scripts out of the target repository entirely.
+
+### Package spec forms by consumer
+
+Four consumers read `helperRuntime.packageSpec`, and they accept different
+forms. Validation (the schema pattern, `inspectHelperRuntimeConfig`, and the
+`jq` check in the shipped CI workflows) accepts any shell-safe string. Emitted
+helper commands, and the shipped CI workflows under `ephemeral-npx` and
+`user-global`, pass the spec to the package manager unchanged, so they accept
+what that manager resolves; under `package-manager` the workflows run the
+installed helper and do not read the spec. Distribution selection accepts only
+a spec that ends in a full 40-character commit, in lowercase hexadecimal, after
+a `/` or `#`, such as
+`https://codeload.github.com/kurone-kito/idd-skill/tar.gz/<commit>`, and
+reports `not-verified-usable` with recovery `reselect` for any other form,
+whatever is prepared. A checkout that opts into
+`instructionsSource: repository-local` skips distribution selection, so that
+rule does not stop it. Observed in the adopter report dated 2026-12-02 (issue
+`#5554`): a tag-form spec passed validation and failed selection.
 
 ### Reviewed cleanup helper pin
 
