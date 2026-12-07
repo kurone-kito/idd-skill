@@ -77,6 +77,30 @@ import {
   normalizePolicyConfig,
   parseIsoDurationToMs,
 } from './policy-helpers.mjs';
+/**
+ * True when one collaborator-permission lookup shows an owner or maintainer:
+ * a found collaborator whose role is `admin` or `maintain`, or whose
+ * permission is `admin`. Anything else is false: a Write-only collaborator,
+ * a non-collaborator, a lookup error, or no lookup at all (fail closed).
+ *
+ * This is the `owners-and-maintainers-only` rule of the external-check waiver
+ * authority check (#3250), extracted so the Awaiting-thread resolver check
+ * ({@link isTrustedThreadResolver}) applies the same rule instead of a copy.
+ */
+export function isOwnerOrMaintainerAuthority(lookup) {
+  if (lookup?.outcome !== 'found') {
+    return false;
+  }
+  const roleName = String(lookup.roleName ?? '')
+    .trim()
+    .toLowerCase();
+  const permission = String(lookup.permission ?? '')
+    .trim()
+    .toLowerCase();
+  return (
+    roleName === 'admin' || roleName === 'maintain' || permission === 'admin'
+  );
+}
 export const LIVE_STATUS_DIGEST_MARKER = '<!-- idd-live-status: current -->';
 export const LIVE_STATUS_DIGEST_HISTORICAL_MARKER =
   '<!-- idd-live-status: historical -->';
@@ -1041,18 +1065,13 @@ export function summarizeExternalCheckWaivers(
       // Same rules `isAuthorizedForcedHandoffActor`
       // (`collaborator-permission.mts`) applies -- duplicated here (rather
       // than imported) so this pure façade file never pulls in that
-      // module's live GitHub adapter dependency.
+      // module's live GitHub adapter dependency. The owners-and-maintainers
+      // rule is the shared `isOwnerOrMaintainerAuthority`.
       const authorized =
         lookup?.outcome === 'found' &&
-        (effectiveAuthorityPolicy === 'all-write-permission-actors'
-          ? roleName === 'admin' ||
-            roleName === 'maintain' ||
-            roleName === 'write' ||
-            permission === 'admin' ||
-            permission === 'write'
-          : roleName === 'admin' ||
-            roleName === 'maintain' ||
-            permission === 'admin');
+        (isOwnerOrMaintainerAuthority(lookup) ||
+          (effectiveAuthorityPolicy === 'all-write-permission-actors' &&
+            (roleName === 'write' || permission === 'write')));
       if (!authorized) {
         insufficientAuthority.push({
           authorLogin,
@@ -4618,7 +4637,10 @@ export const PENDING_DECISION_THREAD_HINT =
   'and wait for the maintainer. After the decision, post a NEW marker-first ' +
   '"**Accepted**" or "**Rejected**" (or "**Rejection confirmed by ' +
   'maintainer**") reply and resolve the thread. Do not post "**Accepted**" ' +
-  'to clear it before the decision is made';
+  'to clear it before the decision is made. If the thread was resolved by ' +
+  'an account not confirmed as an IDD agent, a trusted marker login, or a ' +
+  'maintainer (a review bot, for one), it still blocks: reopen it (GraphQL ' +
+  '`unresolveReviewThread`) and keep the hold';
 // #1122 CodeRabbit summary-walkthrough auto-disposition classifiers.
 //
 // The CodeRabbit summary walkthrough is a regular comment whose body starts with
@@ -8216,6 +8238,19 @@ export function summarizeDispositionEvidenceForGate(
             : {}),
     };
   });
+  // Q1 (#5546): one memoized lookup per login for the whole call, so a PR
+  // with many Awaiting threads resolved by one account makes one permission
+  // read, and a thrown lookup reads as untrusted.
+  const lookupResolverAuthority = memoizeAuthorityLookup(
+    options.resolveResolverAuthority,
+  );
+  const isResolverTrusted = (thread) =>
+    isTrustedThreadResolver(thread, {
+      iddAgentLogins,
+      trustedMarkerLogins,
+      advisoryBotLogins,
+      resolveAuthority: lookupResolverAuthority,
+    });
   const missingThreads = (threads ?? [])
     .map((thread, index) => {
       const commentsInThread = thread.comments?.nodes ?? [];
@@ -8289,6 +8324,13 @@ export function summarizeDispositionEvidenceForGate(
       // settled out-of-band (or resolved by the reviewer) and must not block; a
       // resolved thread with external feedback newer than the boundary (e.g.
       // freshly reopened) still requires a disposition.
+      //
+      // Q1 (#5546): a thread that holds a pending decision is the exception.
+      // It stays out of scope only when a trusted account resolved it, so a
+      // review bot resolving an Awaiting thread cannot settle it (observed
+      // 2026-11-21 on PR #5302, where Copilot resolved one). Computed here,
+      // ahead of that return, rather than only after it.
+      const pendingDecision = hasPendingDecisionReply(thread, freshnessOptions);
       if (thread.isResolved && snapshotBoundaryAt) {
         const newestFeedbackAt = maxIsoTimestamp(
           commentsInThread
@@ -8308,8 +8350,9 @@ export function summarizeDispositionEvidenceForGate(
             .filter(isValidIsoTimestamp),
         );
         if (
-          !newestFeedbackAt ||
-          compareIsoTimestamps(newestFeedbackAt, snapshotBoundaryAt) <= 0
+          (!newestFeedbackAt ||
+            compareIsoTimestamps(newestFeedbackAt, snapshotBoundaryAt) <= 0) &&
+          (!pendingDecision || isResolverTrusted(thread))
         ) {
           return null;
         }
@@ -8323,7 +8366,7 @@ export function summarizeDispositionEvidenceForGate(
       // #4306: a thread whose newest IDD reply is a pending decision gets its
       // own reason and hint, because the stale-disposition hint would steer the
       // agent to post the `**Accepted**` that settled it too early.
-      const pendingDecision = hasPendingDecisionReply(thread, freshnessOptions);
+      // (`pendingDecision` is computed above, before the boundary return.)
       // The classifier above already reads a pending reply as not ack-only for
       // the IDD authors it knows; this keeps the two in step for the wider
       // author set the gate uses (IDD agents and trusted marker actors).
@@ -12419,6 +12462,9 @@ export function buildPreMergeReadinessSummary(
           prAuthorLogin,
           prHeadSha,
           snapshotBoundaryAt: watermark?.maxActivityUpdatedAt ?? null,
+          // Q1 (#5546): the same permission lookup the waiver authority check
+          // uses, to decide whether a maintainer resolved an Awaiting thread.
+          resolveResolverAuthority: options.resolveWaiverAuthority,
         },
       )
     : null;
@@ -13644,6 +13690,81 @@ export function isConfiguredAdvisoryBotLogin(login, advisoryBotLogins) {
     }
   }
   return false;
+}
+/**
+ * Wraps a collaborator-permission lookup so each login is looked up at most
+ * once for the life of the wrapper, and a lookup that throws reads as `null`
+ * (no authority), which {@link isOwnerOrMaintainerAuthority} treats as not an
+ * owner or maintainer. Logins are keyed trimmed and lowercased. A missing
+ * callback yields a wrapper that always answers `null`.
+ *
+ * Wrap the resolver-check lookups only (Q1, #5546); a caller's waiver
+ * authority callback keeps its own, unwrapped path.
+ */
+export function memoizeAuthorityLookup(resolve) {
+  const cache = new Map();
+  return (login) => {
+    if (typeof resolve !== 'function') {
+      return null;
+    }
+    const key = String(login ?? '')
+      .trim()
+      .toLowerCase();
+    if (cache.has(key)) {
+      return cache.get(key) ?? null;
+    }
+    let lookup = null;
+    try {
+      lookup = resolve(login) ?? null;
+    } catch {
+      lookup = null;
+    }
+    cache.set(key, lookup);
+    return lookup;
+  };
+}
+/**
+ * Whether the account that resolved a review thread may settle a thread that
+ * holds a pending decision (Q1, #5546). True when the resolver is an IDD agent
+ * login, a trusted marker login, or a maintainer: `resolveAuthority` shows
+ * role `admin` or `maintain`, or permission `admin`
+ * ({@link isOwnerOrMaintainerAuthority}, the `owners-and-maintainers-only`
+ * waiver rule).
+ *
+ * False for a thread with no resolver (an absent or `null` `resolvedBy`, or a
+ * blank login), for an advisory bot, and for any resolver whose lookup is
+ * absent, throws, errors, or shows a non-collaborator or a Write-only
+ * collaborator. The advisory-bot test comes first, so a review bot that is
+ * also listed as a trusted marker login is still untrusted and is never looked
+ * up. The three login sets are expected to hold trimmed, lowercased entries,
+ * as `normalizeTrustedMarkerLogins` returns them; the thread's own login is
+ * normalized here. Callers that look logins up should pass a lookup wrapped by
+ * {@link memoizeAuthorityLookup} so one login costs one permission read.
+ */
+export function isTrustedThreadResolver(thread, options) {
+  const login = String(thread.resolvedBy?.login ?? '')
+    .trim()
+    .toLowerCase();
+  if (!login) {
+    return false;
+  }
+  if (isGateAdvisoryBotLogin(login, options.advisoryBotLogins)) {
+    return false;
+  }
+  if (
+    options.iddAgentLogins.has(login) ||
+    options.trustedMarkerLogins.has(login)
+  ) {
+    return true;
+  }
+  if (typeof options.resolveAuthority !== 'function') {
+    return false;
+  }
+  try {
+    return isOwnerOrMaintainerAuthority(options.resolveAuthority(login));
+  } catch {
+    return false;
+  }
 }
 // #3267: the former `_isOperationalOrDigestComment` (unused) and
 // `isOperationalOrDigestCommentForGate` (used by

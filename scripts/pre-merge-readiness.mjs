@@ -3109,8 +3109,9 @@ export function normalizeReview(review) {
  * (#5545) becomes `resolvedBy: { login }`, the GraphQL shape the other
  * fields already follow (`author: { login }`), and `resolvedBy: null` when
  * no resolver is known (a `null` or absent `resolvedByLogin`, or one that
- * is not a non-empty string). This only carries the value to the collector;
- * no verdict reads it yet.
+ * is not a non-empty string). The disposition-evidence check reads it for a
+ * resolved Awaiting thread (#5546), to decide whether a trusted account
+ * resolved it.
  */
 export function normalizeThread(thread) {
   const resolvedByLogin = thread.resolvedByLogin;

@@ -76,6 +76,7 @@ import {
   computeSecondaryAdvisoryReviewSettlement,
   DEFAULT_STALE_AGE_MS,
   deriveIddAgentLogins,
+  type ExternalCheckWaiverAuthorityLookup,
   findLastCopilotReviewCommit,
   hasFreshDisposition,
   indexLatestGatingReviewsByAuthor,
@@ -2429,6 +2430,555 @@ test('a thread whose newest IDD reply is a pending decision reports reason pendi
   );
   assert.equal(cleared.route, 'proceed');
   assert.equal(cleared.missingThreadCount, 0);
+});
+
+// --- Q1 (roadmap #5544, issue #5546): only a trusted resolver settles an
+// Awaiting thread ---------------------------------------------------------------
+//
+// Observed 2026-11-21 on PR #5302: Copilot resolved an outdated thread whose
+// newest IDD reply was `**Awaiting maintainer decision**`. With a snapshot
+// boundary the summarizer dropped a resolved thread whose newest outside
+// feedback predated it before the #4306 pending-decision check ran, so the
+// resolution settled the thread. The rows follow the acceptance table of issue
+// #5546; the rows marked "changed" there fail on the base commit. Every row
+// sets the permission lookup explicitly, and a lookup that must not happen
+// answers `admin`, so a stray lookup flips the verdict as well as shows in the
+// call list.
+
+const Q1_BOUNDARY = '2026-05-12T01:00:00Z';
+const Q1_THREAD_ID = 'thread-q1';
+const Q1_IDD_LOGINS = ['idd-bot', 'idd-bot-2'];
+const Q1_PENDING_REPLY =
+  '**Accepted** (part), fixed in abc1234.\n\n**Awaiting maintainer decision** — the rest is open.\n\n<!-- idd-skill-review-reply -->';
+const Q1_SETTLED_REPLY =
+  '**Accepted** — the maintainer chose to document the residual risk: fixed in def5678.\n\n<!-- idd-skill-review-reply -->';
+
+type Q1Lookup = ExternalCheckWaiverAuthorityLookup | 'throws' | 'absent';
+
+function q1Authority(lookup: Q1Lookup) {
+  const calls: string[] = [];
+  const resolveResolverAuthority =
+    lookup === 'absent'
+      ? undefined
+      : (login: string) => {
+          calls.push(login);
+          if (lookup === 'throws') {
+            throw new Error('collaborator lookup failed');
+          }
+          return lookup;
+        };
+  return { calls, resolveResolverAuthority };
+}
+
+/** A thread opened by a reviewer at 00:00 whose IDD reply lands at 00:30, both
+ * before `Q1_BOUNDARY`. `resolvedBy` is left off when `undefined`. */
+function q1Thread({
+  id = Q1_THREAD_ID,
+  isResolved = true,
+  resolvedBy,
+  replies = [{ body: Q1_PENDING_REPLY, createdAt: '2026-05-12T00:30:00Z' }],
+  extraComments = [],
+}: {
+  id?: string;
+  isResolved?: boolean;
+  resolvedBy?: { login?: string | null } | null;
+  replies?: { body: string; createdAt: string }[];
+  extraComments?: { login: string; body: string; createdAt: string }[];
+} = {}) {
+  return {
+    id,
+    isResolved,
+    ...(resolvedBy === undefined ? {} : { resolvedBy }),
+    updatedAt: '',
+    comments: {
+      pageInfo: { hasNextPage: false },
+      nodes: [
+        {
+          author: { login: 'reviewer-a' },
+          createdAt: '2026-05-12T00:00:00Z',
+          updatedAt: '2026-05-12T00:00:00Z',
+          body: 'a forged receipt can name a user file',
+          lastEditedAt: null,
+        },
+        ...replies.map((reply) => ({
+          author: { login: 'idd-bot' },
+          createdAt: reply.createdAt,
+          updatedAt: reply.createdAt,
+          body: reply.body,
+          lastEditedAt: null,
+        })),
+        ...extraComments.map((comment) => ({
+          author: { login: comment.login },
+          createdAt: comment.createdAt,
+          updatedAt: comment.createdAt,
+          body: comment.body,
+          lastEditedAt: null,
+        })),
+      ],
+    },
+  };
+}
+
+type Q1Row = {
+  name: string;
+  resolvedBy?: { login?: string | null } | null;
+  lookup: Q1Lookup;
+  trustedMarkerLogins?: string[];
+  advisoryBotLogins?: string[];
+  expect: 'blocks' | 'settles';
+  lookups: string[];
+};
+
+const Q1_ROWS: Q1Row[] = [
+  {
+    name: 'row 2: a resolver in iddAgentLogins settles it, with no lookup',
+    resolvedBy: { login: 'IDD-Bot-2' },
+    lookup: 'throws',
+    expect: 'settles',
+    lookups: [],
+  },
+  {
+    name: 'row 3: a login only in trustedMarkerLogins settles it, with no lookup',
+    resolvedBy: { login: 'marker-actor' },
+    lookup: 'throws',
+    trustedMarkerLogins: ['marker-actor'],
+    expect: 'settles',
+    lookups: [],
+  },
+  {
+    name: 'row 4a: a login in neither list settles it when its role is maintain',
+    resolvedBy: { login: 'Maintainer-A' },
+    lookup: { outcome: 'found', roleName: 'maintain' },
+    expect: 'settles',
+    lookups: ['maintainer-a'],
+  },
+  {
+    name: 'row 4b: a login in neither list settles it when its role is admin',
+    resolvedBy: { login: 'maintainer-a' },
+    lookup: { outcome: 'found', roleName: 'Admin' },
+    expect: 'settles',
+    lookups: ['maintainer-a'],
+  },
+  {
+    name: 'row 4c: a login in neither list settles it when its permission is admin',
+    resolvedBy: { login: 'maintainer-a' },
+    lookup: { outcome: 'found', permission: 'admin' },
+    expect: 'settles',
+    lookups: ['maintainer-a'],
+  },
+  {
+    name: 'row 5a: a Write collaborator in neither list does not settle it',
+    resolvedBy: { login: 'writer-a' },
+    lookup: { outcome: 'found', roleName: 'write', permission: 'write' },
+    expect: 'blocks',
+    lookups: ['writer-a'],
+  },
+  {
+    name: 'row 5b: a non-collaborator does not settle it',
+    resolvedBy: { login: 'stranger' },
+    lookup: { outcome: 'not-collaborator' },
+    expect: 'blocks',
+    lookups: ['stranger'],
+  },
+  {
+    name: 'row 6a: a lookup that reports an error does not settle it',
+    resolvedBy: { login: 'maintainer-a' },
+    lookup: { outcome: 'error' },
+    expect: 'blocks',
+    lookups: ['maintainer-a'],
+  },
+  {
+    name: 'row 6b: a lookup that throws does not settle it, and the summary still computes',
+    resolvedBy: { login: 'maintainer-a' },
+    lookup: 'throws',
+    expect: 'blocks',
+    lookups: ['maintainer-a'],
+  },
+  {
+    name: 'row 6c: no lookup supplied does not settle it',
+    resolvedBy: { login: 'maintainer-a' },
+    lookup: 'absent',
+    expect: 'blocks',
+    lookups: [],
+  },
+  {
+    name: 'row 7: Copilot resolving it does not settle it, and is never looked up',
+    resolvedBy: { login: 'Copilot' },
+    lookup: { outcome: 'found', roleName: 'admin' },
+    expect: 'blocks',
+    lookups: [],
+  },
+  {
+    name: 'row 8: an advisory bot that is also a trusted marker login does not settle it, and is never looked up',
+    resolvedBy: { login: 'coderabbitai' },
+    lookup: { outcome: 'found', roleName: 'admin' },
+    trustedMarkerLogins: ['coderabbitai'],
+    advisoryBotLogins: ['coderabbitai[bot]'],
+    expect: 'blocks',
+    lookups: [],
+  },
+  {
+    name: 'row 8c: a configured custom advisory bot that is also a trusted marker login does not settle it, and is never looked up',
+    resolvedBy: { login: 'custom-reviewer' },
+    lookup: { outcome: 'found', roleName: 'admin' },
+    trustedMarkerLogins: ['custom-reviewer'],
+    advisoryBotLogins: ['custom-reviewer[bot]'],
+    expect: 'blocks',
+    lookups: [],
+  },
+  {
+    name: 'row 8b: a known review bot that is also a trusted marker login does not settle it',
+    resolvedBy: { login: 'chatgpt-codex-connector' },
+    lookup: { outcome: 'found', roleName: 'admin' },
+    trustedMarkerLogins: ['chatgpt-codex-connector'],
+    expect: 'blocks',
+    lookups: [],
+  },
+  {
+    name: 'row 9a: a null resolver does not settle it, and nothing is looked up',
+    resolvedBy: null,
+    lookup: { outcome: 'found', roleName: 'admin' },
+    expect: 'blocks',
+    lookups: [],
+  },
+  {
+    name: 'row 9b: an absent resolver does not settle it, and nothing is looked up',
+    lookup: { outcome: 'found', roleName: 'admin' },
+    expect: 'blocks',
+    lookups: [],
+  },
+  {
+    name: 'row 9c: a resolver with a null login does not settle it',
+    resolvedBy: { login: null },
+    lookup: { outcome: 'found', roleName: 'admin' },
+    expect: 'blocks',
+    lookups: [],
+  },
+  {
+    name: 'row 9d: a resolver with a whitespace-only login does not settle it',
+    resolvedBy: { login: '  ' },
+    lookup: { outcome: 'found', roleName: 'admin' },
+    expect: 'blocks',
+    lookups: [],
+  },
+  {
+    name: 'a bare login does not match a trusted marker entry that carries the [bot] suffix, so it takes the lookup',
+    resolvedBy: { login: 'release-app' },
+    lookup: { outcome: 'not-collaborator' },
+    trustedMarkerLogins: ['release-app[bot]'],
+    expect: 'blocks',
+    lookups: ['release-app'],
+  },
+];
+
+test('with a snapshot boundary, a resolved Awaiting thread stays pending-decision unless a trusted login resolved it (Q1)', async (t) => {
+  const summarize = (
+    row: Q1Row,
+    options: { snapshotBoundaryAt?: string | null } = {
+      snapshotBoundaryAt: Q1_BOUNDARY,
+    },
+  ) => {
+    const { calls, resolveResolverAuthority } = q1Authority(row.lookup);
+    const summary = summarizeDispositionEvidenceForGate(
+      {
+        comments: [],
+        threads: [q1Thread({ resolvedBy: row.resolvedBy })],
+      },
+      {
+        iddAgentLogins: Q1_IDD_LOGINS,
+        trustedMarkerLogins: row.trustedMarkerLogins ?? [],
+        advisoryBotLogins: row.advisoryBotLogins ?? [],
+        resolveResolverAuthority,
+        ...options,
+      },
+    );
+    return { summary, calls };
+  };
+
+  // Row 1: an unresolved Awaiting thread is pending-decision with or without a
+  // boundary, and never needs a resolver.
+  await t.test(
+    'row 1: an unresolved Awaiting thread stays pending-decision',
+    () => {
+      for (const snapshotBoundaryAt of [Q1_BOUNDARY, null]) {
+        const { calls, resolveResolverAuthority } = q1Authority({
+          outcome: 'found',
+          roleName: 'admin',
+        });
+        const summary = summarizeDispositionEvidenceForGate(
+          {
+            comments: [],
+            threads: [q1Thread({ isResolved: false, resolvedBy: null })],
+          },
+          {
+            iddAgentLogins: Q1_IDD_LOGINS,
+            resolveResolverAuthority,
+            snapshotBoundaryAt,
+          },
+        );
+        assert.equal(summary.route, 'return-to-e1');
+        assert.equal(summary.missingThreads[0]?.reason, 'pending-decision');
+        assert.equal(summary.missingThreads[0]?.isResolved, false);
+        assert.deepEqual(calls, []);
+      }
+    },
+  );
+
+  for (const row of Q1_ROWS) {
+    await t.test(row.name, () => {
+      const { summary, calls } = summarize(row);
+      if (row.expect === 'blocks') {
+        assert.equal(summary.route, 'return-to-e1');
+        assert.equal(summary.missingThreadCount, 1);
+        assert.deepEqual(summary.missingThreads[0], {
+          id: Q1_THREAD_ID,
+          isResolved: true,
+          reason: 'pending-decision',
+          ackOnlyPostDisposition: false,
+          inPlaceEditOnly: false,
+          hint: PENDING_DECISION_THREAD_HINT,
+        });
+      } else {
+        assert.equal(summary.route, 'proceed');
+        assert.equal(summary.missingThreadCount, 0);
+      }
+      assert.deepEqual(calls, row.lookups, 'permission lookups');
+    });
+  }
+
+  // Each resolver login is looked up at most once per call, whatever its case
+  // and however many threads it resolved.
+  await t.test(
+    'one lookup per resolver login across several resolved Awaiting threads',
+    () => {
+      const { calls, resolveResolverAuthority } = q1Authority({
+        outcome: 'not-collaborator',
+      });
+      const summary = summarizeDispositionEvidenceForGate(
+        {
+          comments: [],
+          threads: [
+            q1Thread({ id: 'thread-a', resolvedBy: { login: 'Stranger' } }),
+            q1Thread({ id: 'thread-b', resolvedBy: { login: 'stranger' } }),
+            q1Thread({ id: 'thread-c', resolvedBy: { login: 'Other-Person' } }),
+          ],
+        },
+        {
+          iddAgentLogins: Q1_IDD_LOGINS,
+          resolveResolverAuthority,
+          snapshotBoundaryAt: Q1_BOUNDARY,
+        },
+      );
+      assert.equal(summary.missingThreadCount, 3);
+      assert.deepEqual(calls, ['stranger', 'other-person']);
+    },
+  );
+
+  // Row 10: without a boundary the summarizer lists the thread for any
+  // resolver, and never looks one up (unchanged since #4306).
+  await t.test(
+    'row 10: without a boundary, any resolver leaves it pending-decision, with no lookup',
+    () => {
+      for (const row of Q1_ROWS) {
+        const { summary, calls } = summarize(row, { snapshotBoundaryAt: null });
+        assert.equal(summary.route, 'return-to-e1', row.name);
+        assert.equal(summary.missingThreads[0]?.reason, 'pending-decision');
+        assert.equal(summary.missingThreads[0]?.isResolved, true);
+        assert.deepEqual(calls, [], row.name);
+      }
+    },
+  );
+
+  // Row 11: a trusted resolver does not hide feedback newer than the boundary
+  // (#924), and the resolver is not even looked up.
+  await t.test(
+    'row 11: a trusted resolver with outside feedback newer than the boundary stays pending-decision',
+    () => {
+      const { calls, resolveResolverAuthority } = q1Authority('throws');
+      const summary = summarizeDispositionEvidenceForGate(
+        {
+          comments: [],
+          threads: [
+            q1Thread({
+              resolvedBy: { login: 'idd-bot' },
+              extraComments: [
+                {
+                  login: 'reviewer-a',
+                  body: 'still not convinced',
+                  createdAt: '2026-05-12T01:30:00Z',
+                },
+              ],
+            }),
+          ],
+        },
+        {
+          iddAgentLogins: Q1_IDD_LOGINS,
+          resolveResolverAuthority,
+          snapshotBoundaryAt: Q1_BOUNDARY,
+        },
+      );
+      assert.equal(summary.route, 'return-to-e1');
+      assert.equal(summary.missingThreads[0]?.reason, 'pending-decision');
+      assert.deepEqual(calls, []);
+    },
+  );
+
+  // Row 12: a settled reply after the Awaiting reply ends the hold, whoever
+  // resolved the thread, with or without a boundary.
+  await t.test(
+    'row 12: a settled reply after the Awaiting reply leaves the thread settled for any resolver',
+    () => {
+      for (const snapshotBoundaryAt of [Q1_BOUNDARY, null]) {
+        const { calls, resolveResolverAuthority } = q1Authority('throws');
+        const summary = summarizeDispositionEvidenceForGate(
+          {
+            comments: [],
+            threads: [
+              q1Thread({
+                resolvedBy: { login: 'Copilot' },
+                replies: [
+                  { body: Q1_PENDING_REPLY, createdAt: '2026-05-12T00:30:00Z' },
+                  { body: Q1_SETTLED_REPLY, createdAt: '2026-05-12T00:40:00Z' },
+                ],
+              }),
+            ],
+          },
+          {
+            iddAgentLogins: Q1_IDD_LOGINS,
+            resolveResolverAuthority,
+            snapshotBoundaryAt,
+          },
+        );
+        assert.equal(summary.route, 'proceed');
+        assert.equal(summary.missingThreadCount, 0);
+        assert.deepEqual(calls, []);
+      }
+    },
+  );
+
+  // Row 13: a resolved thread with no Awaiting reply keeps the #924 behavior.
+  await t.test(
+    'row 13: a resolved thread with no Awaiting reply is unchanged for any resolver',
+    () => {
+      const quiet = (snapshotBoundaryAt: string | null) =>
+        summarizeDispositionEvidenceForGate(
+          {
+            comments: [],
+            threads: [
+              q1Thread({ resolvedBy: { login: 'Copilot' }, replies: [] }),
+            ],
+          },
+          {
+            iddAgentLogins: Q1_IDD_LOGINS,
+            resolveResolverAuthority: () => {
+              throw new Error('no lookup expected');
+            },
+            snapshotBoundaryAt,
+          },
+        );
+      const withBoundary = quiet(Q1_BOUNDARY);
+      assert.equal(withBoundary.route, 'proceed');
+      assert.equal(withBoundary.missingThreadCount, 0);
+      const withoutBoundary = quiet(null);
+      assert.equal(withoutBoundary.route, 'return-to-e1');
+      assert.notEqual(
+        withoutBoundary.missingThreads[0]?.reason,
+        'pending-decision',
+      );
+    },
+  );
+});
+
+test('Q1: the pending-decision hint tells the agent to reopen a thread that an untrusted account resolved', () => {
+  assert.match(PENDING_DECISION_THREAD_HINT, /reopen it/);
+  assert.match(PENDING_DECISION_THREAD_HINT, /unresolveReviewThread/);
+  // The original instruction is still there, word for word.
+  assert.match(
+    PENDING_DECISION_THREAD_HINT,
+    /Do not post "\*\*Accepted\*\*" to clear it before the decision is made/,
+  );
+});
+
+test('Q1: with a matching watermark, a Copilot resolver keeps the disposition-evidence blocker and a trusted resolver clears it', () => {
+  const fixture = readJson('fixtures/pre-merge-readiness/clean.json');
+  // The Awaiting thread replaces the fixture's open thread, so the live item
+  // count is 4 (two reviews and the thread's two comments) and the watermark
+  // records 4. Its newest activity is the watermark's 23:56:00Z boundary, so
+  // the snapshot still matches the live state.
+  const watermark = fixture.input.comments.map((comment: { body: string }) => ({
+    ...comment,
+    body: comment.body.replace(
+      ' 2026-05-11T23:56:00Z 3 ',
+      ' 2026-05-11T23:56:00Z 4 ',
+    ),
+  }));
+  const awaiting = (login: string) => ({
+    id: 'thread-q1-clean',
+    isResolved: true,
+    resolvedBy: { login },
+    updatedAt: '',
+    reviewerReopenedAt: '',
+    comments: {
+      pageInfo: { hasNextPage: false },
+      nodes: [
+        {
+          author: { login: 'reviewer-a' },
+          body: 'a forged receipt can name a user file',
+          createdAt: '2026-05-11T23:30:00Z',
+          updatedAt: '2026-05-11T23:30:00Z',
+          lastEditedAt: null,
+        },
+        {
+          author: { login: 'kurone-kito' },
+          body: '**Accepted** (part), fixed in abc1234.\n\n**Awaiting maintainer decision** — the rest is open.\n\n<!-- idd-skill-review-reply -->',
+          createdAt: '2026-05-11T23:56:00Z',
+          updatedAt: '2026-05-11T23:56:00Z',
+          lastEditedAt: null,
+        },
+      ],
+    },
+  });
+  const summarize = (login: string) =>
+    buildPreMergeReadinessSummary(
+      {
+        ...fixture.input,
+        comments: watermark,
+        threads: [awaiting(login)],
+      },
+      {
+        ...fixture.options,
+        includeDispositionEvidence: true,
+        // An admin answer for every login: only the advisory-bot rule keeps
+        // Copilot out, since a lookup would trust it.
+        resolveWaiverAuthority: () => ({ outcome: 'found', roleName: 'admin' }),
+      },
+    );
+
+  const blocked = summarize('Copilot');
+  const blockedCurrency = blocked.reviewCurrency as Record<string, unknown>;
+  assert.equal(blockedCurrency.watermarkPresent, true);
+  assert.equal(blockedCurrency.comparisonReason, 'snapshot-current');
+  assert.equal(blocked.dispositionEvidence?.route, 'return-to-e1');
+  assert.equal(
+    blocked.dispositionEvidence?.missingThreads[0]?.reason,
+    'pending-decision',
+  );
+  assert.equal(
+    blocked.dispositionEvidence?.missingThreads[0]?.isResolved,
+    true,
+  );
+  assert.ok(
+    blockerNamed(blocked, 'disposition-evidence'),
+    'expected a disposition-evidence blocker',
+  );
+  assert.deepEqual(validate(blocked, readinessSchema), []);
+
+  const cleared = summarize('kurone-kito');
+  const clearedCurrency = cleared.reviewCurrency as Record<string, unknown>;
+  assert.equal(clearedCurrency.comparisonReason, 'snapshot-current');
+  assert.equal(cleared.dispositionEvidence?.route, 'proceed');
+  assert.equal(blockerNamed(cleared, 'disposition-evidence'), undefined);
+  assert.deepEqual(validate(cleared, readinessSchema), []);
 });
 
 const PENDING_PARTLY_ACCEPTED =
