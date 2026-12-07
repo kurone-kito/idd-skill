@@ -175,6 +175,8 @@ import {
   indexLatestGatingReviewsByAuthor,
   isCopilotPending,
   isDefaultCopilotPrimary,
+  isTrustedThreadResolver,
+  memoizeAuthorityLookup,
   normalizeTrustedMarkerLogins,
   operationalMarkerPrefix,
   readClaimStaleAgeMs,
@@ -812,6 +814,9 @@ interface ThreadCommentPayload {
 interface ReviewThreadPayload {
   id?: string | null;
   isResolved?: boolean | null;
+  /** Q1 (#5546): the account that resolved the thread, from the port's
+   * `resolvedByLogin`. `null` when no resolver is known. */
+  resolvedBy?: { login?: string | null } | null;
   comments?: {
     pageInfo?: {
       hasNextPage?: boolean | null;
@@ -855,15 +860,27 @@ export interface AdvisoryConvergenceReviewReport
 /** Thread clause evidence (Clause 2 of the `converged` definition). A
  * Copilot-authored thread satisfies this clause when it is resolved
  * (regardless of marker) or, if unresolved, carries a fresh disposition
- * marker -- see the `converged` computation for the exact rule. */
+ * marker -- see the `converged` computation for the exact rule. The one
+ * exception is a thread that holds a pending decision: it counts as resolved
+ * only when a trusted account resolved it (Q1, #5546). */
 export interface AdvisoryConvergenceThreadClause {
   copilotThreadCount: number;
   blockingIds: string[];
   /** kurone-kito/idd-skill#4306: the subset of `blockingIds` whose newest
    * IDD reply is a pending decision (`**Awaiting maintainer decision**`,
    * alone or in a later paragraph of an `**Accepted**` reply). Such a thread
-   * stays blocking until a settled reply follows the pending one. */
+   * stays blocking until a settled reply follows the pending one, and a
+   * resolved one stays blocking unless a trusted account resolved it (Q1,
+   * #5546). */
   pendingDecisionIds: string[];
+  /** Q1 (#5546): the subset of `pendingDecisionIds` that is already
+   * resolved, by an account that is not confirmed as trusted to settle a
+   * pending decision (a lookup that fails reads the same way). While the hold
+   * stays, such a thread has to be reopened; waiting or replying does not
+   * clear it, and a settled reply after the maintainer's decision does. Present
+   * only when non-empty, so a verdict without one is byte-identical to the one
+   * before this field existed. */
+  resolvedPendingDecisionIds?: string[];
   blockingCount: number;
   satisfied: boolean;
 }
@@ -975,8 +992,10 @@ export interface AdvisoryConvergenceDispositionEvidence {
  * `converged` / `waived` / `ready` computation. */
 export interface AdvisoryConvergenceSameHeadReroll {
   /** `matchesHead: true`, `itemCount > 0` (or `suppressedCount > 0`),
-   * every Copilot-authored thread resolved or validly dispositioned, no
-   * outstanding regular-comment disposition evidence, AND the review is
+   * every Copilot-authored thread resolved or validly dispositioned (a
+   * pending-decision thread counts as resolved only when a trusted account
+   * resolved it, Q1, #5546), no outstanding regular-comment disposition
+   * evidence, AND the review is
    * not already `reviewSatisfied` via a valid `review-ack` (#2056) -- the
    * static item/suppressed count is the ONLY thing keeping `converged`
    * false for this HEAD, with no other triage work still outstanding. */
@@ -1984,10 +2003,20 @@ export function computeAdvisoryConvergenceVerdict(
   }
 
   // --- Clause 2: every current Copilot-authored thread is resolved or ---
-  // --- validly dispositioned (reusing summarizeDispositionEvidenceForGate)
+  // --- validly dispositioned (reusing summarizeDispositionEvidenceForGate);
+  // --- a pending-decision thread counts as resolved only when a trusted
+  // --- account resolved it (Q1, #5546)
   const copilotThreadIds = classifyCopilotAuthoredThreadIds(
     threads,
     primaryBotLogin,
+  );
+  const advisoryBotLoginSet = new Set(
+    normalizeTrustedMarkerLogins(options.advisoryBotLogins ?? []),
+  );
+  // Q1 (#5546): one permission lookup per login for this whole verdict,
+  // shared by the Clause 2 filter and the latest-review filter below.
+  const lookupResolverAuthority = memoizeAuthorityLookup(
+    options.resolveWaiverAuthority,
   );
   const dispositionEvidence = summarizeDispositionEvidenceForGate(
     { comments, threads },
@@ -2001,9 +2030,7 @@ export function computeAdvisoryConvergenceVerdict(
       // extra CLI flag / config surface the issue does not ask for.
       iddAgentLogins: trustedMarkerLogins,
       trustedMarkerLogins,
-      advisoryBotLogins: normalizeTrustedMarkerLogins(
-        options.advisoryBotLogins ?? [],
-      ),
+      advisoryBotLogins: [...advisoryBotLoginSet],
       prHeadSha,
       prAuthorLogin: String(options.prAuthorLogin ?? '')
         .trim()
@@ -2016,20 +2043,63 @@ export function computeAdvisoryConvergenceVerdict(
       // PostDisposition`, protocol-helpers.mts) into permanent dead code
       // instead of the deliberate carve-out it looks like. "Resolved is
       // sufficient" (below) is handled directly, without relying on that
-      // classification at all.
+      // classification at all, except for a thread that holds a pending
+      // decision (Q1, #5546).
     },
   );
+  // Q1 (#5546): the thread ids in `threads` as the evidence summary names
+  // them (`id`, else `thread-N` by position), so a pending entry can be
+  // matched back to the thread that carries its resolver. An id shared by
+  // several threads is trusted only when every one of them was resolved by a
+  // trusted account.
+  const threadsById = new Map<string, ReviewThreadPayload[]>();
+  threads.forEach((thread, index) => {
+    const id = String(thread.id ?? '') || `thread-${index + 1}`;
+    threadsById.set(id, [...(threadsById.get(id) ?? []), thread]);
+  });
+  const isResolvedByTrustedAccount = (id: string): boolean => {
+    const matches = threadsById.get(id) ?? [];
+    return (
+      matches.length > 0 &&
+      matches.every((thread) =>
+        isTrustedThreadResolver(thread, {
+          iddAgentLogins: new Set(trustedMarkerLogins),
+          trustedMarkerLogins: new Set(trustedMarkerLogins),
+          advisoryBotLogins: advisoryBotLoginSet,
+          resolveAuthority: lookupResolverAuthority,
+        }),
+      )
+    );
+  };
   // Clause 2 per the issue: "resolved OR carries a valid disposition
   // marker." `missingThreads` (computed without a boundary, above) flags
   // BOTH an unresolved thread lacking a fresh marker AND a resolved thread
   // lacking one (`reason: 'missing-fresh-disposition'`) -- the latter is not
   // a Clause-2 blocker here, since resolution alone already satisfies it, so
-  // only the genuinely unresolved entries count.
+  // only the genuinely unresolved entries count. The exception (Q1, #5546,
+  // observed 2026-11-21 on PR #5302, where Copilot resolved a thread whose
+  // newest IDD reply was `**Awaiting maintainer decision**`) is a resolved
+  // thread that holds a pending decision: resolving it settles it only when a
+  // trusted account did, because the pending reply is the open question and
+  // the resolve button is not the decision.
+  const isBlockingThread = (thread: {
+    id?: string | null;
+    isResolved?: boolean | null;
+    reason?: string | null;
+  }): boolean =>
+    thread.isResolved === false ||
+    (thread.reason === 'pending-decision' &&
+      !isResolvedByTrustedAccount(String(thread.id ?? '')));
   const copilotBlocking = dispositionEvidence.missingThreads.filter(
     (thread) =>
-      copilotThreadIds.has(String(thread.id ?? '')) &&
-      thread.isResolved === false,
+      copilotThreadIds.has(String(thread.id ?? '')) && isBlockingThread(thread),
   );
+  const resolvedPendingDecisionIds = copilotBlocking
+    .filter(
+      (thread) =>
+        thread.reason === 'pending-decision' && thread.isResolved !== false,
+    )
+    .map((thread) => String(thread.id ?? ''));
   const threadClause: AdvisoryConvergenceThreadClause = {
     copilotThreadCount: copilotThreadIds.size,
     blockingIds: copilotBlocking.map((thread) => String(thread.id ?? '')),
@@ -2038,6 +2108,9 @@ export function computeAdvisoryConvergenceVerdict(
     pendingDecisionIds: copilotBlocking
       .filter((thread) => thread.reason === 'pending-decision')
       .map((thread) => String(thread.id ?? '')),
+    ...(resolvedPendingDecisionIds.length > 0
+      ? { resolvedPendingDecisionIds }
+      : {}),
     blockingCount: copilotBlocking.length,
     satisfied: copilotBlocking.length === 0,
   };
@@ -2068,7 +2141,9 @@ export function computeAdvisoryConvergenceVerdict(
     prHeadSha,
   );
   // `itemCountClauseSatisfied`: `itemCount === 0`, OR every thread THIS
-  // SPECIFIC review opened is resolved or validly dispositioned. Bound to
+  // SPECIFIC review opened is resolved or validly dispositioned (a pending-
+  // decision thread counts as resolved only when a trusted account resolved
+  // it, Q1, #5546). Bound to
   // `review.reviewId` (Copilot review, this PR: `classifyThreadIdsForReview`)
   // rather than reusing `threadClause` (Clause 2's PR-WIDE, review-agnostic
   // set) directly: `threadClause.satisfied` can be vacuously true from an
@@ -2087,7 +2162,7 @@ export function computeAdvisoryConvergenceVerdict(
   const latestReviewBlocking = dispositionEvidence.missingThreads.filter(
     (thread) =>
       latestReviewThreadIds.has(String(thread.id ?? '')) &&
-      thread.isResolved === false,
+      isBlockingThread(thread),
   );
   // #2054 review (Copilot + CodeRabbit, independently): the thread-evidence
   // disjunct alone neither required a KNOWN itemCount, nor that the
@@ -2275,7 +2350,9 @@ export function computeAdvisoryConvergenceVerdict(
           : '';
       // #2050 / #2056: the "check the review body directly" pointer is for
       // items that have no review-thread representation at all -- zero
-      // scoped threads, or a resolved/dispositioned partial set whose
+      // scoped threads, or a resolved/dispositioned partial set (a pending-
+      // decision thread counts as resolved only when a trusted account resolved
+      // it) whose
       // count is still below itemCount. When THIS review's own threads
       // exist but are still unresolved/undispositioned, the separate
       // `threadClause.satisfied` reason below already names those
@@ -2314,8 +2391,16 @@ export function computeAdvisoryConvergenceVerdict(
       );
     }
     if (pendingDecisionIds.size > 0) {
+      // Q1 (#5546): while the hold stays, a resolved thread whose resolver is
+      // not confirmed as trusted cannot be cleared by waiting or replying, so
+      // the reason says to reopen it. The sentence is unchanged when no pending
+      // thread is resolved.
+      const resolvedPendingSuffix =
+        resolvedPendingDecisionIds.length > 0
+          ? `; ${resolvedPendingDecisionIds.join(', ')} already resolved by an account not confirmed as a maintainer or trusted marker login, which does not settle a pending decision -- reopen ${resolvedPendingDecisionIds.length === 1 ? 'it' : 'them'} (GraphQL unresolveReviewThread) and keep the hold`
+          : '';
       reasons.push(
-        `${pendingDecisionIds.size} ${primaryBotLogin}-authored review thread(s) hold a pending decision, so a stamped **Accepted** does not settle them: ${[...pendingDecisionIds].join(', ')} -- the newest IDD reply carries **Awaiting maintainer decision**; wait for the maintainer, then post a settled reply and resolve`,
+        `${pendingDecisionIds.size} ${primaryBotLogin}-authored review thread(s) hold a pending decision, so a stamped **Accepted** does not settle them: ${[...pendingDecisionIds].join(', ')} -- the newest IDD reply carries **Awaiting maintainer decision**; wait for the maintainer, then post a settled reply and resolve${resolvedPendingSuffix}`,
       );
     }
   }
@@ -2343,7 +2428,9 @@ export function computeAdvisoryConvergenceVerdict(
   // evidence F2's own separate "missingRegularComments.length == 0"
   // condition already reads -- an ad hoc regular PR comment (not part of
   // a review thread) can still be an unaddressed, possibly-PATH-A item
-  // even when every Copilot-authored THREAD is resolved/dispositioned.
+  // even when every Copilot-authored THREAD is resolved/dispositioned (a
+  // pending-decision thread counts as resolved only when a trusted account
+  // resolved it).
   // Without this, `eligible` could fire while genuine triage work is
   // still outstanding, spending a bounded reroll attempt on a HEAD that
   // was not actually done yet -- and if the bot does not answer quickly,
@@ -5654,9 +5741,12 @@ function fetchPrAuthor(
 function toReviewThreadPayload(
   node: ProviderReviewThreadWithAuthorType,
 ): ReviewThreadPayload {
+  const resolvedByLogin =
+    typeof node.resolvedByLogin === 'string' ? node.resolvedByLogin.trim() : '';
   return {
     id: node.id,
     isResolved: node.isResolved,
+    resolvedBy: resolvedByLogin ? { login: resolvedByLogin } : null,
     comments: {
       pageInfo: { hasNextPage: false },
       nodes: node.comments.map((comment) => ({
@@ -5822,6 +5912,8 @@ export function collectAssertNextActions(
   // comment id, and `review.itemCount` covers only the latest review, so no
   // count of pending threads is compared against it.
   const pendingThreadIds = verdict.threads.pendingDecisionIds;
+  const resolvedPendingThreadIds =
+    verdict.threads.resolvedPendingDecisionIds ?? [];
   if (
     verdict.review.matchesHead &&
     typeof itemCount === 'number' &&
@@ -5829,9 +5921,13 @@ export function collectAssertNextActions(
   ) {
     const pointerBody = dispositionTriagePointerBody(options.triageRecord);
     const pointer = `node scripts/resolve-review-thread.mjs --pr ${pr} --comment-id <id> --body ${pointerBody} --claim-issue <n> --claim-id <id>${triagePointerFlags} --apply`;
+    const reopenPending =
+      resolvedPendingThreadIds.length > 0
+        ? ` A pending-decision thread that was already resolved (${resolvedPendingThreadIds.join(', ')}) must be reopened (GraphQL unresolveReviewThread).`
+        : '';
     const skipPending =
       pendingThreadIds.length > 0
-        ? ` Do not run it on a pending-decision thread (${pendingThreadIds.join(', ')}); those stay open until the maintainer decides.`
+        ? ` Do not run it on a pending-decision thread (${pendingThreadIds.join(', ')}); those stay open until the maintainer decides.${reopenPending}`
         : '';
     items.push({
       token: T.DISPOSITION_POSTED_ITEMS,
@@ -5855,17 +5951,23 @@ export function collectAssertNextActions(
       pendingIds.size > 0
         ? `${pendingIds.size} of them (${[...pendingIds].join(', ')}) hold a pending decision: keep the hold and wait for the maintainer, and do not answer with **Accepted**.`
         : '';
+    // Q1 (#5546): a resolved pending thread whose resolver is not trusted
+    // needs a reopen; the sentence and the header below change only then.
+    const reopenSentence =
+      resolvedPendingThreadIds.length > 0
+        ? `${resolvedPendingThreadIds.length === 1 ? 'The thread' : 'These threads'} already resolved (${resolvedPendingThreadIds.join(', ')}) ${resolvedPendingThreadIds.length === 1 ? 'was' : 'were'} not confirmed as resolved by a maintainer or trusted marker login, so reopen ${resolvedPendingThreadIds.length === 1 ? 'it' : 'them'} (GraphQL unresolveReviewThread) and keep the hold.`
+        : '';
+    const threadsHeader =
+      resolvedPendingThreadIds.length > 0
+        ? `${verdict.threads.blockingCount} Copilot thread(s) block Clause 2: unresolved without a valid disposition, or holding a pending decision that an untrusted account resolved (${ids}).`
+        : `${verdict.threads.blockingCount} Copilot thread(s) are unresolved and lack a valid disposition (${ids}).`;
     const replySentence =
       pendingIds.size === 0 || undecidedIds.length > 0
         ? `Reply with a stamped **Accepted**/**Rejected** and resolve via ${pointer}${pendingIds.size > 0 ? ` (${undecidedIds.join(', ')})` : ''}.`
         : '';
     items.push({
       token: T.DISPOSITION_THREADS,
-      summary: [
-        `${verdict.threads.blockingCount} Copilot thread(s) are unresolved and lack a valid disposition (${ids}).`,
-        replySentence,
-        pendingSentence,
-      ]
+      summary: [threadsHeader, replySentence, pendingSentence, reopenSentence]
         .filter(Boolean)
         .join(' '),
       pointer,

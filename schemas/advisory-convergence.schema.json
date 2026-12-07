@@ -125,7 +125,7 @@
         },
         "satisfied": {
           "type": "boolean",
-          "description": "kurone-kito/idd-skill#2050 (revised after PR #2054 review): disposition-aware, not purely mechanical -- reflects a caller-side override computed in advisory-convergence.mts, not resolveLatestCopilotReviewClause's own raw evaluation. True when the latest review covers HEAD (matchesHead) AND (itemCount is a KNOWN 0, OR itemCount is known-nonzero AND the number of threads THIS review opened is at least itemCount AND every one of them is resolved/dispositioned) AND (suppressedCount is 0 OR a trusted review-ack marker posted after this review covers the citation-free items, and every cited item has a stamped disposition reply (#3942)) -- Clause 1's pass condition. An unknown itemCount (null) always fails this condition."
+          "description": "kurone-kito/idd-skill#2050 (revised after PR #2054 review): disposition-aware, not purely mechanical -- reflects a caller-side override computed in advisory-convergence.mts, not resolveLatestCopilotReviewClause's own raw evaluation. True when the latest review covers HEAD (matchesHead) AND (itemCount is a KNOWN 0, OR itemCount is known-nonzero AND the number of threads THIS review opened is at least itemCount AND every one of them is resolved/dispositioned; a thread that holds a pending decision counts as resolved only when a trusted account resolved it, #5546) AND (suppressedCount is 0 OR a trusted review-ack marker posted after this review covers the citation-free items, and every cited item has a stamped disposition reply (#3942)) -- Clause 1's pass condition. An unknown itemCount (null) always fails this condition."
         },
         "suppressedCitation": {
           "type": "object",
@@ -174,12 +174,17 @@
         },
         "blockingIds": {
           "type": "array",
-          "description": "IDs of primary-bot-authored threads that are both unresolved and missing a fresh disposition marker.",
+          "description": "IDs of primary-bot-authored threads that block Clause 2: unresolved and missing a fresh disposition marker, or holding a pending decision that no trusted account has resolved.",
           "items": { "type": "string" }
         },
         "pendingDecisionIds": {
           "type": "array",
-          "description": "The subset of blockingIds whose newest IDD reply is a pending decision: it carries **Awaiting maintainer decision**, alone or in a later paragraph of an **Accepted** reply. Such a thread stays blocking until a settled **Accepted** or **Rejected** reply follows the pending one.",
+          "description": "The subset of blockingIds whose newest IDD reply is a pending decision: it carries **Awaiting maintainer decision**, alone or in a later paragraph of an **Accepted** reply. Such a thread stays blocking until a settled **Accepted** or **Rejected** reply follows the pending one. A resolved one stays blocking too unless a trusted account resolved it: an IDD agent or trusted marker login, or a maintainer. A review bot resolving it does not count.",
+          "items": { "type": "string" }
+        },
+        "resolvedPendingDecisionIds": {
+          "type": "array",
+          "description": "The subset of pendingDecisionIds that is already resolved by an account that is not confirmed as trusted to settle a pending decision (a failed lookup reads the same way), so while the hold stays the thread must be reopened (GraphQL unresolveReviewThread) rather than answered; a settled reply after the maintainer's decision clears it. Present only when non-empty.",
           "items": { "type": "string" }
         },
         "blockingCount": {
