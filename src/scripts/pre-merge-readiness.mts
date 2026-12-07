@@ -67,6 +67,7 @@ import {
 } from './helper-cli-runner.mts';
 import { type ActivationResult, computeActivation } from './idd-activation.mts';
 import { type IddConfig, loadTrustedIddConfig } from './idd-config.mts';
+import type { ChangedFilesRecord } from './low-risk-tier-files.mts';
 import { maskMarkdownForScan } from './markdown-code.mts';
 import {
   normalizeMarkerPrefix,
@@ -1416,6 +1417,9 @@ export function collectPreMergeReadiness(
     baseRefName: string,
     headSha: string,
   ) => string = readScopeOverrunMergeBaseForRepo,
+  // Reserved for the low-risk tier report (#5523, child C1b). Unused for now,
+  // so no caller passes it and the collector's behavior is unchanged.
+  _changedFilesRecord?: ChangedFilesRecord,
 ): PreMergeReadinessReport {
   const args = parseArgs(argv);
   // --help used to exit from inside the parseArgs token loop; relocated
