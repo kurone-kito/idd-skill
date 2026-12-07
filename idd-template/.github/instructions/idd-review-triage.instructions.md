@@ -310,7 +310,7 @@ reviewer feedback:
     `resolvedBy { login }` (a `reviewThreads` node) first and re-run the check
     instead if a login with maintain or admin permission resolved it. If that
     thread is still listed after one re-run, keep the hold and report the
-    thread and its resolver to the maintainer. An F2
+    thread and its resolver to the maintainer; do not reopen it. An F2
     `missingThreads[]` entry with `reason: pending-decision` and
     `isResolved: true` can also come from a trusted resolver (F2 has no
     current review watermark, or feedback is newer than it), so for an F2-only

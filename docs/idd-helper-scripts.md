@@ -9108,7 +9108,10 @@ Compare the live base and default for D3.5 with
   confirmed as trusted (present only when non-empty); a thread that a trusted
   account resolved appears in neither list. The `reasons[]` entry and the next
   action say to reopen those listed entries. Reopen such a thread with
-  GitHub's `unresolveReviewThread` mutation and keep the hold.
+  GitHub's `unresolveReviewThread` mutation and keep the hold. Reopen no
+  thread that a login with maintain or admin permission resolved and that is
+  still listed after one re-run (a lookup that keeps failing): keep the hold
+  and report the thread and its resolver to the maintainer instead.
   Leave a pending thread unresolved until the decision.
   `resolve-review-thread --apply` refuses a `--body` that carries the marker
   before any network call. A thread target would resolve the thread, so post
