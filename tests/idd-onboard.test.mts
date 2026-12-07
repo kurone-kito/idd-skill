@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
+  copyFileSync,
   cpSync,
   existsSync,
   linkSync,
@@ -11705,6 +11706,78 @@ test('bin/idd-onboard.mjs --help documents the user-global modes (#4245)', () =>
   assert.match(help, /never runs them/);
 });
 
+test('a copied skill tree and version directory are named as unrecorded, with the move-aside recovery', {
+  skip: NO_USER_GLOBAL_INSTALL,
+}, () => {
+  const seed = makeUserGlobalSandbox();
+  const seeded = runUserGlobal(seed, ['--install-user-global'], {
+    script: ONBOARD_SCRIPT_PATH,
+  });
+  assert.equal(seeded.status, 0, seeded.stderr);
+
+  // Identical bytes, not in the receipt of this sandbox (issue #5551).
+  const sandbox = makeUserGlobalSandbox();
+  const copiedSkills: string[] = [];
+  for (const root of ['.claude', '.agents']) {
+    for (const skill of ['issue-authoring', 'idd-spec-audit']) {
+      const from = join(seed.home, root, 'skills', skill, 'SKILL.md');
+      const to = join(sandbox.home, root, 'skills', skill, 'SKILL.md');
+      mkdirSync(dirname(to), { recursive: true });
+      copyFileSync(from, to);
+      copiedSkills.push(to);
+    }
+  }
+  const versionDir = join(dataRootIn(sandbox), PACKAGE_JSON.version);
+  cpSync(join(dataRootIn(seed), PACKAGE_JSON.version), versionDir, {
+    recursive: true,
+  });
+
+  for (const args of [
+    ['--install-user-global', '--dry-run'],
+    ['--install-user-global'],
+  ]) {
+    const run = runUserGlobal(sandbox, args, { script: ONBOARD_SCRIPT_PATH });
+    assert.equal(run.status, 0, run.stderr);
+    assert.ok(
+      run.stdout.includes(
+        'Kept but not recorded in the receipt. Each path below blocks distribution selection on the routes named after it:',
+      ),
+    );
+    for (const skill of copiedSkills) {
+      assert.ok(
+        run.stdout.includes(
+          `  ${skill} (global SKILL.md; blocks the unpinned and outside-Git routes)\n`,
+        ),
+      );
+    }
+    assert.ok(
+      run.stdout.includes(
+        `  ${versionDir} (version directory; blocks the unpinned and outside-Git routes, and bind)\n`,
+      ),
+    );
+    assert.ok(
+      run.stdout.includes(
+        'move the skill directory that holds each named SKILL.md, or the named version directory, aside (rename it; do not delete it)',
+      ),
+    );
+    assert.ok(
+      run.stdout.includes('Rename each named payload file aside the same way.'),
+    );
+    assert.ok(run.stdout.includes('--install-user-global'));
+  }
+});
+
+test('a clean install prints no unrecorded list', {
+  skip: NO_USER_GLOBAL_INSTALL,
+}, () => {
+  const sandbox = makeUserGlobalSandbox();
+  const run = runUserGlobal(sandbox, ['--install-user-global'], {
+    script: ONBOARD_SCRIPT_PATH,
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stdout.includes('Kept but not recorded'), false);
+});
+
 test('a fresh install writes the payload, skills, entry files, and receipt, and prints the two commands without spawning anything', {
   skip: NO_USER_GLOBAL_INSTALL,
 }, () => {
@@ -11768,11 +11841,21 @@ test('a fresh install writes the payload, skills, entry files, and receipt, and 
     'no child process may start',
   );
 
-  const spec = `${PACKAGE_JSON.name}@${PACKAGE_JSON.version}`;
-  assert.match(run.stdout, new RegExp(`^  npm install -g ${spec}$`, 'mu'));
-  assert.match(run.stdout, new RegExp(`^  pnpm add -g ${spec}$`, 'mu'));
+  // The package is not published, so both commands name the commit archive,
+  // with the commit left as a placeholder (issue #5551).
+  const archive =
+    'https://codeload.github.com/kurone-kito/idd-skill/tar.gz/<commit>';
+  const printed = run.stdout.split('\n');
+  assert.ok(printed.includes(`  npm install -g ${archive}`));
+  assert.ok(printed.includes(`  pnpm add -g ${archive}`));
+  assert.equal(
+    run.stdout.includes(`${PACKAGE_JSON.name}@`),
+    false,
+    'no registry package spec is printed',
+  );
+  assert.ok(run.stdout.includes('not published to a registry'));
   assert.ok(
-    run.stdout.indexOf(`npm install -g ${spec}`) >
+    run.stdout.indexOf(`npm install -g ${archive}`) >
       run.stdout.lastIndexOf('create '),
     'the commands follow the report lines',
   );
