@@ -917,9 +917,10 @@ and the next action below. The codes for steps 4 to 6 are in
 
 ## Pull requests Resume relates to an issue
 
-Resume relates an open pull request to an issue only in the ways below. A pull
-request that names the issue in any other way reads as no pull request, so
-Resume can route to a `no-pr-*` reason even while that pull request is open.
+Resume relates an open pull request to an issue in the ways below. A pull
+request that names the issue in a way none of them covers is not related by the
+closing-keyword matcher, so Resume can route to a `no-pr-*` reason even while
+that pull request is open, unless another of these ways relates it.
 
 1. Closing keyword (`findIssueRelatedOpenPrs` in `resume-route-selection`). The
    pull request body relates to the issue when it contains a closing keyword
@@ -931,29 +932,38 @@ Resume can route to a `no-pr-*` reason even while that pull request is open.
    in block quotes and code is ignored, and the title and commit messages are
    not read. Issue `#3763` chose this rule. The keyword list is fixed in the
    code, so no config key or extension point changes it.
-2. A `Refs` line does not relate the pull request. `Refs #N`, `Part of #N`, and
-   a bare mention read as no relation, and `Refs: #N`, with a colon, is never
-   matched by either matcher. An adopter reported this on 2026-12-03 for pull
-   requests that carried `Refs #N` lines and expected Resume to see them.
+2. A `Refs` line does not relate the pull request through the closing-keyword
+   matcher. `Refs #N`, `Part of #N`, and a bare mention are not matched by it,
+   and `Refs: #N`, with a colon, is never matched by either matcher. The one
+   route that relates a pull request by a `Refs` line is point 3. An adopter
+   reported on 2026-12-03 that pull requests carrying `Refs #N` lines were not
+   seen by Resume, and expected them to be.
 3. Provisional-source route (`findProvisionalSourceOpenPrs`, issue `#4534`). A
-   pull request that must stay related without closing the issue relates only
-   when all three hold. First, its body names the issue with `Ref` or `Refs` in
-   any letter case, then whitespace (no colon), then `#N` or a same-repository
-   `owner/repo#N`, outside quotes and code. Second, every provisional decision
-   record marker on the issue is trusted and unedited, and at least one exists.
-   Third, the head ref starts with `issue/<N>-`. The matcher reads only those
-   recorded markers, never `dangerouslyAutoDecide`.
+   pull request that must stay related without closing the issue relates through
+   this route only when all three hold. First, its body names the issue with
+   `Ref` or `Refs` in any letter case, then whitespace (no colon), then `#N` or
+   a same-repository `owner/repo#N`, outside quotes and code. Second, every
+   provisional decision record marker on the issue is trusted and unedited, and
+   at least one exists. Third, the head ref starts with `issue/<N>-`. The
+   matcher reads only those recorded markers, never `dangerouslyAutoDecide`. The
+   markers are the provisional decision records described in the Provisional
+   Source Finalization section of this document, and the trusted logins come
+   from the repository's trusted marker configuration. When such a `Refs` pull
+   request sits beside a record marker that is untrusted or edited, Resume stops
+   with an error and does not read "no pull request", because the session may
+   have unpushed fixes on a branch that is already published.
 4. Claim A5(d) (`a5d-open-pr`, in `idd-helper-scripts.md`). It uses the
    closing-keyword matcher and GitHub's linked pull request data
    (`fetchOpenLinkedPrReferences`), which covers closing references and links
-   added in the Development sidebar. A `Refs` line is not a reference there
-   either.
+   added in the Development sidebar. A `Refs` line in the body is not a
+   reference there, but a pull request linked in the Development sidebar is.
 5. Resume Step 1 (`resume-claim-routing`) reads the same linked pull request
-   data, through `readOpenLinkedPrs` for the released-claim inheritance check and
-   through `resolveResumeLinkedPrState` for the forced-handoff check. A
-   `Refs`-only pull request is invisible there too, so the inheritance check can
-   pass while such a pull request is open. This follows from the code, not from
-   a run (preventive; no observed incident yet).
+   data, through `readOpenLinkedPrs` for the released-claim inheritance check
+   and through `resolveResumeLinkedPrState` for the forced-handoff check. A pull
+   request that names the issue only with a `Refs` line, and has no closing
+   reference and no Development sidebar link, is invisible there, so the
+   inheritance check can pass while such a pull request is open. This follows
+   from the code, not from a run (preventive; no observed incident yet).
 6. For a pull request that must not close its claimed issue, see "A pull request
    that must not close its claimed issue" under "E/F edge cases from field
    reports" in `idd-workflow.md`.
