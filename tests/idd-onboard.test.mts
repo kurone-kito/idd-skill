@@ -11738,6 +11738,9 @@ test('a copied skill tree and version directory are named as unrecorded, with th
         'move the skill directory that holds each named SKILL.md, or the named version directory, aside (rename it; do not delete it)',
       ),
     );
+    assert.ok(
+      run.stdout.includes('Rename each named payload file aside the same way.'),
+    );
     assert.ok(run.stdout.includes('--install-user-global'));
   }
 });

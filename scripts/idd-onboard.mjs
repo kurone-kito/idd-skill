@@ -6282,7 +6282,7 @@ function writeUnrecordedKept(paths) {
       '',
       'Kept but not recorded in the receipt. Each path below blocks distribution selection on the routes named after it:',
       ...rows,
-      'Recovery: move the skill directory that holds each named SKILL.md, or the named version directory, aside (rename it; do not delete it). Remove a current link that the receipt does not list, or that points at a moved directory. Then rerun --install-user-global.',
+      'Recovery: move the skill directory that holds each named SKILL.md, or the named version directory, aside (rename it; do not delete it). Rename each named payload file aside the same way. Remove a current link that the receipt does not list, or that points at a moved directory. Then rerun --install-user-global.',
       '',
     ].join('\n'),
   );

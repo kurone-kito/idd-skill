@@ -86,8 +86,9 @@ A file or `current` link that install keeps without recording it is shown with
 appears only in the list after the plan. Each listed path names the selection
 routes it blocks. The recovery is to move the skill directory that holds each
 named `SKILL.md`, or the named version directory, aside (rename it; do not
-delete it), remove a `current` link that the receipt does not list or that
-points at a moved directory, and rerun `--install-user-global`.
+delete it), rename each named payload file aside the same way, remove a
+`current` link that the receipt does not list or that points at a moved
+directory, and rerun `--install-user-global`.
 
 Exit codes: 0 means done, or planned with `--dry-run`. 1 means the run refused
 before writing anything, or failed after a clean plan. 2 means a usage error.
