@@ -2887,7 +2887,7 @@ function recheckHoldAfterVerify(state) {
   }
   return applyFail(
     'recovery-hold',
-    `Re-read the issue comments first: the automatic release may already be there. If an unclaimed-by marker for claim ${identity.claimId} is on the issue, the claim is already released: run lost-claim-cleanup (idd-claim.instructions.md) for it. Otherwise re-validate ownership (idd-overview-appendix.instructions.md, Abort). If the active claim no longer uses claim ${identity.claimId}, post nothing and run no cleanup. Post the release only while the claim still verifies, by hand: post-idd-marker --type unclaim --target issue ${state.issue} --agent-id ${identity.agentId} --claim-id ${identity.claimId} --timestamp <ISO-8601 UTC, YYYY-MM-DDTHH:MM:SSZ>, as a dry run and then with --apply. Then verify it on the issue, then run lost-claim-cleanup.`,
+    `Re-read the issue comments first: the automatic release may already be there. If an unclaimed-by marker for claim ${identity.claimId} is on the issue, the claim is already released: run lost-claim-cleanup (idd-claim.instructions.md) for it. Otherwise re-validate ownership (idd-overview-appendix.instructions.md, Abort). If the active claim no longer uses claim ${identity.claimId}, post nothing and run no cleanup. Post the release only while the claim still verifies, by hand, with the profile-selected post-idd-marker command (docs/idd-helper-scripts.md): --type unclaim --target issue ${state.issue} --agent-id ${identity.agentId} --claim-id ${identity.claimId} --timestamp <ISO-8601 UTC, YYYY-MM-DDTHH:MM:SSZ>, as a dry run and then with --apply. Then verify it on the issue, then run lost-claim-cleanup.`,
     `${cause}; the release of ${identity.claimId} could not be verified`,
   );
 }

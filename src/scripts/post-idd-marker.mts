@@ -2095,9 +2095,10 @@ below).
                        activity has advanced past the boundary, so it routes
                        back to triage instead of being marked handled.
   --timestamp <iso>    the marker's UTC time, in the form YYYY-MM-DDTHH:MM:SSZ
-                       (for example 2026-12-07T10:00:00Z). Fractional seconds are
-                       cut to whole seconds. An offset (such as +09:00), a value
-                       without seconds, or a date alone is refused.
+                       (for example 2026-12-07T10:00:00Z). A fraction, if given,
+                       has exactly three digits (for example .123Z) and is cut to
+                       whole seconds. Any other fraction, an offset (such as
+                       +09:00), a value without seconds, or a date alone is refused.
   --apply              POST the marker (default: dry-run prints it in a JSON envelope)
   --owner <owner>      repo owner (default: gh repo view)
   --repo <repo>        repo name (default: gh repo view)
