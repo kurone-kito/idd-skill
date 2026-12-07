@@ -141,6 +141,7 @@ function fakeRouting(
     },
     route,
     instructionsRoot: route === 'none' ? null : instructionsRoot,
+    bindBlocker: null,
   };
 }
 
@@ -1418,6 +1419,7 @@ const INJECTED_ROUTING: Array<[string, unknown, Record<string, unknown>]> = [
     {
       route: 'prepared-set',
       instructionsRoot: '/injected/root',
+      bindBlocker: null,
       report: {
         session: { id: OPT_IN_SESSION, binding: 'unbound' },
         verdict: 'coherent-candidate',
