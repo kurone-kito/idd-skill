@@ -139,57 +139,75 @@ The installer writes `receipt.json` in the data root when it runs
 whose payload chezmoi applies therefore has no receipt, and activation reports
 `migration-required` with receipt status `absent`.
 
-Decision (issue #5469, option 1): the installer owns the receipt on each
-machine, chezmoi deploys it there, and each re-import regenerates it.
+Decision (operator decision Q5, recorded 2026-12-07 in the authoring session of
+roadmap `#5547`; issue `#5552`): the installer owns `receipt.json` and the data
+root on each machine, and chezmoi manages neither. A script that chezmoi runs on
+a pin change reruns install and prepare. A plain chezmoi-managed receipt is
+unsupported, because bind writes a `.idd-selection-<key>.json` file under the
+version directory and appends one receipt entry for it for each bound session,
+so a managed copy stops matching what chezmoi wrote. This supersedes the half of
+option 1 in issue `#5469` in which chezmoi deploys the receipt (that option's
+text: "chezmoi deploys `receipt.json`, and each re-import regenerates it"), and
+it keeps installer ownership.
 
 The receipt records absolute paths, so it describes the machine that wrote it.
 The parser checks the `current` link entry and the OpenCode instruction target
 against the data root. Other entries, such as the skill dispatch files and the
 harness entry files, are absolute paths under the user's home. A receipt can
-therefore parse while listing another home's paths. Copy a receipt only to the
-machine that wrote it, and do not template one across machines (preventive; no
-observed incident yet).
+therefore parse while listing another home's paths. Do not copy, template, or
+manage a receipt (preventive; no observed incident yet).
 
-Consumer steps for each machine, as part of the re-import procedure:
+Chezmoi holds at most one `run_onchange_` script, keyed on the pin so that it
+runs again when the pin changes. Consumer steps for each machine, as part of the
+re-import procedure:
 
 0. Start from destinations the installer can own. The installer does not adopt
    existing files. It keeps an existing file whose bytes match what it would
    write, without listing it in the receipt, and it refuses an existing file
-   that differs. If chezmoi has already written the skill or entry files, both
-   cases apply, so reconcile them first. Observed in issue `#5469`: the install
-   refused an existing skill file that no receipt owned.
-1. Run `node scripts/idd-onboard.mjs --install-user-global` from the released
-   checkout. It writes the payload, the `current` link, and `receipt.json`. It
-   does not prepare a selection. Without a receipt, activation reports
-   `migration-required` (observed in issue `#5469`).
-2. Prepare the selected set from inside the checkout. Run
-   `node scripts/idd-onboard.mjs --distribution prepare` with `--session-id <id>`
-   and `--source <checkout>`, as described in
-   [Distribution selection](#distribution-selection). Bind refuses until a
-   verified, prepared selection exists. A bound session without preparation
-   reports `preparation-missing`, not `ready`.
-3. Put the `receipt.json` that exists after step 2 under chezmoi management for
-   that machine only. Chezmoi must be told to manage it, because it does not do
-   so by default. Capture it after preparation: prepare adds the prepared-set
-   entries to the receipt. In a verified run, a receipt captured before prepare
-   gave `migration-required`, and the one captured after gave
-   `binding-required`.
-4. Refresh on every re-import, and whenever the prepared set changes. Repeat
-   steps 1 to 3, because the receipt records the hash of each installed file
-   and the version link. A conflicting receipt is reported as
-   `not-verified-usable` (preventive; no observed incident yet). See
-   [Skill dispatch and migration](#skill-dispatch-and-migration).
-5. In each repository session, when activation reports `binding-required`, run
+   that differs. Chezmoi therefore manages none of the data root, the receipt,
+   the four skill directories, and the entry files that install edits
+   (`~/.claude/CLAUDE.md`, the Codex `AGENTS.md`, and `opencode.json`): remove
+   them from its source state, because a file rewritten to differ from what
+   install recorded makes the next install refuse it (preventive; no observed
+   incident yet). On a home that chezmoi has already written to, the first run
+   on that machine follows
+   [Migrate a copy-managed home](#migrate-a-copy-managed-home). Observed in issue
+   `#5469`: the install refused an existing skill file that no receipt owned.
+1. The script first creates the parents that the installer does not create: the
+   data root's parent, `~/.claude`, `~/.agents`, and `~/.config` when OpenCode
+   is selected, plus any other parent that [Preconditions](#preconditions)
+   names.
+2. From a checkout at the pinned commit, it runs
+   `node <checkout>/scripts/idd-onboard.mjs --install-user-global`. That writes
+   the payload, the `current` link, and `receipt.json`. It does not prepare a
+   selection.
+3. From the same checkout, it runs
+   `node <checkout>/scripts/idd-onboard.mjs --distribution prepare` with
+   `--session-id <id>`, `--source <checkout>`, and `--allow-root <checkout>`, as
+   described in [Distribution selection](#distribution-selection). The confined
+   root is the working directory plus each `--allow-root`, so the flag is needed
+   unless the checkout is under the working directory. A bound session without
+   preparation reports `preparation-missing`, not `ready`.
+4. A change of the pin runs the script again. A same-version rerun keeps the
+   existing bindings: in the replay of 2026-12-07, `receipt.json` and the
+   binding file stayed byte-identical, the bound session stayed `session-bound`,
+   and a new session was unbound until it bound. A rerun after a pin move is not
+   yet verified.
+5. Binds stay per session, outside the script. In each repository session, when
+   activation reports `binding-required`, run
    `node scripts/idd-onboard.mjs --distribution bind --session-id <id>`, then
-   rerun activation. It reports `ready` only after step 2 has succeeded.
+   rerun activation. It reports `ready` only after step 3 has succeeded.
 
-Verification on the released tag `v0.19.0` (isolated `HOME` and
-`XDG_DATA_HOME`, WSL, no real home touched): with the receipt present,
-activation reports `binding-required` (unpinned route: `coherent-candidate`;
-pinned route: `pin-preserved`). With the receipt absent it reports
-`migration-required`. After the receipt is restored and bind runs, both routes
-report `ready` with verdict `session-bound`. The pinned route used the
-`ephemeral-npx` helper runtime with `packageSpec` set to the `v0.19.0` commit.
+The verification below was measured on the released tag `v0.19.0` under the
+earlier receipt-restore flow of issue `#5469`, in which chezmoi captured the
+receipt after preparation. Q5 replaced that flow. The results still show how the
+receipt changes the verdicts. With the receipt present, activation reports
+`binding-required` (unpinned route: `coherent-candidate`; pinned route:
+`pin-preserved`). With the receipt absent it reports `migration-required`. After
+the receipt was restored and bind ran, both routes reported `ready` with verdict
+`session-bound`. The run used an isolated `HOME` and `XDG_DATA_HOME`, WSL, and no
+real home. The pinned route used the `ephemeral-npx` helper runtime with
+`packageSpec` set to the `v0.19.0` commit.
 
 ## Skill dispatch and migration
 
@@ -249,13 +267,8 @@ its bundle digest marker, so builds whose instructions and frontmatter are
 identical still match only their own set. An older set without that template
 still matches only through full copied bundles.
 
-Migrate from copied skills in this order:
-
-1. Prepare the build from a trusted checkout:
-   `idd-onboard --distribution prepare --session-id <id> --source <checkout>`.
-2. Run `--install-user-global` from the same build.
-3. In each repository session, rerun activation and bind when it reports
-   `binding-required`: `idd-onboard --distribution bind --session-id <id>`.
+To migrate from copied skills or from a copied data root, follow
+[Migrate a copy-managed home](#migrate-a-copy-managed-home).
 
 Until a matching set is prepared, the dispatcher stops and reports the
 inspection `verdict` and `recovery`; it never loads a copied global contract
@@ -263,8 +276,10 @@ instead. After an install with no matching prepared set, an unpinned
 repository or a run outside Git reports `migration-required` with recovery
 `migrate`, and a pinned repository reports `not-verified-usable` with
 recovery `reselect`. Recovery `prepare` appears only when a matching set
-exists but has lost files. In each case the fix is step 1 above: prepare the
-installed build, then rerun activation. Preparation reads
+exists but has lost files. For an unpinned repository or a run outside Git,
+prepare the installed build, then rerun activation. For a pinned repository,
+prepare the pinned commit instead; a pin that is not a full 40-character commit,
+or one at v0.17.0 or older, must move first. Preparation reads
 `schemas/distribution-manifest.schema.json` from the source commit, so a commit
 without that file cannot be prepared. That covers every release through
 v0.17.0. The global dispatcher has no set to load for such a build and stops;
@@ -283,6 +298,205 @@ yet). It does not rewrite external host wrappers or silently fall back to a
 copied global contract.
 External wrappers remain operator-owned and must be diagnosed or updated by
 their owner.
+
+## Migrate a copy-managed home
+
+A copy-managed home is one where a copy tool, such as `cp -a`, `rsync -a`, or
+chezmoi, deployed the data root, the skill directories, or the managed entry
+blocks instead of the installer. The installer never adopts such files. It keeps
+one whose bytes match without recording it, so that uninstall never removes a
+file the installer did not write (issue `#4243`, rule S1), and it refuses one
+that differs. The route is therefore to move each copy aside and let install and
+prepare write it again. Operator decision Q3, recorded 2026-12-07 in the
+authoring session of roadmap `#5547`, chose move-aside over adopting. Adopters
+hit the refusals below in the reports of 2026-12-01 and 2026-12-03 and in the
+replays of 2026-12-07 (issue `#5552`), and the rerun of 2026-12-08 reproduced
+each of them.
+
+First stop the copy tool from deploying the data root and the four skill
+directories (`~/.claude/skills/issue-authoring`, `~/.claude/skills/idd-spec-audit`,
+`~/.agents/skills/issue-authoring`, and `~/.agents/skills/idd-spec-audit`), or it
+puts the copies back. It must not rewrite the entry files either: install edits
+`~/.claude/CLAUDE.md`, the Codex `AGENTS.md`, and `opencode.json` in place, and
+a tool that later rewrites one of them so that it no longer matches what
+install recorded makes the next install refuse it. A file that already carries
+the matching block is the exception, and entry 7 describes it. To move a copy
+aside, rename it with `mv` into a backup directory outside both skill roots,
+because a moved copy left in a skill root can still be read as a skill. Never
+delete a copy. These warnings are preventive; no observed incident yet.
+
+In the checklist, `<data root>` is the `idd-skill` directory that the Payload
+row of [What gets written](#what-gets-written) names, and `<checkout>` is the
+checkout that install runs from. Each entry says how to recognize the piece, what
+to compare with the checkout first, the action, and what happens if you skip it.
+
+1. **Data root without `receipt.json`.**
+   - Recognize: `<data root>` exists and `<data root>/receipt.json` does not. A
+     home that chezmoi, `rsync`, or `cp` filled looks like this, and so does a
+     home whose receipt was deleted in place. A `receipt.json` that exists but
+     was copied from another home is treated the same way, because it describes
+     that home.
+   - Compare: the version directory name with `version` in
+     `<checkout>/package.json`, and each `prepared/<commit>` name with
+     `git -C <checkout> rev-parse HEAD`. A different name is a different build.
+   - Action: move the whole data root aside. That also covers entries 2 to 5
+     whenever they sit inside it. Its prepared sets and session bindings go with
+     it, and prepare and bind write them again.
+   - If skipped: prepare refuses with "already exists without an installer
+     receipt". Install keeps identical files without recording them and, with
+     nothing left to create, writes no `receipt.json`, so an unpinned run or a
+     run outside Git reports `migration-required`. A copied receipt whose
+     `current` link or OpenCode instruction names another data root makes
+     install and prepare refuse it as "corrupt", and inspect reports
+     `not-verified-usable` with recovery `reselect` (observed 2026-12-08, issue
+     `#5552`). The corrupt check does not refuse one copied from a home with the
+     same data-root path, although it lists files this installer never wrote,
+     and a later check, such as a hash mismatch on a listed file, may refuse it.
+2. **`current` is a directory.**
+   - Recognize: `ls -ld <data root>/current` starts with `d`, not `l`. A copy
+     made with `cp -rL` has this shape.
+   - Compare: it holds a second copy of a version directory, and nothing links
+     to it.
+   - Action: move the whole data root aside (entry 1).
+   - If skipped: install refuses with "is a directory, not a link; refusing to
+     replace it".
+3. **`current` is a link.**
+   - Recognize: `readlink <data root>/current` prints a target. A copy made
+     with `cp -a` or `rsync -a`, a chezmoi `symlink_` entry, and a home whose
+     `receipt.json` was removed in place all leave a link.
+   - Compare: the target with this home's `<data root>/<version>`. Check for a
+     missing `receipt.json` first, because a link to this home's own version
+     directory draws no refusal.
+   - Action: move the whole data root aside (entry 1).
+   - If skipped: a link to this home's own version directory is kept
+     (`keep ... (already points at ...)`), recorded only if the receipt already
+     lists it. With nothing else for install to create, prepare then refuses as
+     in entry 1; if install wrote a receipt for another piece, the result is the
+     missing receipt-owned `current` of entry 5. A link whose target is not a
+     version directory directly under this home's data root makes install refuse
+     with "not a version directory directly under the data root; refusing to
+     replace it".
+4. **Copied `prepared/`.**
+   - Recognize: `<data root>/prepared` exists beside a receipt that has no
+     matching directory entry for it.
+   - Compare: each `prepared/<commit>` name with
+     `git -C <checkout> rev-parse HEAD`. A set for another commit belongs to
+     another build.
+   - Action: move `prepared` aside, or the whole data root (entry 1); prepare
+     writes it again.
+   - If skipped: prepare refuses with "exists without a matching directory entry
+     in the receipt; refusing to adopt it".
+5. **Copied or pre-existing version directory.**
+   - Recognize: `<data root>/<version>` existed before the first install, even
+     if it holds a single file such as `user-global/entry.md`.
+   - Compare: its name with `version` in `<checkout>/package.json`. A copy from
+     an older release is a different build.
+   - Action: move the version directory aside, or the whole data root (entry 1).
+     If `current` then dangles, install refuses it as "a dangling link"; remove
+     that one link and run install again.
+   - If skipped: install keeps the files that already match without recording
+     them, so there is no receipt-owned `current` version directory. Unpinned
+     routes report `migration-required` even after prepare, and no route can
+     bind.
+6. **Identical skill copies.**
+   - Recognize: the four `SKILL.md` files exist before the first install.
+   - Compare: the `--dry-run` of sequence step 3, once the other entries are
+     done, because a dry run prints no plan lines while any refusal remains. A
+     `keep` line for a `SKILL.md` means its bytes match what install would
+     write, and a refusal that names it means they differ.
+   - Action: move the four skill directories aside.
+   - If skipped: identical copies are kept without being recorded, so the
+     unpinned and outside-Git routes report `migration-required`. A differing
+     copy is refused with "exists with different bytes and is not listed by the
+     receipt; refusing to overwrite it".
+7. **Managed entry block from another home.**
+   - Recognize: `~/.claude/CLAUDE.md` holds a block between
+     `<!-- idd-skill:user-global:begin -->` and
+     `<!-- idd-skill:user-global:end -->` whose `@` import names an absolute
+     path.
+   - Compare: that path with this home's
+     `<data root>/current/user-global/entry.md`.
+   - Action: back up the file, then remove only the lines between the two
+     markers, the markers included, and leave the rest of the file as it is.
+   - If skipped: install refuses with "holds a managed block that install did
+     not record and that differs from the entry text; refusing; remove the stale
+     block and rerun install". A block that already matches is kept without
+     being recorded, so uninstall leaves it. The block in the Codex `AGENTS.md`
+     carries the entry text instead of a path, so it matches across homes on one
+     release, and a block from another release is refused with the same message
+     and handled the same way. A copied
+     `opencode.json` that names another home's `entry.md` is not refused:
+     install adds this home's string next to the old one (observed 2026-12-08
+     in the rerun for issue `#5552`), so delete the stale string by hand.
+
+Then run this sequence. It was verified on Linux (WSL) in the replays of
+2026-12-07 and rerun on 2026-12-08, from a non-Git directory, in a sandbox
+`HOME` with no `XDG_DATA_HOME`, `XDG_CONFIG_HOME`, or `CODEX_HOME`.
+
+1. Create the missing parents that [Preconditions](#preconditions) names: the
+   data root's parent, `~/.claude`, `~/.agents`, `~/.config` when OpenCode is
+   selected, and the parent of a qualified `CODEX_HOME` when Codex CLI is
+   selected. Install refuses before any write while one is missing (observed on
+   a fresh home, 2026-12-07, issue `#5552`).
+2. Work through the checklist.
+3. Run `node <checkout>/scripts/idd-onboard.mjs --install-user-global`, with
+   `--dry-run` first. Without `--harness`, install selects all three harnesses
+   (Claude Code, Codex CLI, and OpenCode), so the parents of step 1 for all
+   three must exist.
+4. Prepare the build:
+
+   ```sh
+   node <checkout>/scripts/idd-onboard.mjs --distribution prepare \
+     --session-id <id> --source <checkout> --allow-root <checkout>
+   ```
+
+   Prepare confines `--source` to the working directory plus each `--allow-root`
+   value. Run from anywhere else without the flag, it exits 2 with "--source
+   resolves outside the confined root(s)". It also exits 2 without a non-empty
+   `--session-id`. Both were observed 2026-12-07 (issue `#5552`). For an
+   unpinned repository or a run outside Git, use the same clean checkout, at one
+   commit, for install and prepare: prepare fails on a checkout whose files
+   differ from its commit, and a set prepared from another commit than the
+   installed payload leaves `migration-required` (observed 2026-12-08, issue
+   `#5552`). A pinned repository needs the set for its pin; see the paragraph on
+   pins below.
+5. From a directory outside Git, run this. It reports `coherent-candidate`:
+
+   ```sh
+   node <checkout>/scripts/idd-onboard.mjs --distribution inspect \
+     --session-id <id>
+   ```
+
+6. In each repository session, rerun activation, and bind only when it reports
+   `binding-required`. Both commands need the helper commands on `PATH`; see the
+   paragraph on them below.
+
+On native Windows, in a release or checkout without the fix of issue `#5548`,
+prepare writes the set and then exits 1 with "no-follow manifest read", and a
+retry fails the same way (observed in the native Windows replay of 2026-12-07).
+The next step there is `--distribution inspect`, not a retry.
+
+`--install-user-global` writes nothing under `~/.local/bin`, although the entry
+text names `idd-onboard` and `idd-activation`. Until those are on `PATH`, run
+`node <checkout>/scripts/idd-onboard.mjs`, or install the `user-global` profile
+from a commit archive, as the `user-global` bullet of
+[Profile Wiring Surface](idd-helper-scripts.md#profile-wiring-surface)
+describes.
+
+A repository pin uses the commit form: a full 40-character commit after `#` or
+`/`, such as a codeload archive URL ending in the commit. Activation then needs
+the set prepared for exactly that commit, so run prepare from a clean checkout
+at the pinned commit instead of from the installed build. An unpinned
+repository, or a run outside Git, still uses the set that step 4 prepares. A
+pin at v0.17.0 or older cannot be prepared, because those releases ship no
+`schemas/distribution-manifest.schema.json`, so the pin must move to a later
+commit. A pin that is not in the commit form stays `reselect`.
+
+A repository whose committed instruction files differ from the prepared set
+stays `migration-required` by design. A repository that keeps its own
+instruction tree opts in with `instructionsSource` set to `repository-local`,
+which needs an installed gate of v0.20.0 or later (pull request `#5482`); see
+[Activation gate and context cost](#activation-gate-and-context-cost).
 
 ## Uninstall
 

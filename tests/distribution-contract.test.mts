@@ -327,6 +327,73 @@ test('distribution selection section states route precedence and provenance', ()
   }
 });
 
+/**
+ * The text of one `## ` section of the user-global install guide, from its
+ * heading up to the next `## ` heading, with whitespace collapsed so a line
+ * wrap cannot split an asserted string. A `### ` subsection stays inside it.
+ */
+function installGuideSection(heading: string): string {
+  const document = readFileSync(
+    join(ROOT, 'docs/user-global-install.md'),
+    'utf8',
+  );
+  const start = document.search(
+    new RegExp(`^## ${heading.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}$`, 'mu'),
+  );
+  assert.ok(start >= 0, `missing section: ${heading}`);
+  const rest = document.slice(start + 1);
+  const next = rest.search(/\n## /u);
+  return (next < 0 ? rest : rest.slice(0, next)).replace(/\s+/gu, ' ');
+}
+
+test('copy-managed migration section names each precondition and recovery', () => {
+  const section = installGuideSection('Migrate a copy-managed home');
+  const strings = [
+    'already exists without an installer receipt',
+    'is a directory, not a link',
+    'not a version directory directly under the data root',
+    'exists without a matching directory entry in the receipt',
+    'no receipt-owned',
+    'remove the stale block and rerun install',
+    '--session-id',
+    '--allow-root',
+    'no-follow manifest read',
+    '~/.local/bin',
+    'scripts/idd-onboard.mjs',
+    'idd-helper-scripts.md',
+    'schemas/distribution-manifest.schema.json',
+    'instructionsSource',
+    'binding-required',
+    'dangling',
+  ];
+  for (const text of strings) {
+    assert.ok(section.includes(text), text);
+  }
+});
+
+test('chezmoi section keeps the receipt installer-owned', () => {
+  const section = installGuideSection(
+    'Receipt ownership on chezmoi-managed homes',
+  );
+  const strings = [
+    'run_onchange_',
+    '~/.agents',
+    '--install-user-global',
+    '--distribution prepare',
+    '--session-id',
+    '.idd-selection-',
+    '#5469',
+    '#migrate-a-copy-managed-home',
+    '--allow-root',
+    'same-version',
+    'pin move',
+    'not yet verified',
+  ];
+  for (const text of strings) {
+    assert.ok(section.includes(text), text);
+  }
+});
+
 test('four route fixtures match their expected reports and validate', () => {
   const manifest = readJson<DistributionManifest>(
     'fixtures/schemas/distribution-manifest.valid.json',
