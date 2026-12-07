@@ -1176,6 +1176,12 @@
       "glob": "idd-template/.github/instructions/**",
       "pattern": "no\\s+fallback\\s+wrapper\\s+exists\\s+for\\s+arbitrary\\s+git\\s+subcommands,\\s+stop\\s+and\\s+ask\\s+first",
       "message": "Lite D1 skips a signer that needs a terminal and falls back to an unsigned rebase instead of stopping (issue #4973). Do not restore the old step 4 sentence."
+    },
+    {
+      "id": "config-example-package-spec-release-tag",
+      "glob": "**/config.example.jsonc",
+      "pattern": "commit(?:\\s|/)+or(?:\\s|/)+release(?:\\s|/)+tag",
+      "message": "Distribution selection accepts only a full 40-character commit as helperRuntime.packageSpec, so the config example must not offer a release tag (adopter report dated 2026-12-02; issue #5554)."
     }
   ],
   "rootMarkdownAllowlist": {
