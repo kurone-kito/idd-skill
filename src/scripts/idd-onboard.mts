@@ -63,8 +63,6 @@ import {
   closeSync,
   copyFileSync,
   existsSync,
-  constants as fsConstants,
-  fstatSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -88,6 +86,9 @@ import type {
 import {
   bindDistributionSelection,
   inspectDistributionSelection,
+  isNoFollowReadSupported,
+  NODE_FS_OPS,
+  readNoFollowBytes,
 } from './distribution-selection.mts';
 import { safeGhText } from './gh-exec.mts';
 import type {
@@ -137,6 +138,7 @@ import {
   prepareDistributionSet,
   uninstallPayload,
 } from './user-global-install.mts';
+import type { FsOps } from './user-global-paths.mts';
 import {
   loadJson,
   validate,
@@ -7325,6 +7327,12 @@ export interface DistributionCliServices {
   }): BindDistributionSelectionResult;
   resolveCommit(sourceRoot: string, requested?: string): string;
   readManifest(preparedPath: string): unknown;
+  /**
+   * Whether `readManifest` can run on this host. Prepare asks it before it
+   * writes anything, because the manifest read follows the write. A service
+   * set that omits it skips the check: its own `readManifest` owns that.
+   */
+  canReadManifest?(): boolean;
 }
 
 function validateDistributionReport(
@@ -7384,30 +7392,18 @@ function resolveDistributionCheckoutCommit(
   return resolvedCommit;
 }
 
-function readPreparedDistributionManifest(preparedPath: string): unknown {
-  const noFollow = fsConstants.O_NOFOLLOW;
-  const nonBlock = fsConstants.O_NONBLOCK;
-  if (noFollow === undefined || nonBlock === undefined) {
-    throw new Error(
-      'this platform does not support the no-follow manifest read required for distribution preparation',
-    );
-  }
+/**
+ * Read the manifest that prepare just wrote, through the shared no-follow
+ * reader: the POSIX flags, or the Windows helper when Node leaves them
+ * undefined. A link at the manifest path, a file with several hard links, and
+ * a non-regular file are all refused.
+ */
+export function readPreparedDistributionManifest(
+  preparedPath: string,
+  fs: FsOps = NODE_FS_OPS,
+): unknown {
   const manifestPath = join(preparedPath, DISTRIBUTION_MANIFEST_NAME);
-  const descriptor = openSync(
-    manifestPath,
-    fsConstants.O_RDONLY | noFollow | nonBlock,
-  );
-  try {
-    const stat = fstatSync(descriptor);
-    if (!stat.isFile() || stat.nlink !== 1) {
-      throw new Error(
-        `${manifestPath} is not a single-link regular manifest file`,
-      );
-    }
-    return JSON.parse(readFileSync(descriptor, 'utf8')) as unknown;
-  } finally {
-    closeSync(descriptor);
-  }
+  return JSON.parse(readNoFollowBytes(manifestPath, fs, true).toString('utf8'));
 }
 
 function distributionFailure(
@@ -7447,6 +7443,7 @@ export function executeDistributionCli(
     bind: bindDistributionSelection,
     resolveCommit: resolveDistributionCheckoutCommit,
     readManifest: readPreparedDistributionManifest,
+    canReadManifest: () => isNoFollowReadSupported(NODE_FS_OPS),
   },
 ): DistributionCliOutcome {
   if (!['inspect', 'prepare', 'bind'].includes(command.operation)) {
@@ -7553,6 +7550,13 @@ export function executeDistributionCli(
   }
 
   try {
+    // The manifest read follows the write, so a host that cannot read it must
+    // refuse here, before the set and the receipt are written (issue #5548).
+    if (services.canReadManifest !== undefined && !services.canReadManifest()) {
+      throw new Error(
+        'this platform does not support the no-follow manifest read required for distribution preparation; refusing before any write',
+      );
+    }
     const prepared = withSanitizedGitEnvironment(() =>
       services.prepare({
         sourceRoot: command.sourceRoot as string,
