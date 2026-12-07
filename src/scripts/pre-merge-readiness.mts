@@ -1417,9 +1417,14 @@ export function collectPreMergeReadiness(
     baseRefName: string,
     headSha: string,
   ) => string = readScopeOverrunMergeBaseForRepo,
-  // Reserved for the low-risk tier report (#5523, child C1b). Unused for now,
-  // so no caller passes it and the collector's behavior is unchanged.
-  _changedFilesRecord?: ChangedFilesRecord,
+  // Reserved for the low-risk tier report (#5523, child C1b): a reader of one
+  // pull request's changed-file record. The default reads nothing, so the
+  // collector's behavior is unchanged until C1b passes a reader.
+  _changedFilesRecord: (
+    owner: string,
+    repo: string,
+    prNumber: number,
+  ) => ChangedFilesRecord | null = () => null,
 ): PreMergeReadinessReport {
   const args = parseArgs(argv);
   // --help used to exit from inside the parseArgs token loop; relocated
