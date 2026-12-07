@@ -3,14 +3,17 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { injectGeneratedFromBanner } from '../src/scripts/consistency-helpers.mts';
 import {
   bindDistributionSelection,
+  DISTRIBUTION_CAUSE_CODES,
   type DistributionBindBlocker,
+  type DistributionCauseCode,
   type DistributionSelectionOptions,
+  type DistributionSelectionReport,
   inspectDistributionRouting,
   inspectDistributionSelection,
   readNoFollowBytes,
@@ -3034,4 +3037,380 @@ test('a version-only pin cannot preserve one matching prepared commit', () => {
   assert.equal(report.verdict, 'not-verified-usable');
   assert.equal(report.source, 'repository-pin');
   assert.equal(report.selected, null);
+});
+
+// #5550: each refused verdict names the check behind it. Every case reaches its
+// return through a real fixture, and the table covers each code in the schema.
+const SCHEMA_PATH = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  '..',
+  'schemas',
+  'distribution-selection.schema.json',
+);
+const OVERVIEW_INSTRUCTION =
+  '.github/instructions/idd-overview-core.instructions.md';
+
+function writeRepositoryPolicy(fixture: Fixture, text: string): void {
+  const path = join(fixture.repo, '.github', 'idd', 'config.json');
+  fs.mkdirSync(dirname(path), { recursive: true });
+  fs.writeFileSync(path, text);
+}
+
+function dropReceiptEntries(
+  fixture: Fixture,
+  drop: (path: string) => boolean,
+): void {
+  const receipt = readReceipt(fixture.dataRoot, windowsFs);
+  assert.equal(receipt.state, 'valid');
+  writeReceipt(
+    fixture.dataRoot,
+    receipt.receipt.entries.filter((entry) => !drop(entry.path)),
+    windowsFs,
+  );
+}
+
+interface CauseCase {
+  code: DistributionCauseCode;
+  verdict: DistributionSelectionReport['verdict'];
+  recovery: DistributionSelectionReport['recovery'];
+  paths?: string[];
+  setup(fixture: Fixture): void;
+}
+
+const CAUSE_CASES: readonly CauseCase[] = [
+  {
+    code: 'receipt-conflict',
+    verdict: 'not-verified-usable',
+    recovery: 'reselect',
+    setup: (fixture) => {
+      fs.writeFileSync(join(fixture.dataRoot, 'receipt.json'), '{ not json\n');
+    },
+  },
+  {
+    code: 'policy-diagnostic',
+    verdict: 'not-verified-usable',
+    recovery: 'reselect',
+    setup: (fixture) => {
+      fixture.addPreparedSet(COMMIT_A, 'one');
+      fixture.installCurrent(COMMIT_A, '1.0.0', 'one');
+      writeRepositoryPolicy(fixture, '{invalid json\n');
+    },
+  },
+  {
+    code: 'policy-diagnostic',
+    verdict: 'not-verified-usable',
+    recovery: 'reselect',
+    setup: (fixture) => {
+      fixture.addPreparedSet(COMMIT_A, 'one');
+      fixture.installCurrent(COMMIT_A, '1.0.0', 'one');
+      assert.equal(
+        bindDistributionSelection(fixture.options()).status,
+        'created',
+      );
+      rewriteBindingSelection(fixture, (selected) => {
+        selected.components.skillBundles['idd-spec-audit'].provenance.commit =
+          COMMIT_B;
+      });
+      writeRepositoryPolicy(fixture, '{invalid json\n');
+    },
+  },
+  {
+    code: 'receipt-unsupported-legacy',
+    verdict: 'migration-required',
+    recovery: 'migrate',
+    setup: (fixture) => {
+      fs.writeFileSync(
+        join(fixture.dataRoot, 'receipt.json'),
+        '{"version": 0}\n',
+      );
+    },
+  },
+  {
+    code: 'binding-conflict',
+    verdict: 'not-verified-usable',
+    recovery: 'reselect',
+    setup: (fixture) => {
+      fixture.addPreparedSet(COMMIT_A, 'one');
+      fixture.installCurrent(COMMIT_A, '1.0.0', 'one');
+      assert.equal(
+        bindDistributionSelection(fixture.options()).status,
+        'created',
+      );
+      rewriteBindingSelection(fixture, (selected) => {
+        selected.components.skillBundles['idd-spec-audit'].provenance.commit =
+          COMMIT_B;
+      });
+    },
+  },
+  {
+    code: 'binding-stale',
+    verdict: 'migration-required',
+    recovery: 'migrate',
+    setup: (fixture) => {
+      fixture.addPreparedSet(COMMIT_A, 'one');
+      fixture.installCurrent(COMMIT_A, '1.0.0', 'one');
+      assert.equal(
+        bindDistributionSelection(fixture.options()).status,
+        'created',
+      );
+      fixture.pin(`github:acme/app#${COMMIT_A}`);
+    },
+  },
+  {
+    code: 'binding-stale',
+    verdict: 'migration-required',
+    recovery: 'migrate',
+    setup: (fixture) => {
+      fixture.addPreparedSet(COMMIT_A, 'one', OVERVIEW_INSTRUCTION);
+      fixture.installCurrent(COMMIT_A, '1.0.0', 'one', OVERVIEW_INSTRUCTION);
+      assert.equal(
+        bindDistributionSelection(fixture.options()).status,
+        'created',
+      );
+      const setRoot = join(fixture.preparedRoot, COMMIT_A);
+      dropReceiptEntries(
+        fixture,
+        (path) => path === setRoot || path.startsWith(`${setRoot}${sep}`),
+      );
+      fs.rmSync(setRoot, { recursive: true, force: true });
+      const local = join(fixture.repo, OVERVIEW_INSTRUCTION);
+      fs.mkdirSync(dirname(local), { recursive: true });
+      fs.writeFileSync(local, 'locally kept\n');
+    },
+  },
+  {
+    code: 'repository-identity-unavailable',
+    verdict: 'not-verified-usable',
+    recovery: 'reselect',
+    setup: (fixture) => {
+      fixture.addPreparedSet(COMMIT_A, 'same');
+      fixture.installCurrent(COMMIT_A, '1.0.0', 'same');
+      fixture.pin('@acme/idd-skill@1.0.0');
+      removeOrigin(fixture);
+    },
+  },
+  {
+    code: 'pin-not-commit',
+    verdict: 'not-verified-usable',
+    recovery: 'reselect',
+    setup: (fixture) => {
+      fixture.addPreparedSet(COMMIT_A, 'one');
+      fixture.installCurrent(COMMIT_A, '1.0.0', 'one');
+      fixture.pin('@acme/idd-skill@1.0.0');
+    },
+  },
+  {
+    code: 'receipt-absent',
+    verdict: 'migration-required',
+    recovery: 'migrate',
+    setup: () => {},
+  },
+  {
+    code: 'pinned-commit-not-prepared',
+    verdict: 'not-verified-usable',
+    recovery: 'reselect',
+    setup: (fixture) => {
+      fixture.addPreparedSet(COMMIT_A, 'one');
+      fixture.installCurrent(COMMIT_A, '1.0.0', 'one');
+      fixture.pin(`github:acme/app#${COMMIT_B}`);
+    },
+  },
+  {
+    code: 'current-not-receipt-owned',
+    verdict: 'migration-required',
+    recovery: 'migrate',
+    paths: ['current', '1.0.0'],
+    setup: (fixture) => {
+      fixture.addPreparedSet(COMMIT_A, 'one');
+      fixture.installCurrent(COMMIT_A, '1.0.0', 'one');
+      const versionRoot = join(fixture.dataRoot, '1.0.0');
+      dropReceiptEntries(
+        fixture,
+        (path) =>
+          path === join(fixture.dataRoot, 'current') ||
+          path === versionRoot ||
+          path.startsWith(`${versionRoot}${sep}`),
+      );
+    },
+  },
+  {
+    code: 'unowned-skill-copy',
+    verdict: 'migration-required',
+    recovery: 'migrate',
+    paths: ['.claude/skills/issue-authoring/SKILL.md'],
+    setup: (fixture) => {
+      fixture.addPreparedSet(COMMIT_A, 'one');
+      fixture.installCurrent(COMMIT_A, '1.0.0', 'one');
+      const copy = join(
+        fixture.home,
+        '.claude',
+        'skills',
+        'issue-authoring',
+        'SKILL.md',
+      );
+      dropReceiptEntries(fixture, (path) => path === copy);
+    },
+  },
+  {
+    code: 'no-matching-prepared-set',
+    verdict: 'migration-required',
+    recovery: 'migrate',
+    setup: (fixture) => {
+      fixture.addPreparedSet(COMMIT_A, 'one');
+      fixture.installCurrent(COMMIT_A, '1.0.0', 'one');
+      fs.writeFileSync(
+        join(fixture.dataRoot, '1.0.0', 'user-global', 'entry.md'),
+        'changed after install\n',
+      );
+    },
+  },
+  {
+    code: 'ambiguous-match',
+    verdict: 'not-verified-usable',
+    recovery: 'reselect',
+    setup: (fixture) => {
+      const template = '# Installed skill dispatcher\n';
+      const shared = 'entry shared across prepared sets\n';
+      fixture.addPreparedSet(
+        COMMIT_A,
+        'same',
+        'user-global/entry.md',
+        shared,
+        template,
+      );
+      fixture.addPreparedSet(
+        COMMIT_B,
+        'same',
+        'user-global/entry.md',
+        shared,
+        template,
+      );
+      fixture.installCurrent(
+        COMMIT_A,
+        '1.0.0',
+        'same',
+        'user-global/entry.md',
+        shared,
+        template,
+      );
+      removeOrigin(fixture);
+    },
+  },
+  {
+    code: 'candidate-error',
+    verdict: 'not-verified-usable',
+    recovery: 'reselect',
+    setup: (fixture) => {
+      fixture.addPreparedSet(COMMIT_A, 'one');
+      fixture.installCurrent(COMMIT_A, '1.0.0', 'one');
+      corruptPreparedManifest(fixture, COMMIT_A);
+    },
+  },
+  {
+    code: 'local-instructions-differ',
+    verdict: 'migration-required',
+    recovery: 'migrate',
+    setup: (fixture) => {
+      fixture.addPreparedSet(COMMIT_A, 'one', OVERVIEW_INSTRUCTION);
+      fixture.installCurrent(COMMIT_A, '1.0.0', 'one', OVERVIEW_INSTRUCTION);
+      const local = join(fixture.repo, OVERVIEW_INSTRUCTION);
+      fs.mkdirSync(dirname(local), { recursive: true });
+      fs.writeFileSync(local, 'locally changed\n');
+    },
+  },
+  {
+    code: 'prepared-files-missing',
+    verdict: 'preparation-missing',
+    recovery: 'prepare',
+    setup: (fixture) => {
+      fixture.addPreparedSet(COMMIT_A, 'one');
+      fixture.installCurrent(COMMIT_A, '1.0.0', 'one');
+      fixture.pin(`github:acme/app#${COMMIT_A}`);
+      fs.unlinkSync(
+        join(
+          fixture.preparedRoot,
+          COMMIT_A,
+          'skills',
+          'issue-authoring',
+          'SKILL.md',
+        ),
+      );
+      const receipt = readReceipt(fixture.dataRoot, windowsFs);
+      assert.equal(receipt.state, 'valid');
+      const missing = join(
+        fixture.preparedRoot,
+        COMMIT_A,
+        'skills',
+        'issue-authoring',
+        'SKILL.md',
+      );
+      writeReceipt(
+        fixture.dataRoot,
+        receipt.receipt.entries.filter((entry) => entry.path !== missing),
+        windowsFs,
+      );
+    },
+  },
+];
+
+test('the cause names the check behind each refused verdict', () => {
+  const covered = new Set<string>();
+  const schema = JSON.parse(fs.readFileSync(SCHEMA_PATH, 'utf8')) as {
+    properties: {
+      cause: {
+        properties: {
+          code: { enum: string[] };
+          paths: { items: { pattern: string } };
+        };
+      };
+    };
+  };
+  const pathPattern = new RegExp(
+    schema.properties.cause.properties.paths.items.pattern,
+    'u',
+  );
+  for (const value of ['../x', '/x', 'C:/x', 'a\\b']) {
+    assert.equal(pathPattern.test(value), false, `schema accepts ${value}`);
+  }
+  assert.equal(pathPattern.test('current'), true);
+  for (const testCase of CAUSE_CASES) {
+    const fixture = makeFixture();
+    testCase.setup(fixture);
+    const report = inspectDistributionSelection(fixture.options());
+    const label = `${testCase.code} (${testCase.verdict})`;
+    assert.equal(report.verdict, testCase.verdict, `${label}: verdict`);
+    assert.equal(report.recovery, testCase.recovery, `${label}: recovery`);
+    assert.equal(report.cause?.code, testCase.code, `${label}: cause.code`);
+    assert.deepEqual(report.cause?.paths, testCase.paths, `${label}: paths`);
+    for (const path of report.cause?.paths ?? []) {
+      assert.equal(pathPattern.test(path), true, `${label}: path ${path}`);
+    }
+    covered.add(testCase.code);
+  }
+  assert.deepEqual(
+    [...covered].sort(),
+    [...schema.properties.cause.properties.code.enum].sort(),
+  );
+  assert.deepEqual(
+    [...DISTRIBUTION_CAUSE_CODES].sort(),
+    [...schema.properties.cause.properties.code.enum].sort(),
+  );
+});
+
+test('a ready-route verdict carries no cause', () => {
+  const pinned = makeFixture();
+  pinned.addPreparedSet(COMMIT_A, 'one');
+  pinned.installCurrent(COMMIT_A, '1.0.0', 'one');
+  pinned.pin(`github:acme/app#${COMMIT_A}`);
+  const pinReport = inspectDistributionSelection(pinned.options());
+  assert.equal(pinReport.verdict, 'pin-preserved');
+  assert.equal(pinReport.cause, undefined);
+
+  const bound = makeFixture();
+  bound.addPreparedSet(COMMIT_A, 'one');
+  bound.installCurrent(COMMIT_A, '1.0.0', 'one');
+  assert.equal(bindDistributionSelection(bound.options()).status, 'created');
+  const boundReport = inspectDistributionSelection(bound.options());
+  assert.equal(boundReport.verdict, 'session-bound');
+  assert.equal(boundReport.cause, undefined);
 });

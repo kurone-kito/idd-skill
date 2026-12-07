@@ -683,7 +683,9 @@ function routeSessionSelection(
       },
     };
   }
-  const report = routing.report;
+  // `cause` is for `inspect` (#5550). Activation keeps its output unchanged,
+  // so the report it embeds omits the cause (#5467 baseline).
+  const { cause: _cause, ...report } = routing.report;
   if (report.session.id !== sessionId) {
     return {
       ...activation,

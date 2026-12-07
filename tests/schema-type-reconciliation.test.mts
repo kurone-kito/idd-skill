@@ -228,6 +228,7 @@ interface DistributionSelection {
   receipt: {
     status: 'verified' | 'absent' | 'unsupported-legacy' | 'conflict';
   };
+  cause?: { code: string; paths?: string[] };
   mutation: 'none';
 }
 
@@ -694,6 +695,7 @@ const distributionSelectionKeys = [
   'source',
   'recovery',
   'receipt',
+  'cause',
   'mutation',
 ] as const satisfies readonly (keyof DistributionSelection)[];
 
@@ -3031,7 +3033,11 @@ test('distribution selection schema records the exact resolved-selection contrac
     Object.keys(properties).sort(),
     [...distributionSelectionKeys].sort(),
   );
-  assert.deepEqual(schema.required, [...distributionSelectionKeys]);
+  // `cause` is optional: it appears only on refused verdicts (#5550).
+  assert.deepEqual(
+    schema.required,
+    distributionSelectionKeys.filter((key) => key !== 'cause'),
+  );
   assert.equal(schema.additionalProperties, false);
 
   const walk = (node: SchemaNode, path: string): void => {
