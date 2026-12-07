@@ -689,7 +689,10 @@ Keep these rules in mind:
   distribution selection accepts (see
   [Package spec forms by consumer](../idd-helper-scripts.md#package-spec-forms-by-consumer));
   a checkout that opts into `instructionsSource: repository-local` skips
-  distribution selection and is not held to that form.
+  distribution selection and is not held to that form, but only while its
+  instruction files match a committed instruction tree. An opted-in checkout
+  with no committed instruction tree, or with files that match neither tree,
+  still reaches distribution selection and is held to that form.
   An omitted `packageSpec` under these profiles is a
   deliberate, supported choice, but
   `idd-onboard.mjs --verify` surfaces it as a non-blocking reminder (see
