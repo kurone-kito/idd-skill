@@ -986,17 +986,28 @@ export function runOperationLocalSnapshotWatermark(input: {
     const expectedBase = input.expectedBaseRefName;
     const liveBase = (agreement.baseRefName ?? '').trim();
     if (expectedBase === '' || liveBase !== expectedBase) {
+      // A full commit SHA in the base-ref slot is a flag mix-up, not a moved
+      // base: the flag takes the {base-ref-name} that E1 Step 1 stored.
+      const expectedIsCommitSha = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(
+        expectedBase,
+      );
       return {
         snapshot,
         watermarkFields,
         warnings,
         decision: 'refuse',
         reasonCode: 'base-ref',
-        reason:
-          `refusing to post watermark: PR ${input.prNumber}'s base ref is ` +
-          `${liveBase || '(empty)'}, but Step 1 recorded ` +
-          `${expectedBase || '(none)'}. The base branch moved since Step 1; ` +
-          `re-run E1 from Step 1 against the current base.`,
+        reason: expectedIsCommitSha
+          ? `refusing to post watermark: --prior-base-ref is ${expectedBase}, ` +
+            `which looks like a commit SHA. The flag takes the base branch ` +
+            `name that E1 Step 1 stored as {base-ref-name}, not a commit ` +
+            `SHA. PR ${input.prNumber}'s base branch in this read is ` +
+            `${liveBase || '(empty)'}. Re-run E1 from Step 1 and pass the ` +
+            `{base-ref-name} that Step 1 stores.`
+          : `refusing to post watermark: PR ${input.prNumber}'s base ref is ` +
+            `${liveBase || '(empty)'}, but Step 1 recorded ` +
+            `${expectedBase || '(none)'}. The base branch moved since Step 1; ` +
+            `re-run E1 from Step 1 against the current base.`,
       };
     }
   }
@@ -2083,6 +2094,11 @@ below).
                        review body that has no thread for them, and its
                        activity has advanced past the boundary, so it routes
                        back to triage instead of being marked handled.
+  --timestamp <iso>    the marker's UTC time, in the form YYYY-MM-DDTHH:MM:SSZ
+                       (for example 2026-12-07T10:00:00Z). A fraction, if given,
+                       has exactly three digits (for example .123Z) and is cut to
+                       whole seconds. Any other fraction, an offset (such as
+                       +09:00), a value without seconds, or a date alone is refused.
   --apply              POST the marker (default: dry-run prints it in a JSON envelope)
   --owner <owner>      repo owner (default: gh repo view)
   --repo <repo>        repo name (default: gh repo view)

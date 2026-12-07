@@ -618,6 +618,16 @@ test('--help lists out-of-loop among the supported --type values', () => {
   assert.match(output, /--type <type>\s+one of:.*\bout-of-loop\b/);
 });
 
+test('--help gives the --timestamp format as a UTC YYYY-MM-DDTHH:MM:SSZ value', () => {
+  const output = execFileSync(
+    process.execPath,
+    [join(REPO_ROOT, 'scripts/post-idd-marker.mjs'), '--help'],
+    { encoding: 'utf8' },
+  );
+  assert.match(output, /--timestamp <iso>/u);
+  assert.match(output, /YYYY-MM-DDTHH:MM:SSZ/u);
+});
+
 // --- #4310: idd-hold --------------------------------------------------------
 
 const HOLD_FIELDS = {
@@ -6589,6 +6599,49 @@ test('#4803: the base-ref guard is not applied when no Step 1 base ref is suppli
     readRequiredCiAgreement: () => passingAgreement(),
   });
   assert.equal(result.decision, 'publish');
+});
+
+test('a full-SHA --prior-base-ref is refused as a SHA, not as a moved base', () => {
+  const sha40 = '0123456789abcdef0123456789abcdef01234567';
+  const sha64 = '0123456789abcdef'.repeat(4);
+  const movedText =
+    'The base branch moved since Step 1; re-run E1 from Step 1 against the current base.';
+  const cases = [
+    { expected: 'main', live: 'main', decision: 'publish', sha: false },
+    { expected: 'release/x', live: 'main', decision: 'refuse', sha: false },
+    { expected: sha40, live: 'main', decision: 'refuse', sha: true },
+    { expected: sha64, live: 'main', decision: 'refuse', sha: true },
+    { expected: 'deadbeef', live: 'main', decision: 'refuse', sha: false },
+    { expected: '20261207', live: 'main', decision: 'refuse', sha: false },
+    { expected: 'deadbeef', live: 'deadbeef', decision: 'publish', sha: false },
+    { expected: '', live: 'main', decision: 'refuse', sha: false },
+  ];
+  for (const row of cases) {
+    const label = `--prior-base-ref "${row.expected}" with live base "${row.live}"`;
+    const result = runOperationLocalSnapshotWatermark({
+      prNumber: 3592,
+      expectedHeadSha: OPERATION_LOCAL_SHA,
+      expectedBaseRefName: row.expected,
+      collectRichActivity: () =>
+        operationLocalSnapshot({ baseRefName: row.live }),
+      readRequiredCiAgreement: () => baseRefAgreement(row.live),
+    });
+    assert.equal(result.decision, row.decision, label);
+    if (row.decision === 'publish') {
+      continue;
+    }
+    assert.equal(result.reasonCode, 'base-ref', label);
+    const reason = String((result as { reason?: string }).reason);
+    if (row.sha) {
+      assert.ok(reason.includes('commit SHA'), label);
+      assert.ok(reason.includes(row.live), label);
+      assert.ok(reason.includes('{base-ref-name}'), label);
+      assert.ok(reason.includes('Step 1'), label);
+      assert.doesNotMatch(reason, /moved/u, label);
+    } else {
+      assert.ok(reason.includes(movedText), label);
+    }
+  }
 });
 
 test('operation-local watermark uses one rich capture and one CI agreement read', () => {
