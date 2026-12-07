@@ -3,8 +3,10 @@ import { test } from 'node:test';
 
 import {
   classifyLowRiskTier,
+  crossCheckLowRiskTier,
   isSafetyPath,
   lowRiskTierHead,
+  safetyPathRefusal,
 } from '../src/scripts/low-risk-tier.mts';
 
 // One example path per safety entry: the seven prefixes, then the two exact
@@ -239,4 +241,221 @@ test('a copilot state that is pending is pending', () => {
     copilot: { known: true, pending: true },
   });
   assert.equal(result.copilotPending, true);
+});
+
+test('safetyPathRefusal refuses each safety example, one at a time', () => {
+  for (const path of SAFETY_EXAMPLES) {
+    assert.deepEqual(safetyPathRefusal([path]), {
+      refused: true,
+      safetyPathHits: [path],
+    });
+  }
+});
+
+test('safetyPathRefusal does not refuse docs/package.json', () => {
+  assert.deepEqual(safetyPathRefusal(['docs/package.json']), {
+    refused: false,
+    safetyPathHits: [],
+  });
+});
+
+test('safetyPathRefusal lists its hits in input order', () => {
+  assert.deepEqual(
+    safetyPathRefusal(['src/x.mts', 'docs/a.md', 'package.json', 'bin/x']),
+    { refused: true, safetyPathHits: ['src/x.mts', 'package.json', 'bin/x'] },
+  );
+});
+
+test('safetyPathRefusal on the empty list refuses nothing', () => {
+  assert.deepEqual(safetyPathRefusal([]), {
+    refused: false,
+    safetyPathHits: [],
+  });
+});
+
+const DOCS_VERDICT = lowRiskTierHead({
+  changed: DOCS_ONLY,
+  copilot: KNOWN_CLEAR,
+});
+const TWO_DOCS = {
+  state: 'complete',
+  paths: ['docs/a.md', 'docs/b.md'],
+  previousPaths: [],
+};
+const RENAME_DOCS = {
+  state: 'complete',
+  paths: ['docs/new.md'],
+  previousPaths: ['docs/old.md'],
+};
+
+test('crossCheckLowRiskTier returns a review-required verdict as it is, without reading the independent read', () => {
+  const verdicts = [
+    lowRiskTierHead({ changed: null, copilot: KNOWN_CLEAR }),
+    lowRiskTierHead({
+      changed: { state: 'complete', paths: ['src/x.mts'], previousPaths: [] },
+      copilot: KNOWN_CLEAR,
+    }),
+  ];
+  const unread = {
+    get paths(): never {
+      throw new Error('the independent read must not run');
+    },
+    previousPaths: [],
+  };
+  for (const verdict of verdicts) {
+    assert.equal(
+      crossCheckLowRiskTier({
+        verdict,
+        first: DOCS_ONLY,
+        independent: unread,
+      }),
+      verdict,
+    );
+  }
+});
+
+test('crossCheckLowRiskTier keeps a low-risk verdict whose independent read agrees', () => {
+  assert.equal(
+    crossCheckLowRiskTier({
+      verdict: DOCS_VERDICT,
+      first: DOCS_ONLY,
+      independent: { paths: ['docs/a.md'], previousPaths: [] },
+    }),
+    DOCS_VERDICT,
+  );
+  const renameVerdict = lowRiskTierHead({
+    changed: RENAME_DOCS,
+    copilot: KNOWN_CLEAR,
+  });
+  assert.deepEqual(
+    crossCheckLowRiskTier({
+      verdict: renameVerdict,
+      first: RENAME_DOCS,
+      independent: { paths: ['docs/new.md'], previousPaths: ['docs/old.md'] },
+    }),
+    {
+      tier: 'low-risk',
+      reason: 'every changed file is under docs/ or tests/',
+      safetyPathHits: [],
+      copilotPending: false,
+    },
+  );
+});
+
+test('crossCheckLowRiskTier compares sorted lists, so the order of the paths does not matter', () => {
+  const verdict = lowRiskTierHead({ changed: TWO_DOCS, copilot: KNOWN_CLEAR });
+  assert.equal(
+    crossCheckLowRiskTier({
+      verdict,
+      first: { paths: ['docs/b.md', 'docs/a.md'], previousPaths: [] },
+      independent: { paths: ['docs/a.md', 'docs/b.md'], previousPaths: [] },
+    }),
+    verdict,
+  );
+});
+
+test('crossCheckLowRiskTier refuses a low-risk verdict when the independent read failed', () => {
+  assert.deepEqual(
+    crossCheckLowRiskTier({
+      verdict: DOCS_VERDICT,
+      first: DOCS_ONLY,
+      independent: null,
+    }),
+    {
+      tier: 'review-required',
+      reason: 'the independent changed-file read failed',
+      safetyPathHits: [],
+      copilotPending: false,
+    },
+  );
+});
+
+test('crossCheckLowRiskTier names an independent safety path, not a mismatch, in the reason', () => {
+  assert.deepEqual(
+    crossCheckLowRiskTier({
+      verdict: DOCS_VERDICT,
+      first: DOCS_ONLY,
+      independent: { paths: ['docs/a.md', 'src/x.mts'], previousPaths: [] },
+    }),
+    {
+      tier: 'review-required',
+      reason: 'src/x.mts is a safety path in the independent read',
+      safetyPathHits: [],
+      copilotPending: false,
+    },
+  );
+});
+
+test('crossCheckLowRiskTier names an independent safety path among the previous paths', () => {
+  const result = crossCheckLowRiskTier({
+    verdict: DOCS_VERDICT,
+    first: DOCS_ONLY,
+    independent: { paths: ['docs/a.md'], previousPaths: ['scripts/old.mjs'] },
+  });
+  assert.equal(result.tier, 'review-required');
+  assert.equal(
+    result.reason,
+    'scripts/old.mjs is a safety path in the independent read',
+  );
+  assert.deepEqual(result.safetyPathHits, []);
+});
+
+test('crossCheckLowRiskTier names the first path at which the new paths differ', () => {
+  assert.deepEqual(
+    crossCheckLowRiskTier({
+      verdict: DOCS_VERDICT,
+      first: DOCS_ONLY,
+      independent: { paths: ['docs/b.md'], previousPaths: [] },
+    }),
+    {
+      tier: 'review-required',
+      reason: 'the two changed-file reads differ at docs/a.md',
+      safetyPathHits: [],
+      copilotPending: false,
+    },
+  );
+});
+
+test('crossCheckLowRiskTier names the previous path at which a rename differs, checking new paths first', () => {
+  const renameVerdict = lowRiskTierHead({
+    changed: RENAME_DOCS,
+    copilot: KNOWN_CLEAR,
+  });
+  const previousOnly = crossCheckLowRiskTier({
+    verdict: renameVerdict,
+    first: RENAME_DOCS,
+    independent: { paths: ['docs/new.md'], previousPaths: ['docs/other.md'] },
+  });
+  assert.equal(
+    previousOnly.reason,
+    'the two changed-file reads differ at docs/old.md',
+  );
+  const both = crossCheckLowRiskTier({
+    verdict: renameVerdict,
+    first: RENAME_DOCS,
+    independent: { paths: ['docs/b.md'], previousPaths: ['docs/other.md'] },
+  });
+  assert.equal(both.reason, 'the two changed-file reads differ at docs/new.md');
+  assert.deepEqual(both.safetyPathHits, []);
+});
+
+test('crossCheckLowRiskTier names the first extra path when one list is a prefix of the other', () => {
+  const longerIndependent = crossCheckLowRiskTier({
+    verdict: DOCS_VERDICT,
+    first: DOCS_ONLY,
+    independent: { paths: ['docs/a.md', 'docs/b.md'], previousPaths: [] },
+  });
+  assert.equal(
+    longerIndependent.reason,
+    'the two changed-file reads differ at docs/b.md',
+  );
+  const longerFirst = crossCheckLowRiskTier({
+    verdict: lowRiskTierHead({ changed: TWO_DOCS, copilot: KNOWN_CLEAR }),
+    first: TWO_DOCS,
+    independent: { paths: ['docs/a.md'], previousPaths: [] },
+  });
+  assert.equal(
+    longerFirst.reason,
+    'the two changed-file reads differ at docs/b.md',
+  );
 });

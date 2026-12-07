@@ -134,7 +134,7 @@ import {
   runHelperCli,
 } from './helper-cli-runner.mjs';
 import { loadIddConfig } from './idd-config.mjs';
-import { lowRiskTierHead } from './low-risk-tier.mjs';
+import { crossCheckLowRiskTier, lowRiskTierHead } from './low-risk-tier.mjs';
 import { readChangedFilesForWindow } from './low-risk-tier-files.mjs';
 import {
   digestExternalCheckWaiverMarkerBody,
@@ -3065,6 +3065,11 @@ function readChangedFileRecord(owner, repo, prNumber) {
  * Each read has its own try. A thrown read makes the copilot state unknown,
  * and a thrown changed-file read makes the file list unknown, so both fail
  * closed through `lowRiskTierHead`.
+ *
+ * kurone-kito/idd-skill#5524: a low-risk verdict is cross-checked against a
+ * second read of the same changed files through the REST pair. The head check
+ * runs after that read, so a head change during either read leaves the tier
+ * `review-required`. See `crossCheckLowRiskTier` for the refusal rules.
  */
 function collectLowRiskTier(input) {
   // A reply-only review is skipped by `resolveLatestCopilotReviewClause`, so
@@ -3148,10 +3153,91 @@ function collectLowRiskTier(input) {
   } catch {
     changed = null;
   }
-  return lowRiskTierHead({
-    changed,
-    copilot: { known: readsKnown && copilot.known, pending: copilot.pending },
+  const copilotInput = {
+    known: readsKnown && copilot.known,
+    pending: copilot.pending,
+  };
+  const verdict = lowRiskTierHead({ changed, copilot: copilotInput });
+  // TypeScript does not narrow `changed` through `verdict.tier`, so the guard
+  // checks both. A low-risk verdict always has a record, so this changes nothing.
+  if (verdict.tier !== 'low-risk' || changed === null) return verdict;
+  let independent = null;
+  try {
+    independent = {
+      paths: input.port.listChangeRequestChangedFiles(input.prNumber),
+      previousPaths: input.port.listChangeRequestRenamedFromPaths(
+        input.prNumber,
+      ),
+    };
+  } catch {
+    independent = null;
+  }
+  if (!input.headStillCurrent()) {
+    return lowRiskTierHead({ changed: null, copilot: copilotInput });
+  }
+  // A Copilot review that lands during the independent read is missing from the
+  // snapshot taken before it. Read the reviews again once both reads are done,
+  // so such a review leaves no tier and the no-review waiver stays off.
+  let reviewAppearedDuringReads = true;
+  try {
+    reviewAppearedDuringReads = input.port
+      .getChangeRequestReviewsWithHeadCommitDate(input.prNumber)
+      .reviews.some((node) =>
+        isVerifiedCopilotAuthor(
+          { login: node.authorLogin, __typename: node.authorTypename },
+          input.primaryBotLogin,
+        ),
+      );
+  } catch {
+    reviewAppearedDuringReads = true;
+  }
+  // The requested reviewers can gain the primary bot during the reads too.
+  // Read them once more after the reads. A pending or unreadable answer keeps
+  // the tier but marks the Copilot state pending, so the waiver stays off.
+  // The GraphQL list is read too, as the first pending check does. A null list
+  // is a failed read here, so it counts as unknown.
+  let requestState = 'clear';
+  try {
+    const restPending = isCopilotPending(
+      input.port
+        .getChangeRequestRequestedReviewerLogins(input.prNumber)
+        .map((login) => ({ login })),
+      input.primaryBotLogin,
+    );
+    const graphqlLogins =
+      input.port.getChangeRequestRequestedReviewerLoginsGraphql(input.prNumber);
+    if (graphqlLogins === null) {
+      requestState = 'unknown';
+    } else {
+      const graphqlPending = isCopilotPending(
+        [...graphqlLogins],
+        input.primaryBotLogin,
+      );
+      // The timeline signal of the first pending check is read again too.
+      const timeline = input.port.getWorkItemTimeline(input.prNumber);
+      const timelinePending =
+        computeCopilotPendingCoversHead(
+          timeline,
+          input.prHeadSha,
+          input.primaryBotLogin,
+        ) &&
+        findLastCopilotReviewCommit(input.reviews, input.primaryBotLogin) !==
+          input.prHeadSha;
+      requestState =
+        restPending || graphqlPending || timelinePending ? 'pending' : 'clear';
+    }
+  } catch {
+    requestState = 'unknown';
+  }
+  // A review that lands during the reads, or a head that moved, leaves no tier.
+  if (reviewAppearedDuringReads || !input.headStillCurrent()) return undefined;
+  const checked = crossCheckLowRiskTier({
+    verdict,
+    first: changed,
+    independent,
   });
+  if (requestState === 'clear') return checked;
+  return { ...checked, copilotPending: true };
 }
 /**
  * `createPort` is injectable (defaults to the real GitHub adapter) so a test
@@ -3919,19 +4005,21 @@ export function collectFromGitHub(
     prHeadSha,
     reviews,
     primaryBotLogin,
-    readChangedFiles: () => {
-      const record = readChangedFiles(owner, repo, Number(args.prNumber));
-      // The file list counts only while the head is still the one the verdict
-      // uses. A push before or during the file read makes it unknown, so the
-      // waiver fails closed.
+    readChangedFiles: () =>
+      readChangedFiles(owner, repo, Number(args.prNumber)),
+    // The file list counts only while the head is still the one the verdict
+    // uses. A push before or during either changed-file read makes the tier
+    // review-required, so the waiver fails closed (kurone-kito/idd-skill#5524).
+    headStillCurrent: () => {
       try {
-        const headAfter = port
-          .getChangeRequestHeadShaAndAuthor(Number(args.prNumber))
-          .headSha.trim()
-          .toLowerCase();
-        return headAfter === prHeadSha ? record : null;
+        return (
+          port
+            .getChangeRequestHeadShaAndAuthor(Number(args.prNumber))
+            .headSha.trim()
+            .toLowerCase() === prHeadSha
+        );
       } catch {
-        return null;
+        return false;
       }
     },
   });
