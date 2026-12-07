@@ -218,12 +218,17 @@ jobs:
           # resolves to instructions-only (no runnable command), never a
           # guess at a runnable profile. Validates the WHOLE
           # helperRuntime object -- object type, only "profile"/
-          # "packageSpec" keys, profile enum membership, packageSpec
-          # shell-safe-character allowlist -- against the same rules as
+          # "packageSpec"/"launcher" keys, profile and launcher enum
+          # membership, packageSpec shell-safe-character allowlist --
+          # against the same rules as
           # policy-helpers.mts's inspectHelperRuntimeConfig, instead of
           # only the "profile" field, so a malformed sibling field
           # cannot silently activate a profile the canonical validator
           # would reject.
+          # The step validates "launcher" but does not use it: the
+          # helper steps below run npx under ephemeral-npx and
+          # user-global (kurone-kito/idd-skill#3830,
+          # kurone-kito/idd-skill#3888).
           PROFILE="instructions-only"
           PACKAGE_SPEC=""
           if ! command -v jq >/dev/null 2>&1; then
