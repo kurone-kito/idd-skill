@@ -1,0 +1,247 @@
+name: Copilot review request (human pull requests)
+on:
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request number to request a Copilot review for
+        required: true
+        type: number
+permissions: {}
+concurrency:
+  group: copilot-human-review-${{ github.event.pull_request.number || github.event.inputs.pr_number }}
+  cancel-in-progress: true
+jobs:
+  request:
+    runs-on: ubuntu-slim
+    timeout-minutes: 15
+    permissions:
+      issues: read
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PR_NUMBER: ${{ github.event.pull_request.number || github.event.inputs.pr_number }}
+      BOT_REST_LOGIN: "copilot-pull-request-reviewer[bot]"
+      BOT_REST_LOGIN_BARE: "copilot-pull-request-reviewer"
+      BOT_ALIAS_LOGIN: "copilot"
+    steps:
+      - id: decide
+        name: Decide whether a request is needed
+        run: |
+          set -u
+          pr="$PR_NUMBER"
+          log() { printf 'copilot-human-review: pr=%s %s\n' "$pr" "$*"; }
+          set_output() { printf '%s=%s\n' "$1" "$2" >> "$GITHUB_OUTPUT"; }
+          if ! [[ "$pr" =~ ^[1-9][0-9]*$ ]]; then
+            log "fail: invalid PR number"
+            set_output proceed false
+            exit 1
+          fi
+          if ! pr_json="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr")"; then
+            log "fail: pull request read failed"
+            set_output proceed false
+            exit 1
+          fi
+          state="$(jq -r '.state // ""' <<<"$pr_json")"
+          draft="$(jq -r '.draft // false' <<<"$pr_json")"
+          user_type="$(jq -r '.user.type // ""' <<<"$pr_json")"
+          user_login="$(jq -r '.user.login // ""' <<<"$pr_json")"
+          head_repo="$(jq -r '.head.repo.full_name // ""' <<<"$pr_json")"
+          head_repo_null="$(jq -r 'if .head.repo == null then "yes" else "no" end' <<<"$pr_json")"
+          base_repo="$(jq -r '.base.repo.full_name // ""' <<<"$pr_json")"
+          head_ref="$(jq -r '.head.ref // ""' <<<"$pr_json")"
+          head_sha="$(jq -r '.head.sha // ""' <<<"$pr_json")"
+          node_id="$(jq -r '.node_id // ""' <<<"$pr_json")"
+          matched=0
+          if [ "$state" != "open" ]; then
+            log "skip: not open (state=${state})"; matched=1
+          fi
+          if [ "$draft" = "true" ]; then
+            log "skip: draft pull request"; matched=1
+          fi
+          if [ "$user_type" = "Bot" ]; then
+            log "skip: bot-typed author ${user_login} (user.type=Bot)"; matched=1
+          fi
+          if [ "$head_repo_null" = "yes" ]; then
+            log "skip: fork pull request (head repo none)"; matched=1
+          elif [ "$head_repo" != "$base_repo" ]; then
+            log "skip: fork pull request (head repo ${head_repo})"; matched=1
+          fi
+          idd_shape='^issue/[0-9]+-[a-z0-9]+(-[a-z0-9]+)*$'
+          if [[ "$head_ref" =~ $idd_shape ]]; then
+            printf 'copilot-human-review: pr=%s skip: IDD-shaped branch %s; no request from this job\n' "$pr" "$head_ref"
+            matched=1
+          fi
+          if [ "$matched" -eq 1 ]; then
+            set_output proceed false
+            exit 0
+          fi
+          if ! [[ "$head_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            log "fail: head sha is not a commit id"
+            set_output proceed false
+            exit 1
+          fi
+          set_output proceed true
+          printf 'PR_HEAD_SHA=%s\nPR_NODE_ID=%s\n' "$head_sha" "$node_id" >> "$GITHUB_ENV"
+          log "proceed: head=${head_sha:0:7}"
+      - id: check-and-request
+        name: Check the request state and request Copilot
+        if: steps.decide.outputs.proceed == 'true'
+        run: |
+          set -u
+          pr="$PR_NUMBER"
+          log() { printf 'copilot-human-review: pr=%s %s\n' "$pr" "$*"; }
+          # Part (a): live-head guard, run before every mutation.
+          live_guard() {
+            local json sha state
+            if ! json="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr")"; then
+              log "fail: state unreadable"; exit 1
+            fi
+            sha="$(jq -r '.head.sha // ""' <<<"$json")"
+            state="$(jq -r '.state // ""' <<<"$json")"
+            draft="$(jq -r '.draft // false' <<<"$json")"
+            if [ "$sha" != "$PR_HEAD_SHA" ] || [ "$state" != "open" ]; then
+              log "fail: PR head or state changed during the run; no further mutation"
+              exit 1
+            fi
+            if [ "$draft" = "true" ]; then
+              log "fail: PR became a draft during the run; no further mutation"
+              exit 1
+            fi
+          }
+          # Timeline as one array of events, stored in TL. It is called
+          # directly, never inside $(...), so an exit 1 ends the whole run
+          # rather than a subshell. A failed read or an invalid shape exits 1
+          # at once.
+          read_timeline() {
+            local raw
+            if ! raw="$(gh api "repos/$GITHUB_REPOSITORY/issues/$pr/timeline" --paginate)"; then
+              log "fail: state unreadable"; exit 1
+            fi
+            if ! jq -e -s 'length > 0 and all(.[]; type == "array")' <<<"$raw" >/dev/null; then
+              log "fail: state unreadable"; exit 1
+            fi
+            TL="$(jq -s '(add // [])' <<<"$raw")"
+          }
+          # Index of the last committed event for the expected head, or empty.
+          head_index() {
+            jq -r --arg sha "$PR_HEAD_SHA" 'to_entries | map(select(.value.event == "committed" and ((.value.sha // .value.commit_id // "") == $sha))) | last | .key // empty' <<<"$1"
+          }
+          # "<index> <id>" of the newest Copilot review_requested event, or empty.
+          copilot_event() {
+            jq -r --arg bot "$BOT_REST_LOGIN" --arg bare "$BOT_REST_LOGIN_BARE" --arg alias "$BOT_ALIAS_LOGIN" 'to_entries | map(select(.value.event == "review_requested" and (((.value.requested_reviewer.login // "") | ascii_downcase) as $l | $l == ($bot | ascii_downcase) or $l == ($bare | ascii_downcase) or $l == ($alias | ascii_downcase)))) | last | if . == null then empty else "\(.key) \(.value.id)" end' <<<"$1"
+          }
+          # Part (b) also reads pending requests through GraphQL, which
+          # reports whether a Copilot node is still requested.
+          pending_copilot() {
+            local json pages count
+            if ! json="$(gh api graphql -F owner="${GITHUB_REPOSITORY%%/*}" -F repo="${GITHUB_REPOSITORY#*/}" -F number="$pr" -f query='query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){reviewRequests(first:100){pageInfo{hasNextPage} nodes{id requestedReviewer{__typename ... on Bot{login} ... on User{login}}}}}}}')"; then
+              log "fail: state unreadable"; exit 1
+            fi
+            pages="$(jq -r '.data.repository.pullRequest.reviewRequests.pageInfo.hasNextPage' <<<"$json")" || pages="error"
+            if [ "$pages" != "false" ]; then
+              log "fail: state unreadable"; exit 1
+            fi
+            count="$(jq -r --arg bot "$BOT_REST_LOGIN" --arg bare "$BOT_REST_LOGIN_BARE" --arg alias "$BOT_ALIAS_LOGIN" '[.data.repository.pullRequest.reviewRequests.nodes[] | select((((.requestedReviewer.login // "") | ascii_downcase) as $l | $l == ($bot | ascii_downcase) or $l == ($bare | ascii_downcase) or $l == ($alias | ascii_downcase)))] | length' <<<"$json")" || count="error"
+            if [ "$count" = "error" ]; then
+              log "fail: state unreadable"; exit 1
+            fi
+            [ "$count" -gt 0 ]
+          }
+          # Part (b): read the head index, retrying up to three times.
+          read_timeline
+          h=""
+          for attempt in 1 2 3; do
+            h="$(head_index "$TL")"
+            [ -n "$h" ] && break
+            if [ "$attempt" -lt 3 ]; then
+              sleep 1
+              read_timeline
+            fi
+          done
+          if [ -z "$h" ]; then
+            log "fail: head committed event not visible after 3 reads; no mutation made"
+            exit 1
+          fi
+          ce="$(copilot_event "$TL")"
+          if [ -n "$ce" ] && [ "${ce%% *}" -gt "$h" ]; then
+            live_guard
+            log "registered: review_requested event ${ce#* } after head index ${h}; no request made"
+            exit 0
+          fi
+          # Part (c): stale pending request, up to three removal attempts.
+          if pending_copilot; then
+            log "stale: pending Copilot request from an earlier head; up to three removal attempts"
+            removed=0
+            for attempt in 1 2 3; do
+              live_guard
+              if gh pr edit "$pr" --repo "$GITHUB_REPOSITORY" --remove-reviewer @copilot; then
+                rc=0
+              else
+                rc=$?
+              fi
+              log "removal attempt ${attempt} exit ${rc}"
+              if [ "$rc" -eq 0 ]; then removed=1; break; fi
+            done
+            if [ "$removed" -eq 0 ]; then
+              log "removal: not confirmed after 3 attempts; the registration proof decides"
+            fi
+          fi
+          # Part (d): request and prove, rung by rung. The baseline is taken
+          # once, before rung 1.
+          live_guard
+          read_timeline
+          event_before="$(copilot_event "$TL")"
+          event_before="${event_before#* }"
+          event_before="${event_before:-}"
+          proved_proof() {
+            # Prints the proof line and exits 0 when the newest Copilot event
+            # is new and after the head; otherwise returns 1.
+            local hh ce_now idx id
+            read_timeline
+            hh="$(head_index "$TL")"
+            [ -n "$hh" ] || return 1
+            ce_now="$(copilot_event "$TL")"
+            [ -n "$ce_now" ] || return 1
+            idx="${ce_now%% *}"
+            id="${ce_now#* }"
+            if [ "$id" != "$event_before" ] && [ "$idx" -gt "$hh" ]; then
+              live_guard
+              log "proof: review_requested event ${id} index ${idx} after head index ${hh} (rung ${1}, attempt ${2}/3)"
+              return 0
+            fi
+            return 1
+          }
+          run_rung() {
+            local rung="$1" attempt
+            for attempt in 1 2 3; do
+              if proved_proof "$rung" "$attempt"; then exit 0; fi
+              if [ "$attempt" -lt 3 ]; then sleep 1; fi
+            done
+          }
+          # Rung 1.
+          live_guard
+          gh pr edit "$pr" --repo "$GITHUB_REPOSITORY" --add-reviewer @copilot || log "rung 1 add exit $?"
+          run_rung 1
+          # Rung 2.
+          live_guard
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$pr/requested_reviewers" -X POST -f 'reviewers[]=copilot-pull-request-reviewer[bot]' >/dev/null || log "rung 2 post exit $?"
+          run_rung 2
+          # Rung 3.
+          live_guard
+          if ! user_json="$(gh api "users/$BOT_REST_LOGIN")"; then
+            log "fail: reviewer account type"; exit 1
+          fi
+          reviewer_type="$(jq -r '.type // "" | ascii_downcase' <<<"$user_json")"
+          reviewer_id="$(jq -r '.node_id // ""' <<<"$user_json")"
+          if [ "$reviewer_type" = "bot" ]; then
+            ids_key="botIds"
+          elif [ "$reviewer_type" = "user" ]; then
+            ids_key="userIds"
+          else
+            log "fail: reviewer account type"; exit 1
+          fi
+          gh api graphql -F pullRequestId="$PR_NODE_ID" -F reviewer="$reviewer_id" -f query='mutation($pullRequestId:ID!,$reviewer:ID!){requestReviews(input:{pullRequestId:$pullRequestId,'"$ids_key"':[$reviewer],union:true}){clientMutationId}}' >/dev/null || log "rung 3 mutation exit $?"
+          run_rung 3
+          log "fail: no registration proof after rung 3; job exits non-zero"
+          exit 1
