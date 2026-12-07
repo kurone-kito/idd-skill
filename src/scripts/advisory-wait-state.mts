@@ -1198,7 +1198,12 @@ function readLowRiskTierSettled(
     changed = null;
   }
   let independent: { paths: string[]; previousPaths: string[] } | null = null;
-  if (changed !== null) {
+  // The independent read matters only for a head the first read classifies as
+  // low risk, so other heads make no extra calls.
+  if (
+    changed !== null &&
+    lowRiskTierHead({ changed, copilot }).tier === 'low-risk'
+  ) {
     try {
       independent = {
         paths: port.listChangeRequestChangedFiles(input.prNumber),
