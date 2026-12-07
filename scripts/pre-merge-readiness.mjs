@@ -937,6 +937,10 @@ export function collectPreMergeReadiness(
   loadTrustedConfig = loadTrustedIddConfig,
   resolveActivation = resolvePrimaryActivation,
   resolveScopeOverrunMergeBase = readScopeOverrunMergeBaseForRepo,
+  // Reserved for the low-risk tier report (#5523, child C1b): a reader of one
+  // pull request's changed-file record. The default reads nothing, so the
+  // collector's behavior is unchanged until C1b passes a reader.
+  _changedFilesRecord = () => null,
 ) {
   const args = parseArgs(argv);
   // --help used to exit from inside the parseArgs token loop; relocated
