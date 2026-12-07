@@ -584,15 +584,44 @@ function routeSessionSelection(options, sessionId, activation) {
     report.session.binding === 'unbound' &&
     ['coherent-candidate', 'pin-preserved'].includes(report.verdict)
   ) {
-    return {
-      ...activation,
-      instructionsRoot: null,
-      selection: {
-        status: 'binding-required',
-        recovery: 'bind',
-        report,
-      },
-    };
+    // Send the agent to bind only when bind's own preconditions hold (#5549);
+    // otherwise it would loop on bind's refusal. An absent field, as an
+    // injected routing function may return, takes the final return below.
+    if (routing.bindBlocker === null) {
+      return {
+        ...activation,
+        instructionsRoot: null,
+        selection: {
+          status: 'binding-required',
+          recovery: 'bind',
+          report,
+        },
+      };
+    }
+    if (routing.bindBlocker === 'bind-needs-receipt-owned-current') {
+      return {
+        ...activation,
+        instructionsRoot: null,
+        selection: {
+          status: 'not-ready',
+          recovery: 'migrate',
+          reason: routing.bindBlocker,
+          report,
+        },
+      };
+    }
+    if (routing.bindBlocker === 'bind-needs-repository-identity') {
+      return {
+        ...activation,
+        instructionsRoot: null,
+        selection: {
+          status: 'not-ready',
+          recovery: 'none',
+          reason: routing.bindBlocker,
+          report,
+        },
+      };
+    }
   }
   return {
     ...activation,

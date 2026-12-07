@@ -99,10 +99,20 @@ export interface DistributionSelectionReport {
   mutation: 'none';
 }
 
+/**
+ * The bind precondition that does not hold for an unbound report with a ready
+ * route (#5549), or `null` when bind's own checks for it pass.
+ */
+export type DistributionBindBlocker =
+  | 'bind-needs-repository-identity'
+  | 'bind-needs-receipt-owned-current'
+  | null;
+
 export interface DistributionRoutingResult {
   report: DistributionSelectionReport;
   route: 'repository-local' | 'prepared-set' | 'none';
   instructionsRoot: string | null;
+  bindBlocker: DistributionBindBlocker;
 }
 
 export interface BindDistributionSelectionResult {
@@ -1929,6 +1939,33 @@ export function inspectRepositoryOptInSelection(
 }
 
 /**
+ * Name the bind precondition that does not hold for a report that activation
+ * would otherwise send to bind (#5549). The checks and their order mirror the
+ * refusals that `bindDistributionSelection` makes before it writes anything:
+ * the repository identity first, then a receipt-owned `current` version
+ * directory. Only an unbound `coherent-candidate` or `pin-preserved` report can
+ * be bound, so every other report carries `null`.
+ */
+function bindBlockerFor(
+  ctx: SelectionContext,
+  selection: DistributionSelectionReport,
+  entries: readonly ReceiptEntry[],
+): DistributionBindBlocker {
+  if (
+    selection.session.binding !== 'unbound' ||
+    !['coherent-candidate', 'pin-preserved'].includes(selection.verdict)
+  ) {
+    return null;
+  }
+  if (ctx.repository === null || ctx.mainWorktreeRoot === null) {
+    return 'bind-needs-repository-identity';
+  }
+  return readCurrentLink(ctx, entries) === null
+    ? 'bind-needs-receipt-owned-current'
+    : null;
+}
+
+/**
  * Resolve the verified local instruction root for activation without adding
  * filesystem paths to the public selection report schema.
  */
@@ -1949,6 +1986,7 @@ export function inspectDistributionRouting(
       report: selection,
       route: 'none',
       instructionsRoot: null,
+      bindBlocker: null,
     };
   }
   const receipt = readReceiptSnapshot(ctx);
@@ -1957,6 +1995,7 @@ export function inspectDistributionRouting(
       report: selection,
       route: 'none',
       instructionsRoot: null,
+      bindBlocker: null,
     };
   }
   const loaded = loadPreparedSets(ctx, receipt.entries);
@@ -1968,6 +2007,7 @@ export function inspectDistributionRouting(
       report: selection,
       route: 'none',
       instructionsRoot: null,
+      bindBlocker: null,
     };
   }
   if (selection.source === 'repository-local') {
@@ -1976,12 +2016,14 @@ export function inspectDistributionRouting(
         report: selection,
         route: 'none',
         instructionsRoot: null,
+        bindBlocker: null,
       };
     }
     return {
       report: selection,
       route: 'repository-local',
       instructionsRoot: ctx.worktreeRoot,
+      bindBlocker: bindBlockerFor(ctx, selection, receipt.entries),
     };
   }
   const root = join(set.root, 'idd-template');
@@ -2000,6 +2042,7 @@ export function inspectDistributionRouting(
         report: selection,
         route: 'none',
         instructionsRoot: null,
+        bindBlocker: null,
       };
     }
   } catch {
@@ -2007,12 +2050,14 @@ export function inspectDistributionRouting(
       report: selection,
       route: 'none',
       instructionsRoot: null,
+      bindBlocker: null,
     };
   }
   return {
     report: selection,
     route: 'prepared-set',
     instructionsRoot: root,
+    bindBlocker: bindBlockerFor(ctx, selection, receipt.entries),
   };
 }
 
