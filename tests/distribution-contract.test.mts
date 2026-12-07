@@ -392,6 +392,25 @@ test('chezmoi section keeps the receipt installer-owned', () => {
   for (const text of strings) {
     assert.ok(section.includes(text), text);
   }
+  // The ownership decision (operator decision Q5), so a page that hands the
+  // receipt or the data root back to chezmoi fails even when every procedure
+  // term above survives.
+  const decision = [
+    'the installer owns `receipt.json` and the data root',
+    'chezmoi manages neither',
+    'A plain chezmoi-managed receipt is unsupported',
+    'Do not copy, template, or manage a receipt',
+  ];
+  for (const text of decision) {
+    assert.ok(section.includes(text), text);
+  }
+  const superseded = [
+    'under chezmoi management for that machine',
+    'chezmoi deploys it there, and each re-import',
+  ];
+  for (const text of superseded) {
+    assert.ok(!section.includes(text), `superseded guidance: ${text}`);
+  }
 });
 
 test('four route fixtures match their expected reports and validate', () => {
