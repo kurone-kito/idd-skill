@@ -141,7 +141,7 @@ import {
   runHelperCli,
 } from './helper-cli-runner.mts';
 import { loadIddConfig } from './idd-config.mts';
-import { lowRiskTierHead } from './low-risk-tier.mts';
+import { crossCheckLowRiskTier, lowRiskTierHead } from './low-risk-tier.mts';
 import type { ChangedFilesRecord } from './low-risk-tier-files.mts';
 import { readChangedFilesForWindow } from './low-risk-tier-files.mts';
 import {
@@ -4099,6 +4099,11 @@ function readChangedFileRecord(
  * Each read has its own try. A thrown read makes the copilot state unknown,
  * and a thrown changed-file read makes the file list unknown, so both fail
  * closed through `lowRiskTierHead`.
+ *
+ * kurone-kito/idd-skill#5524: a low-risk verdict is cross-checked against a
+ * second read of the same changed files through the REST pair. The head check
+ * runs after that read, so a head change during either read leaves the tier
+ * `review-required`. See `crossCheckLowRiskTier` for the refusal rules.
  */
 function collectLowRiskTier(input: {
   port: ProviderPort;
@@ -4107,6 +4112,7 @@ function collectLowRiskTier(input: {
   reviews: ReviewPayload[];
   primaryBotLogin: string;
   readChangedFiles: () => ChangedFilesRecord | null;
+  headStillCurrent: () => boolean;
 }): ReturnType<typeof lowRiskTierHead> | undefined {
   // A reply-only review is skipped by `resolveLatestCopilotReviewClause`, so
   // any primary-bot review, reply-only included, must end the waiver here.
@@ -4192,10 +4198,29 @@ function collectLowRiskTier(input: {
   } catch {
     changed = null;
   }
-  return lowRiskTierHead({
-    changed,
-    copilot: { known: readsKnown && copilot.known, pending: copilot.pending },
-  });
+  const copilotInput = {
+    known: readsKnown && copilot.known,
+    pending: copilot.pending,
+  };
+  const verdict = lowRiskTierHead({ changed, copilot: copilotInput });
+  // TypeScript does not narrow `changed` through `verdict.tier`, so the guard
+  // checks both. A low-risk verdict always has a record, so this changes nothing.
+  if (verdict.tier !== 'low-risk' || changed === null) return verdict;
+  let independent: { paths: string[]; previousPaths: string[] } | null = null;
+  try {
+    independent = {
+      paths: input.port.listChangeRequestChangedFiles(input.prNumber),
+      previousPaths: input.port.listChangeRequestRenamedFromPaths(
+        input.prNumber,
+      ),
+    };
+  } catch {
+    independent = null;
+  }
+  if (!input.headStillCurrent()) {
+    return lowRiskTierHead({ changed: null, copilot: copilotInput });
+  }
+  return crossCheckLowRiskTier({ verdict, first: changed, independent });
 }
 
 /**
@@ -5020,19 +5045,21 @@ export function collectFromGitHub(
     prHeadSha,
     reviews,
     primaryBotLogin,
-    readChangedFiles: () => {
-      const record = readChangedFiles(owner, repo, Number(args.prNumber));
-      // The file list counts only while the head is still the one the verdict
-      // uses. A push before or during the file read makes it unknown, so the
-      // waiver fails closed.
+    readChangedFiles: () =>
+      readChangedFiles(owner, repo, Number(args.prNumber)),
+    // The file list counts only while the head is still the one the verdict
+    // uses. A push before or during either changed-file read makes the tier
+    // review-required, so the waiver fails closed (kurone-kito/idd-skill#5524).
+    headStillCurrent: () => {
       try {
-        const headAfter = port
-          .getChangeRequestHeadShaAndAuthor(Number(args.prNumber))
-          .headSha.trim()
-          .toLowerCase();
-        return headAfter === prHeadSha ? record : null;
+        return (
+          port
+            .getChangeRequestHeadShaAndAuthor(Number(args.prNumber))
+            .headSha.trim()
+            .toLowerCase() === prHeadSha
+        );
       } catch {
-        return null;
+        return false;
       }
     },
   });

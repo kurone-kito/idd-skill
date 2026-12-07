@@ -9632,9 +9632,12 @@ dispositioned.
   low-risk no-review waiver (kurone-kito/idd-skill#5507) replaces the
   matching-head and item-count clauses for a pull request with no Copilot
   review at all, under the default Copilot bot, when the low-risk verdict is
-  `low-risk` and the copilot state is known and not pending. The
-  suppressed-threads, unrecognized-body, and copilot-decline clauses still
-  hold, and so do the scope condition and the thread condition.
+  `low-risk` and the copilot state is known and not pending. Before that
+  verdict counts, a second read of the changed files through the REST pair
+  refuses the tier (`review-required`) when that read is unknown, differs from
+  the first read, or lists a safety path. The suppressed-threads,
+  unrecognized-body, and copilot-decline clauses still hold, and so do the
+  scope condition and the thread condition.
 - Command: `node scripts/advisory-convergence.mjs --pr <pr-number>
   [--claim-issue <issue-number>] [--owner <owner>] [--repo <repo>]
   [--trusted-marker-logins "<login1,login2>"]

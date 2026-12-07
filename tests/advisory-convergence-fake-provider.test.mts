@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import {
+  ADVISORY_CONVERGENCE_NEXT_ACTION_TOKEN,
   ADVISORY_CONVERGENCE_WORKFLOW_PATH,
   collectFromGitHub,
   computeAdvisoryConvergenceVerdict,
@@ -1715,15 +1716,67 @@ function noReviewFixture(extra: Record<string, unknown> = {}) {
   });
 }
 
+/** The REST pair's answer for the independent changed-file read (#5524). */
+type IndependentLists = {
+  paths: readonly string[];
+  previousPaths: readonly string[];
+} | null;
+
+/**
+ * Wraps a port so the REST pair that the independent changed-file read calls
+ * answers from `readIndependent`. A `null` answer makes the call throw, as a
+ * failed read does. Every other method is delegated to the port it wraps.
+ * `independentReads` counts calls to the two REST-pair methods, so one
+ * independent read counts 2.
+ */
+function withIndependentReads(
+  port: ProviderPort,
+  readIndependent: () => IndependentLists,
+): { port: ProviderPort; independentReads: () => number } {
+  let reads = 0;
+  const counted = new Proxy(port, {
+    get(target, name) {
+      if (
+        name === 'listChangeRequestChangedFiles' ||
+        name === 'listChangeRequestRenamedFromPaths'
+      ) {
+        return () => {
+          reads += 1;
+          const lists = readIndependent();
+          if (lists === null) {
+            throw new Error('independent changed-file read failed');
+          }
+          return [
+            ...(name === 'listChangeRequestChangedFiles'
+              ? lists.paths
+              : lists.previousPaths),
+          ];
+        };
+      }
+      return Reflect.get(target, name);
+    },
+  });
+  return { port: counted, independentReads: () => reads };
+}
+
+/**
+ * `readIndependent` defaults to `readChangedFiles`, so an agreeing second read
+ * is the default. The result also reports `independentReads()`.
+ */
 function collectWithChangedFiles(
   port: ProviderPort,
   readChangedFiles: () => ChangedFilesRecord | null,
+  readIndependent: () => IndependentLists = readChangedFiles,
 ) {
-  return collectFromGitHub(
-    parseArgs(['--pr', String(PR_NUMBER), '--owner', 'o', '--repo', 'r']),
-    () => port,
-    { readChangedFiles },
-  );
+  const independent = withIndependentReads(port, readIndependent);
+  return {
+    ...collectFromGitHub(
+      parseArgs(['--pr', String(PR_NUMBER), '--owner', 'o', '--repo', 'r']),
+      () => independent.port,
+      { readChangedFiles },
+    ),
+    independentReads: independent.independentReads,
+  };
 }
 
 /** Counts the GraphQL requested-reviewers reads a port receives. */
@@ -2105,3 +2158,195 @@ for (const gateCase of GATE_CASES) {
     });
   });
 }
+
+test('#5524: a docs-only pull request makes the second read, two REST-pair calls, and still converges', () => {
+  withHermeticCwd(() => {
+    const { inputs, options, independentReads } = collectWithChangedFiles(
+      noReviewFixture(),
+      () => changedFilesRecord(['docs/guide.md']),
+    );
+    assert.equal(inputs.lowRiskTier?.tier, 'low-risk');
+    assert.equal(independentReads(), 2);
+    const verdict = computeAdvisoryConvergenceVerdict(inputs, options);
+    assert.equal(verdict.ready, true);
+  });
+});
+
+test('#5524: a second changed-file read that differs from the first makes the tier review-required', () => {
+  withHermeticCwd(() => {
+    const { inputs, options } = collectWithChangedFiles(
+      noReviewFixture(),
+      () => changedFilesRecord(['docs/guide.md']),
+      () => ({ paths: ['docs/other.md'], previousPaths: [] }),
+    );
+    assert.equal(inputs.lowRiskTier?.tier, 'review-required');
+    assert.equal(
+      inputs.lowRiskTier?.reason,
+      'the two changed-file reads differ at docs/guide.md',
+    );
+    const verdict = computeAdvisoryConvergenceVerdict(inputs, options);
+    assert.equal(verdict.ready, false);
+  });
+});
+
+test('#5524: a second read that is null or throws makes the tier review-required', () => {
+  withHermeticCwd(() => {
+    const nullRead = collectWithChangedFiles(
+      noReviewFixture(),
+      () => changedFilesRecord(['docs/guide.md']),
+      () => null,
+    );
+    const thrownRead = collectWithChangedFiles(
+      noReviewFixture(),
+      () => changedFilesRecord(['docs/guide.md']),
+      () => {
+        throw new Error('independent read failed');
+      },
+    );
+    for (const { inputs, options } of [nullRead, thrownRead]) {
+      assert.equal(inputs.lowRiskTier?.tier, 'review-required');
+      assert.equal(
+        inputs.lowRiskTier?.reason,
+        'the independent changed-file read failed',
+      );
+      const verdict = computeAdvisoryConvergenceVerdict(inputs, options);
+      assert.equal(verdict.ready, false);
+      assert.equal(verdict.pending, true);
+    }
+  });
+});
+
+test('#5524: a second read that lists a safety path keeps the check pending and asks for a review', () => {
+  withHermeticCwd(() => {
+    const { inputs, options } = collectWithChangedFiles(
+      noReviewFixture(),
+      () => changedFilesRecord(['docs/guide.md']),
+      () => ({
+        paths: ['docs/guide.md', 'src/scripts/x.mts'],
+        previousPaths: [],
+      }),
+    );
+    assert.equal(inputs.lowRiskTier?.tier, 'review-required');
+    assert.equal(
+      inputs.lowRiskTier?.reason,
+      'src/scripts/x.mts is a safety path in the independent read',
+    );
+    const verdict = computeAdvisoryConvergenceVerdict(inputs, options);
+    assert.equal(verdict.pending, true);
+    assert.ok(
+      verdict.nextActions.some(
+        (action) =>
+          action.token ===
+          ADVISORY_CONVERGENCE_NEXT_ACTION_TOKEN.REQUEST_REVIEW,
+      ),
+    );
+  });
+});
+
+test('#5524: a head change between the first and the second read makes the tier review-required, though the lists agree', () => {
+  withHermeticCwd(() => {
+    let independentRan = false;
+    const base = noReviewFixture();
+    const moving = new Proxy(base, {
+      get(target, name) {
+        if (name === 'getChangeRequestHeadShaAndAuthor') {
+          return () => ({
+            headSha: independentRan ? 'b'.repeat(40) : 'a'.repeat(40),
+            authorLogin: 'author-user',
+            baseRefName: 'main',
+          });
+        }
+        return Reflect.get(target, name);
+      },
+    });
+    const { inputs } = collectWithChangedFiles(
+      moving,
+      () => changedFilesRecord(['docs/guide.md']),
+      () => {
+        independentRan = true;
+        return { paths: ['docs/guide.md'], previousPaths: [] };
+      },
+    );
+    assert.equal(inputs.lowRiskTier?.tier, 'review-required');
+    assert.equal(
+      inputs.lowRiskTier?.reason,
+      'the changed-file list is unknown',
+    );
+  });
+});
+
+test('#5524: the second read is skipped when the first read leaves no low-risk verdict or a Copilot review gates the tier', () => {
+  const olderReview = noReviewFixture({
+    reviewsWithHeadCommitDate: {
+      [PR_NUMBER]: {
+        reviews: [
+          {
+            id: 'PRR_old',
+            authorLogin: COPILOT_BOT,
+            authorTypename: 'Bot',
+            submittedAt: '2026-07-31T10:00:00Z',
+            commitId: 'b'.repeat(40),
+            commentCount: 0,
+            body: '',
+            state: 'COMMENTED',
+          },
+        ],
+        headCommittedAt: '2026-07-31T23:00:00Z',
+      },
+    },
+  });
+  const replyOnly = noReviewFixture({
+    reviewsWithHeadCommitDate: {
+      [PR_NUMBER]: {
+        reviews: [
+          {
+            id: 'PRR_reply',
+            authorLogin: COPILOT_BOT,
+            authorTypename: 'Bot',
+            submittedAt: '2026-07-31T10:00:00Z',
+            commitId: 'b'.repeat(40),
+            commentCount: 0,
+            body: '',
+            state: 'COMMENTED',
+            replyOnly: true,
+          },
+        ],
+        headCommittedAt: '2026-07-31T23:00:00Z',
+      },
+    },
+  });
+  const setups = [
+    withHermeticCwd(() =>
+      collectWithChangedFiles(noReviewFixture(), () => null),
+    ),
+    withHermeticCwd(() =>
+      collectWithChangedFiles(noReviewFixture(), () =>
+        changedFilesRecord([], 'files-unknown'),
+      ),
+    ),
+    withHermeticCwd(() =>
+      collectWithChangedFiles(olderReview, () =>
+        changedFilesRecord(['docs/guide.md']),
+      ),
+    ),
+    withHermeticCwd(() =>
+      collectWithChangedFiles(replyOnly, () =>
+        changedFilesRecord(['docs/guide.md']),
+      ),
+    ),
+    withHermeticCwd(() => {
+      mkdirSync(join(process.cwd(), '.github', 'idd'), { recursive: true });
+      writeFileSync(
+        join(process.cwd(), '.github', 'idd', 'config.json'),
+        JSON.stringify({ advisoryWait: { primaryBotLogin: 'octocat' } }),
+      );
+      return collectWithChangedFiles(noReviewFixture(), () =>
+        changedFilesRecord(['docs/guide.md']),
+      );
+    }),
+  ];
+  assert.deepEqual(
+    setups.map((setup) => setup.independentReads()),
+    [0, 0, 0, 0, 0],
+  );
+});

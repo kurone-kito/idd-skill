@@ -158,3 +158,97 @@ export function lowRiskTierHead(input: {
     copilotPending,
   };
 }
+
+/**
+ * The one safety-path check that every refusal in this module shares, the
+ * cross-check of a second changed-file read included. The caller passes new and
+ * previous paths in one list. `safetyPathHits` lists every safety path in input
+ * order, and `refused` is `true` when there is at least one.
+ */
+export function safetyPathRefusal(paths: readonly string[]): {
+  refused: boolean;
+  safetyPathHits: string[];
+} {
+  const safetyPathHits = paths.filter(isSafetyPath);
+  return { refused: safetyPathHits.length > 0, safetyPathHits };
+}
+
+/** One changed-file read: the new paths and the previous paths of renames. */
+type PathLists = {
+  paths: readonly string[];
+  previousPaths: readonly string[];
+};
+
+/**
+ * The first path at which two sorted lists differ, taken from `first` when both
+ * lists have an element there. When one list is a prefix of the other, it is
+ * the first extra element of the longer list. `null` means the lists are equal.
+ */
+function firstDifference(
+  first: readonly string[],
+  independent: readonly string[],
+): string | null {
+  const length = Math.max(first.length, independent.length);
+  for (let index = 0; index < length; index += 1) {
+    const a: string | undefined = first[index];
+    const b: string | undefined = independent[index];
+    if (a !== b) return a ?? b ?? null;
+  }
+  return null;
+}
+
+function sortedCopy(paths: readonly string[]): string[] {
+  return [...paths].sort();
+}
+
+/**
+ * Cross-check a low-risk verdict against an independent second read of the
+ * changed files (kurone-kito/idd-skill#5524). `first` is the record the verdict
+ * was computed from, and `independent` is the second read, or `null` when that
+ * read failed. A verdict that is not `low-risk` is returned as it is, and
+ * `independent` is not read. Otherwise the first rule that applies decides: a
+ * failed read, a safety path in the independent read, or a difference between
+ * the two sorted lists refuses the tier as `review-required`, and a verdict
+ * with no such rule is returned unchanged. Every refusal has an empty
+ * `safetyPathHits`, because the first read has no safety path at this point
+ * and the independent hit is named in `reason`.
+ */
+export function crossCheckLowRiskTier(input: {
+  verdict: ReturnType<typeof lowRiskTierHead>;
+  first: PathLists;
+  independent: PathLists | null;
+}): ReturnType<typeof lowRiskTierHead> {
+  if (input.verdict.tier !== 'low-risk') return input.verdict;
+  const refuse = (reason: string): ReturnType<typeof lowRiskTierHead> => ({
+    tier: 'review-required',
+    reason,
+    safetyPathHits: [],
+    copilotPending: input.verdict.copilotPending,
+  });
+  const { independent } = input;
+  if (independent === null) {
+    return refuse('the independent changed-file read failed');
+  }
+  const refusal = safetyPathRefusal([
+    ...independent.paths,
+    ...independent.previousPaths,
+  ]);
+  if (refusal.refused) {
+    return refuse(
+      `${refusal.safetyPathHits[0]} is a safety path in the independent read`,
+    );
+  }
+  const difference =
+    firstDifference(
+      sortedCopy(input.first.paths),
+      sortedCopy(independent.paths),
+    ) ??
+    firstDifference(
+      sortedCopy(input.first.previousPaths),
+      sortedCopy(independent.previousPaths),
+    );
+  if (difference !== null) {
+    return refuse(`the two changed-file reads differ at ${difference}`);
+  }
+  return input.verdict;
+}
