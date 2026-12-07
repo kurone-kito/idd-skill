@@ -209,6 +209,44 @@ function resolveWindowsReadDeps(fs: FsOps): NoFollowDeps | null {
 }
 
 /**
+ * The real `node:fs` module as the file operations the distribution readers
+ * take. `idd-onboard.mts` may not bind a namespace import of `node:fs` (its
+ * structural guard test forbids one), so it defaults to this object instead,
+ * and its capability check and its read share one `fs`.
+ */
+export const NODE_FS_OPS: FsOps = nodeFs;
+
+type NoFollowRead =
+  | { mode: 'posix'; noFollow: number; nonBlock: number }
+  | { mode: 'windows'; deps: NoFollowDeps };
+
+/**
+ * How a no-follow read can run on this host, or `null` when none can. POSIX
+ * keeps the real `O_NOFOLLOW` and `O_NONBLOCK` flags and never coerces a
+ * missing one to zero (issue #3891, PR #3934). Where Node leaves them undefined
+ * (native Windows), the Windows helper (issue #5287) applies when it is
+ * available.
+ */
+function resolveNoFollowRead(fs: FsOps): NoFollowRead | null {
+  const noFollow = fs.constants.O_NOFOLLOW;
+  const nonBlock = fs.constants.O_NONBLOCK;
+  if (noFollow !== undefined && nonBlock !== undefined) {
+    return { mode: 'posix', noFollow, nonBlock };
+  }
+  const deps = resolveWindowsReadDeps(fs);
+  return deps === null ? null : { mode: 'windows', deps };
+}
+
+/**
+ * True when {@link readNoFollowBytes} can read a file through `fs` on this
+ * host. A caller that must not write before a read it depends on asks this
+ * first; the reader takes its own decision from the same resolver.
+ */
+export function isNoFollowReadSupported(fs: FsOps): boolean {
+  return resolveNoFollowRead(fs) !== null;
+}
+
+/**
  * Read a regular file without following a link. POSIX uses `O_NOFOLLOW` and
  * `O_NONBLOCK`. Where Node leaves them undefined (native Windows), the read
  * goes through the Windows no-follow helper (issue #5287) when it applies.
@@ -219,21 +257,22 @@ export function readNoFollowBytes(
   fs: FsOps,
   requireSingleLink = false,
 ): Buffer {
-  const noFollow = fs.constants.O_NOFOLLOW;
-  const nonBlock = fs.constants.O_NONBLOCK;
-  if (noFollow === undefined || nonBlock === undefined) {
-    const windows = resolveWindowsReadDeps(fs);
-    if (windows !== null) {
-      // The helper refuses a link component and a file with several hard
-      // links before any read. Without requireSingleLink it is therefore
-      // stricter than POSIX, which allows several links.
-      return readNoFollowFile(path, windows);
-    }
+  const read = resolveNoFollowRead(fs);
+  if (read === null) {
     throw new Error(
       'this platform does not support the no-follow reads required for distribution selection',
     );
   }
-  const fd = fs.openSync(path, nodeFs.constants.O_RDONLY | noFollow | nonBlock);
+  if (read.mode === 'windows') {
+    // The helper refuses a link component and a file with several hard
+    // links before any read. Without requireSingleLink it is therefore
+    // stricter than POSIX, which allows several links.
+    return readNoFollowFile(path, read.deps);
+  }
+  const fd = fs.openSync(
+    path,
+    nodeFs.constants.O_RDONLY | read.noFollow | read.nonBlock,
+  );
   try {
     const stat = fs.fstatSync(fd);
     if (!stat.isFile()) throw new Error(`${path} is not a regular file`);
