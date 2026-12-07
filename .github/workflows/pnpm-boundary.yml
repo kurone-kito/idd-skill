@@ -138,6 +138,7 @@ jobs:
               tests/claimed-push.test.mts
               tests/cli-args.test.mts
               tests/commit-inventory-record.test.mts
+              tests/copilot-human-review-workflow.test.mts
               tests/copilot-review-body-remark.test.mts
               tests/delete-remote-branch.test.mts
               tests/discover-hint-cache.test.mts
