@@ -129,7 +129,7 @@ jobs:
           }
           # "<index> <id>" of the newest Copilot review_requested event, or empty.
           copilot_event() {
-            jq -r --arg bot "$BOT_REST_LOGIN" --arg bare "$BOT_REST_LOGIN_BARE" --arg alias "$BOT_ALIAS_LOGIN" 'to_entries | map(select(.value.event == "review_requested" and ((.value.requested_reviewer.login // "") == $bot or (.value.requested_reviewer.login // "") == $bare or (.value.requested_reviewer.login // "") == $alias))) | last | if . == null then empty else "\(.key) \(.value.id)" end' <<<"$1"
+            jq -r --arg bot "$BOT_REST_LOGIN" --arg bare "$BOT_REST_LOGIN_BARE" --arg alias "$BOT_ALIAS_LOGIN" 'to_entries | map(select(.value.event == "review_requested" and (((.value.requested_reviewer.login // "") | ascii_downcase) as $l | $l == ($bot | ascii_downcase) or $l == ($bare | ascii_downcase) or $l == ($alias | ascii_downcase)))) | last | if . == null then empty else "\(.key) \(.value.id)" end' <<<"$1"
           }
           # Part (b) also reads pending requests through GraphQL, which
           # reports whether a Copilot node is still requested.
@@ -142,7 +142,7 @@ jobs:
             if [ "$pages" != "false" ]; then
               log "fail: state unreadable"; exit 1
             fi
-            count="$(jq -r --arg bot "$BOT_REST_LOGIN" --arg bare "$BOT_REST_LOGIN_BARE" --arg alias "$BOT_ALIAS_LOGIN" '[.data.repository.pullRequest.reviewRequests.nodes[] | select(.requestedReviewer.login == $bot or .requestedReviewer.login == $bare or .requestedReviewer.login == $alias)] | length' <<<"$json")" || count="error"
+            count="$(jq -r --arg bot "$BOT_REST_LOGIN" --arg bare "$BOT_REST_LOGIN_BARE" --arg alias "$BOT_ALIAS_LOGIN" '[.data.repository.pullRequest.reviewRequests.nodes[] | select((((.requestedReviewer.login // "") | ascii_downcase) as $l | $l == ($bot | ascii_downcase) or $l == ($bare | ascii_downcase) or $l == ($alias | ascii_downcase)))] | length' <<<"$json")" || count="error"
             if [ "$count" = "error" ]; then
               log "fail: state unreadable"; exit 1
             fi

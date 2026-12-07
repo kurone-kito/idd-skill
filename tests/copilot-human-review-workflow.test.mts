@@ -763,3 +763,28 @@ test('the bare copilot login on a pending request is removed as stale', () => {
   );
   assert.equal(countCalls(result, isRemove), 1);
 });
+
+// The probe P0 (#5523) found the on-push reviewer requested under the login
+// "Copilot" with a capital C, so the match is case-insensitive.
+test('the capitalised Copilot login on a registration event is recognised', () => {
+  const result = runStep(
+    CHECK_BODY,
+    baseScenario({
+      timelines: [[committed(HEAD_SHA), requested(9, 'Copilot')]],
+    }),
+  );
+  assert.equal(result.status, 0);
+  assert.ok(result.stdout.includes('registered: review_requested event 9'));
+  assert.equal(mutations(result).length, 0);
+});
+
+test('the capitalised Copilot login on a pending request is removed as stale', () => {
+  const result = runStep(
+    CHECK_BODY,
+    baseScenario({
+      timelines: [[requested(5, 'Copilot'), committed(HEAD_SHA)]],
+      graphql: [pendingGraphql('Copilot')],
+    }),
+  );
+  assert.equal(countCalls(result, isRemove), 1);
+});
