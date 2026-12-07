@@ -3304,6 +3304,26 @@ test('a release that cannot be verified is recovery-hold with the release to be 
     const report = assertStopped(run, 'recovery-hold');
     assert.equal(report.claimPosted, true);
     assert.match(report.nextAction ?? '', /by hand/);
+    const next = report.nextAction ?? '';
+    for (const text of [
+      'already released',
+      're-validate ownership',
+      'only while',
+      'unclaimed-by',
+      '--type unclaim --target issue',
+      AGENT,
+      CLAIM_ID,
+      '--timestamp',
+      'lost-claim-cleanup',
+    ]) {
+      assert.ok(next.includes(text), `nextAction lacks ${text}`);
+    }
+    assert.ok(
+      next.includes(
+        `--type unclaim --target issue ${ISSUE} --agent-id ${AGENT} --claim-id ${CLAIM_ID}`,
+      ),
+      next,
+    );
   });
 });
 
