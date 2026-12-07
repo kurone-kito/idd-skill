@@ -501,6 +501,10 @@ Use `--source-commit <sha>` to require an exact full commit ID.
 `--helper-argv-json` accepts a JSON array of strings; the values are recorded as
 invocation data and are never evaluated by a shell.
 
+`--source` and `--target` must sit inside the working directory or a root named
+by `--allow-root <dir>`; repeat the flag for more than one root. A path
+elsewhere is refused.
+
 `--distribution bind` explicitly asks the selection helper to persist a verified
 repository/session binding. Only authorized `created` and `reused` results exit
 zero. A refusal, partial result, or failed operation exits one and retains its
