@@ -2216,6 +2216,50 @@ test('#5524: a second read that is null or throws makes the tier review-required
   });
 });
 
+test('#5524: a Copilot review that lands during the independent read reads no tier', () => {
+  withHermeticCwd(() => {
+    const base = noReviewFixture();
+    let reviewReads = 0;
+    const landing = new Proxy(base, {
+      get(target, name) {
+        if (name === 'getChangeRequestReviewsWithHeadCommitDate') {
+          return (number: number) => {
+            reviewReads += 1;
+            const first = Reflect.apply(Reflect.get(target, name), target, [
+              number,
+            ]);
+            if (reviewReads < 3) return first;
+            return {
+              ...first,
+              reviews: [
+                {
+                  id: 'PRR_during_read',
+                  authorLogin: COPILOT_BOT,
+                  authorTypename: 'Bot',
+                  submittedAt: '2026-07-31T10:00:00Z',
+                  commitId: 'b'.repeat(40),
+                  commentCount: 0,
+                  body: '',
+                  state: 'COMMENTED',
+                },
+              ],
+            };
+          };
+        }
+        return Reflect.get(target, name);
+      },
+    });
+    const { inputs, options } = collectWithChangedFiles(
+      landing,
+      () => changedFilesRecord(['docs/guide.md']),
+      () => ({ paths: ['docs/guide.md'], previousPaths: [] }),
+    );
+    assert.equal('lowRiskTier' in inputs, false);
+    const verdict = computeAdvisoryConvergenceVerdict(inputs, options);
+    assert.equal(verdict.ready, false);
+  });
+});
+
 test('#5524: a second read that lists a safety path keeps the check pending and asks for a review', () => {
   withHermeticCwd(() => {
     const { inputs, options } = collectWithChangedFiles(

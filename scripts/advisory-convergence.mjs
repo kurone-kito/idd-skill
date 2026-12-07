@@ -3175,6 +3175,23 @@ function collectLowRiskTier(input) {
   if (!input.headStillCurrent()) {
     return lowRiskTierHead({ changed: null, copilot: copilotInput });
   }
+  // A Copilot review that lands during the independent read is missing from the
+  // snapshot taken before it. Read the reviews again once both reads are done,
+  // so such a review leaves no tier and the no-review waiver stays off.
+  let reviewAppearedDuringReads = true;
+  try {
+    reviewAppearedDuringReads = input.port
+      .getChangeRequestReviewsWithHeadCommitDate(input.prNumber)
+      .reviews.some((node) =>
+        isVerifiedCopilotAuthor(
+          { login: node.authorLogin, __typename: node.authorTypename },
+          input.primaryBotLogin,
+        ),
+      );
+  } catch {
+    reviewAppearedDuringReads = true;
+  }
+  if (reviewAppearedDuringReads) return undefined;
   return crossCheckLowRiskTier({ verdict, first: changed, independent });
 }
 /**
