@@ -9058,9 +9058,22 @@ Compare the live base and default for D3.5 with
   them a `reasons[]` entry that names them. The `disposition-threads` next
   action says to hold them, and the `disposition-posted-items` action names
   them to skip (the list is PR-wide, and the action stays whenever the latest
-  review has items). Clause 2 counts only unresolved threads, so resolving a
-  pending thread still settles it for this gate; leave it unresolved until
-  the decision.
+  review has items). Resolving a pending thread settles it for both gates only
+  when a trusted account resolved it (kurone-kito/idd-skill#5546; observed
+  2026-11-21 on kurone-kito/idd-skill#5302, where Copilot resolved an outdated
+  thread that held an open maintainer question). The trusted resolvers are a
+  login in the IDD-agent or trusted-marker set, and a collaborator whose role
+  is `admin` or `maintain` (or whose permission is `admin`), the same rule as
+  the `owners-and-maintainers-only` external-check waiver authority, read
+  through the collaborator-permission lookup. An advisory bot never counts,
+  even when it is also a trusted marker login, and a null or unknown resolver,
+  a failed lookup, or a Write-only collaborator keeps the thread blocking.
+  Readiness applies the rule where a snapshot boundary would otherwise drop a
+  resolved thread, and `advisory-convergence.mjs` applies it to Clause 2 and
+  to the latest-review count. A resolved thread that keeps blocking is listed
+  with `isResolved: true`, and `threads.resolvedPendingDecisionIds` names it;
+  reopen it (with GitHub's review-thread reopen mutation) and keep the hold.
+  Leave a pending thread unresolved until the decision.
   `resolve-review-thread --apply` refuses a `--body` that carries the marker
   before any network call. A thread target would resolve the thread, so post
   a pending reply by hand and leave the thread open; a body-item target
@@ -9632,7 +9645,9 @@ dispositioned.
   on the current PR HEAD: `converged` = (the latest primary-bot review's
   `commit_id` equals the current HEAD **and** that review carries zero
   actionable items) **and** (every current-HEAD primary-bot-authored review
-  thread is resolved **or** carries a valid disposition marker). The
+  thread is resolved **or** carries a valid disposition marker; a thread
+  that holds a pending decision counts as resolved only when a trusted
+  account resolved it). The
   low-risk no-review waiver (kurone-kito/idd-skill#5507) replaces the
   matching-head and item-count clauses for a pull request with no Copilot
   review at all, under the default Copilot bot, when the low-risk verdict is
@@ -9954,6 +9969,9 @@ gate pass on anything but the primary bot's own real signal.
 | `inFlight`          | `true` while a reroll marker exists, no primary-bot review has been submitted after it yet, **and** the configured `advisoryWait.pendingWindow` has not yet elapsed since it was posted. Recomputed fresh from GitHub state on every call (never in-session memory), so a crash mid-poll can never cause a duplicate reroll request.                                                                      |
 | `requestable`       | `eligible && !exhausted && !inFlight` -- the exact instant it is safe to request a fresh same-HEAD reroll.                                                                                                                                                                                                                                                                                                |
 
+In the `eligible` row, a thread that holds a pending decision counts as
+resolved only when a trusted account resolved it (kurone-kito/idd-skill#5546).
+
 **`ineligibleReasons` tokens (`#1719`)**: one entry per failing term, in
 the same order the `eligible` conjunction is written in
 `advisory-convergence.mts`. Computed from the exact same six terms
@@ -9965,7 +9983,7 @@ structurally unable to disagree.
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `scope-not-applicable`                    | `applicability.status` is `not_applicable` OR `indeterminate` (#1686) -- either `advisoryWait.convergenceScope: "idd-claimed"` and this PR has no verified linked claim/branch or has a broken/ambiguous claim linkage, or (#1906) `advisoryWait.exemptBotAuthoredPrs: true` under `"all-prs"` scope exempted a Bot-authored PR with no claim history. Offering a same-HEAD reroll is pointless in any of these cases. |
 | `review-pending`                          | The primary bot has not yet reviewed current HEAD (`pending: true`). Always co-occurs with `review-item-count-unknown` below, since an off-HEAD review reports no usable item count. |
-| `unresolved-copilot-threads`              | `threads.satisfied` is `false` -- at least one Copilot-authored thread is neither resolved nor validly dispositioned.                                   |
+| `unresolved-copilot-threads`              | `threads.satisfied` is `false` -- at least one Copilot-authored thread is neither resolved nor validly dispositioned (a thread that holds a pending decision counts as resolved only when a trusted account resolved it). |
 | `missing-regular-comment-disposition`     | `dispositionEvidence.missingRegularCommentCount` is non-zero -- an outstanding regular (non-thread) PR comment still lacks a fresh disposition marker.  |
 | `review-item-count-unknown`               | The latest review's comment count is unavailable -- either the review is off-HEAD (co-firing with `review-pending` above, since `resolveLatestCopilotReviewClause` reports `itemCount: null` for any non-matching-HEAD review), or it is on current HEAD but the count itself is unavailable (a GraphQL nullable-field edge case). |
 | `review-item-count-not-positive`          | The latest review's `itemCount` is a known `0` AND `suppressedCount` (#1880) is also `0` -- already fully converged, nothing (posted or suppressed) to reroll for.                        |
@@ -9979,11 +9997,13 @@ pointer to check the review body directly -- the shape of the reported
 adopter incident: a "Comments suppressed due to low confidence" item
 embedded in the review's own body text counts toward `itemCount` but never
 surfaces as a review thread, so no thread query can ever explain it. When
-this review's own threads exist, are all resolved/dispositioned, AND their
-count covers `itemCount` instead, Clause 1's `itemCount` half is satisfied
-directly via that review-scoped thread-disposition evidence -- the
-review-body pointer no longer applies to that case. An older review's
-already-resolved thread, or a count of review-scoped threads smaller than
+this review's own threads exist, are all resolved/dispositioned (a
+pending-decision thread counts as resolved only when a trusted account
+resolved it), AND their count covers `itemCount` instead, Clause 1's
+`itemCount` half is satisfied directly via that review-scoped
+thread-disposition evidence -- the review-body pointer no longer applies to
+that case. An older review's already-resolved thread, or a count of
+review-scoped threads smaller than
 `itemCount`, both still block (see the two dedicated regression tests
 added for each shape).
 
@@ -10106,7 +10126,9 @@ in place of the raw mechanical value:
 ```text
 matchesHead
   && (itemCount === 0 || (itemCount is known AND >= itemCount thread(s)
-      THIS review opened cover it AND all of them are resolved/dispositioned))
+      THIS review opened cover it AND all of them are resolved/dispositioned, with
+      a pending-decision thread counting as resolved only when a trusted account
+      resolved it))
   && (suppressedCount === 0
       || ((citationFreeCount === 0 || hasValidReviewAck)
           && every citation-bearing suppressed item has its own stamped

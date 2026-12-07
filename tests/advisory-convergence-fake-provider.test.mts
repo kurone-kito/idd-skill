@@ -21,6 +21,7 @@ import type { ChangedFilesRecord } from '../src/scripts/low-risk-tier-files.mts'
 import {
   digestExternalCheckWaiverMarkerBody,
   renderExternalCheckWaiverComment,
+  renderReviewReplyStamp,
 } from '../src/scripts/marker-helpers.mts';
 import { createFakeProviderAdapter } from '../src/scripts/provider-adapter-fake.mts';
 import type { ProviderPort } from '../src/scripts/provider-port.mts';
@@ -154,6 +155,102 @@ test('collectFromGitHub threads a Copilot-authored unresolved thread through lis
     assert.equal(thread.isResolved, false);
     assert.equal(thread.comments?.nodes[0]?.author?.login, 'copilot');
     assert.equal(thread.comments?.nodes[0]?.author?.__typename, 'Bot');
+  });
+});
+
+test('collectFromGitHub threads a resolver login through to the verdict: an Awaiting thread that Copilot resolved still blocks, and a maintainer who resolved it does not (Q1, #5546)', () => {
+  withHermeticCwd(() => {
+    const awaitingBody = `**Awaiting maintainer decision** — the rest is open.\n\n${renderReviewReplyStamp()}`;
+    const verdictFor = (resolvedByLogin: string | null) => {
+      const port = createFakeProviderAdapter({
+        ...baseFixture(),
+        viewerLogin: 'idd-bot',
+        // Copilot's review of the current head, so only the thread clause can
+        // hold the verdict back.
+        reviewsWithHeadCommitDate: {
+          [PR_NUMBER]: {
+            reviews: [
+              {
+                id: 'PRR_head',
+                authorLogin: COPILOT_BOT,
+                authorTypename: 'Bot',
+                submittedAt: '2026-07-31T23:30:00Z',
+                commitId: 'a'.repeat(40),
+                commentCount: 1,
+                body: '',
+                state: 'COMMENTED',
+              },
+            ],
+            headCommittedAt: '2026-07-31T23:00:00Z',
+          },
+        },
+        reviewThreadsWithAuthorType: {
+          [PR_NUMBER]: [
+            {
+              id: 'RT_awaiting',
+              isResolved: true,
+              resolvedByLogin,
+              comments: [
+                {
+                  body: 'a forged receipt can name a user file',
+                  createdAt: '2026-07-31T09:00:00Z',
+                  updatedAt: '2026-07-31T09:00:00Z',
+                  authorLogin: COPILOT_BOT,
+                  authorTypename: 'Bot',
+                  pullRequestReviewId: 'PRR_head',
+                },
+                {
+                  body: awaitingBody,
+                  createdAt: '2026-07-31T10:00:00Z',
+                  updatedAt: '2026-07-31T10:00:00Z',
+                  authorLogin: 'idd-bot',
+                  authorTypename: 'User',
+                  pullRequestReviewId: null,
+                },
+              ],
+            },
+          ],
+        },
+        collaboratorPermissions: {
+          'maintainer-a': {
+            outcome: 'found',
+            permission: 'maintain',
+            roleName: 'maintain',
+          },
+        },
+      });
+      const { inputs, options } = collectFromGitHub(
+        parseArgs(['--pr', String(PR_NUMBER), '--owner', 'o', '--repo', 'r']),
+        () => port,
+        { readChangedFiles: () => null },
+      );
+      return {
+        inputs,
+        verdict: computeAdvisoryConvergenceVerdict(inputs, options),
+      };
+    };
+
+    const copilot = verdictFor('Copilot');
+    assert.equal(copilot.inputs.threads?.[0]?.resolvedBy?.login, 'Copilot');
+    assert.equal(copilot.verdict.threads.satisfied, false);
+    assert.deepEqual(copilot.verdict.threads.blockingIds, ['RT_awaiting']);
+    assert.deepEqual(copilot.verdict.threads.pendingDecisionIds, [
+      'RT_awaiting',
+    ]);
+    assert.equal(copilot.verdict.converged, false);
+    assert.equal(copilot.verdict.ready, false);
+
+    const unknown = verdictFor(null);
+    assert.equal(unknown.inputs.threads?.[0]?.resolvedBy, null);
+    assert.deepEqual(unknown.verdict.threads.blockingIds, ['RT_awaiting']);
+
+    const maintainer = verdictFor('maintainer-a');
+    assert.equal(
+      maintainer.inputs.threads?.[0]?.resolvedBy?.login,
+      'maintainer-a',
+    );
+    assert.deepEqual(maintainer.verdict.threads.blockingIds, []);
+    assert.equal(maintainer.verdict.threads.satisfied, true);
   });
 });
 

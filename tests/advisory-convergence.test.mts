@@ -62,6 +62,7 @@ import {
 import { normalizePolicyConfig } from '../src/scripts/policy-helpers.mts';
 import {
   buildAdvisoryWaitSummary,
+  type ExternalCheckWaiverAuthorityLookup,
   evaluateAdvisoryWaitF3Outcome,
   evaluateAdvisoryWaitOutcome,
   LIVE_STATUS_DIGEST_MARKER,
@@ -1407,6 +1408,556 @@ test('#4306: the disposition-threads next action tells the agent to hold a pendi
     mixed?.summary ?? '',
     /1 of them \(PRRT_hold\) hold a pending decision/,
   );
+});
+
+// --- Q1 (roadmap #5544, issue #5546): only a trusted resolver settles an
+// Awaiting thread -------------------------------------------------------------
+//
+// Observed 2026-11-21 on PR #5302: Copilot resolved an outdated thread whose
+// newest IDD reply was `**Awaiting maintainer decision**`, and Clause 2 counted
+// the thread as settled, because it keeps only unresolved entries. The rows
+// below follow the acceptance table of issue #5546; the rows marked "changed"
+// there fail on the base commit. Every row sets the permission lookup
+// explicitly, and a lookup that must not happen answers `admin`, so a stray
+// lookup would flip the verdict as well as show in the call list.
+
+type AuthorityLookup = ExternalCheckWaiverAuthorityLookup | 'throws' | 'absent';
+
+const ADMIN_LOOKUP: AuthorityLookup = { outcome: 'found', roleName: 'admin' };
+
+function recordingAuthority(lookup: AuthorityLookup) {
+  const calls: string[] = [];
+  const resolveWaiverAuthority =
+    lookup === 'absent'
+      ? undefined
+      : (login: string) => {
+          calls.push(login);
+          if (lookup === 'throws') {
+            throw new Error('collaborator lookup failed');
+          }
+          return lookup;
+        };
+  return { calls, resolveWaiverAuthority };
+}
+
+/** A Copilot thread whose newest IDD reply is a pending decision, with the
+ * given resolution state. `resolvedBy` is left off the object when `undefined`,
+ * which is the shape of a payload that predates the field. */
+function awaitingThread(
+  id: string,
+  {
+    isResolved,
+    resolvedBy,
+    reviewId,
+  }: {
+    isResolved: boolean;
+    resolvedBy?: { login?: string | null } | null;
+    reviewId?: string;
+  },
+) {
+  const base = pendingDecisionThread(id, [
+    { body: `${PENDING_PARAGRAPH}\n\n${renderReviewReplyStamp()}` },
+  ]);
+  const [opening, ...replies] = base.comments.nodes;
+  return {
+    ...base,
+    isResolved,
+    ...(resolvedBy === undefined ? {} : { resolvedBy }),
+    comments: {
+      nodes: [
+        reviewId === undefined
+          ? opening
+          : { ...opening, pullRequestReview: { id: reviewId } },
+        ...replies,
+      ],
+    },
+  };
+}
+
+type Clause2Row = {
+  name: string;
+  thread: ReturnType<typeof awaitingThread>;
+  lookup: AuthorityLookup;
+  trustedMarkerLogins?: string[];
+  advisoryBotLogins?: string[];
+  /** `blocks`: the thread stays in `blockingIds` and `pendingDecisionIds`. */
+  expect: 'blocks' | 'settles';
+  lookups: string[];
+};
+
+const Q1_THREAD = 'PRRT_q1';
+const Q1_ROWS: Clause2Row[] = [
+  {
+    name: 'row 1: an unresolved Awaiting thread blocks, with no lookup',
+    thread: awaitingThread(Q1_THREAD, { isResolved: false, resolvedBy: null }),
+    lookup: ADMIN_LOOKUP,
+    expect: 'blocks',
+    lookups: [],
+  },
+  {
+    name: 'row 2: a resolver in the trusted set (the IDD-agent set is the trusted set here) settles it, with no lookup',
+    thread: awaitingThread(Q1_THREAD, {
+      isResolved: true,
+      resolvedBy: { login: TRUSTED },
+    }),
+    lookup: 'throws',
+    expect: 'settles',
+    lookups: [],
+  },
+  {
+    name: 'row 3: a trusted marker login settles it, with no lookup',
+    thread: awaitingThread(Q1_THREAD, {
+      isResolved: true,
+      resolvedBy: { login: 'Marker-Bot' },
+    }),
+    lookup: 'throws',
+    trustedMarkerLogins: [TRUSTED, 'marker-bot'],
+    expect: 'settles',
+    lookups: [],
+  },
+  {
+    name: 'row 4a: a login in neither list settles it when its role is maintain',
+    thread: awaitingThread(Q1_THREAD, {
+      isResolved: true,
+      resolvedBy: { login: 'Maintainer-A' },
+    }),
+    lookup: { outcome: 'found', roleName: 'Maintain' },
+    expect: 'settles',
+    lookups: ['maintainer-a'],
+  },
+  {
+    name: 'row 4b: a login in neither list settles it when its role is admin',
+    thread: awaitingThread(Q1_THREAD, {
+      isResolved: true,
+      resolvedBy: { login: 'maintainer-a' },
+    }),
+    lookup: { outcome: 'found', roleName: 'admin' },
+    expect: 'settles',
+    lookups: ['maintainer-a'],
+  },
+  {
+    name: 'row 4c: a login in neither list settles it when its permission is admin',
+    thread: awaitingThread(Q1_THREAD, {
+      isResolved: true,
+      resolvedBy: { login: 'maintainer-a' },
+    }),
+    lookup: { outcome: 'found', permission: 'admin' },
+    expect: 'settles',
+    lookups: ['maintainer-a'],
+  },
+  {
+    name: 'row 5a: a Write collaborator in neither list does not settle it',
+    thread: awaitingThread(Q1_THREAD, {
+      isResolved: true,
+      resolvedBy: { login: 'writer-a' },
+    }),
+    lookup: { outcome: 'found', roleName: 'write', permission: 'write' },
+    expect: 'blocks',
+    lookups: ['writer-a'],
+  },
+  {
+    name: 'row 5b: a non-collaborator does not settle it',
+    thread: awaitingThread(Q1_THREAD, {
+      isResolved: true,
+      resolvedBy: { login: 'stranger' },
+    }),
+    lookup: { outcome: 'not-collaborator' },
+    expect: 'blocks',
+    lookups: ['stranger'],
+  },
+  {
+    name: 'row 6a: a lookup that reports an error does not settle it',
+    thread: awaitingThread(Q1_THREAD, {
+      isResolved: true,
+      resolvedBy: { login: 'maintainer-a' },
+    }),
+    lookup: { outcome: 'error' },
+    expect: 'blocks',
+    lookups: ['maintainer-a'],
+  },
+  {
+    name: 'row 6b: a lookup that throws does not settle it, and the verdict still computes',
+    thread: awaitingThread(Q1_THREAD, {
+      isResolved: true,
+      resolvedBy: { login: 'maintainer-a' },
+    }),
+    lookup: 'throws',
+    expect: 'blocks',
+    lookups: ['maintainer-a'],
+  },
+  {
+    name: 'row 6c: no lookup supplied does not settle it',
+    thread: awaitingThread(Q1_THREAD, {
+      isResolved: true,
+      resolvedBy: { login: 'maintainer-a' },
+    }),
+    lookup: 'absent',
+    expect: 'blocks',
+    lookups: [],
+  },
+  {
+    name: 'row 7: Copilot resolving it does not settle it, and is never looked up',
+    thread: awaitingThread(Q1_THREAD, {
+      isResolved: true,
+      resolvedBy: { login: 'Copilot' },
+    }),
+    lookup: ADMIN_LOOKUP,
+    expect: 'blocks',
+    lookups: [],
+  },
+  {
+    name: 'row 8: an advisory bot that is also a trusted marker login does not settle it, and is never looked up',
+    thread: awaitingThread(Q1_THREAD, {
+      isResolved: true,
+      resolvedBy: { login: 'coderabbitai' },
+    }),
+    lookup: ADMIN_LOOKUP,
+    trustedMarkerLogins: [TRUSTED, 'coderabbitai'],
+    advisoryBotLogins: ['coderabbitai[bot]'],
+    expect: 'blocks',
+    lookups: [],
+  },
+  {
+    name: 'row 8c: a configured custom advisory bot that is also a trusted marker login does not settle it, and is never looked up',
+    thread: awaitingThread(Q1_THREAD, {
+      isResolved: true,
+      resolvedBy: { login: 'custom-reviewer' },
+    }),
+    lookup: ADMIN_LOOKUP,
+    trustedMarkerLogins: [TRUSTED, 'custom-reviewer'],
+    advisoryBotLogins: ['custom-reviewer[bot]'],
+    expect: 'blocks',
+    lookups: [],
+  },
+  {
+    name: 'row 8b: a known review bot resolving it does not settle it either',
+    thread: awaitingThread(Q1_THREAD, {
+      isResolved: true,
+      resolvedBy: { login: 'chatgpt-codex-connector' },
+    }),
+    lookup: ADMIN_LOOKUP,
+    trustedMarkerLogins: [TRUSTED, 'chatgpt-codex-connector'],
+    expect: 'blocks',
+    lookups: [],
+  },
+  {
+    name: 'row 9a: a null resolver does not settle it, and nothing is looked up',
+    thread: awaitingThread(Q1_THREAD, { isResolved: true, resolvedBy: null }),
+    lookup: ADMIN_LOOKUP,
+    expect: 'blocks',
+    lookups: [],
+  },
+  {
+    name: 'row 9b: an absent resolver does not settle it, and nothing is looked up',
+    thread: awaitingThread(Q1_THREAD, { isResolved: true }),
+    lookup: ADMIN_LOOKUP,
+    expect: 'blocks',
+    lookups: [],
+  },
+  {
+    name: 'row 9c: a resolver with a blank login does not settle it',
+    thread: awaitingThread(Q1_THREAD, {
+      isResolved: true,
+      resolvedBy: { login: '  ' },
+    }),
+    lookup: ADMIN_LOOKUP,
+    expect: 'blocks',
+    lookups: [],
+  },
+  {
+    name: 'a bare login does not match a trusted marker entry that carries the [bot] suffix, so it takes the lookup',
+    thread: awaitingThread(Q1_THREAD, {
+      isResolved: true,
+      resolvedBy: { login: 'release-app' },
+    }),
+    lookup: { outcome: 'not-collaborator' },
+    trustedMarkerLogins: [TRUSTED, 'release-app[bot]'],
+    expect: 'blocks',
+    lookups: ['release-app'],
+  },
+];
+
+test('a resolved Awaiting thread blocks Clause 2 unless a trusted login resolved it (Q1)', async (t) => {
+  for (const row of Q1_ROWS) {
+    await t.test(row.name, () => {
+      const { calls, resolveWaiverAuthority } = recordingAuthority(row.lookup);
+      const verdict = computeAdvisoryConvergenceVerdict(
+        baseInputs({ reviews: [copilotReview()], threads: [row.thread] }),
+        baseOptions({
+          resolveWaiverAuthority,
+          ...(row.trustedMarkerLogins
+            ? { trustedMarkerLogins: row.trustedMarkerLogins }
+            : {}),
+          ...(row.advisoryBotLogins
+            ? { advisoryBotLogins: row.advisoryBotLogins }
+            : {}),
+        }),
+      );
+      assertValidVerdict(verdict);
+      if (row.expect === 'blocks') {
+        assert.deepEqual(verdict.threads.blockingIds, [Q1_THREAD]);
+        assert.deepEqual(verdict.threads.pendingDecisionIds, [Q1_THREAD]);
+        assert.equal(verdict.threads.blockingCount, 1);
+        assert.equal(verdict.threads.satisfied, false);
+        assert.equal(verdict.converged, false);
+        assert.equal(verdict.ready, false);
+      } else {
+        assert.deepEqual(verdict.threads.blockingIds, []);
+        assert.deepEqual(verdict.threads.pendingDecisionIds, []);
+        assert.equal(verdict.threads.satisfied, true);
+        assert.equal(verdict.converged, true);
+        assert.equal(verdict.ready, true);
+      }
+      assert.deepEqual(calls, row.lookups, 'permission lookups');
+    });
+  }
+});
+
+test('Q1 rows 12 and 13: a settled reply, or no Awaiting reply at all, leaves a resolved thread settled whoever resolved it', () => {
+  const stamp = renderReviewReplyStamp();
+  const resolvedBy = { login: 'Copilot' };
+  const decided = pendingDecisionThread('PRRT_q1_decided', [
+    {
+      body: `${PENDING_PARAGRAPH}\n\n${stamp}`,
+      createdAt: '2026-07-11T09:00:00Z',
+    },
+    {
+      body: `**Accepted** — the maintainer chose to document the residual risk: fixed in def5678.\n\n${stamp}`,
+      createdAt: '2026-07-11T09:30:00Z',
+    },
+  ]);
+  // Row 13: a resolved Copilot thread that never had an IDD reply.
+  const quiet = pendingDecisionThread('PRRT_q1_quiet', []);
+  for (const lookup of [ADMIN_LOOKUP, 'throws', 'absent'] as const) {
+    const { calls, resolveWaiverAuthority } = recordingAuthority(lookup);
+    const verdict = computeAdvisoryConvergenceVerdict(
+      baseInputs({
+        reviews: [copilotReview()],
+        threads: [
+          { ...decided, isResolved: true, resolvedBy },
+          { ...quiet, isResolved: true, resolvedBy },
+        ],
+      }),
+      baseOptions({ resolveWaiverAuthority }),
+    );
+    assertValidVerdict(verdict);
+    assert.deepEqual(verdict.threads.blockingIds, []);
+    assert.equal(verdict.threads.satisfied, true);
+    assert.equal(verdict.converged, true);
+    assert.deepEqual(calls, []);
+  }
+});
+
+test('Q1: the Clause 1 override path counts a resolved Awaiting thread that an untrusted account resolved', () => {
+  // The latest review has one item and its thread is the Awaiting thread:
+  // `latestReviewBlocking` feeds the item-count clause, so an untrusted
+  // resolution must keep Clause 1 unsatisfied too, not only Clause 2.
+  const verdictFor = (resolvedBy: { login: string }) => {
+    const verdict = computeAdvisoryConvergenceVerdict(
+      baseInputs({
+        reviews: [copilotReview({ id: 'REVIEW_LATEST', itemCount: 1 })],
+        threads: [
+          awaitingThread('PRRT_q1_latest', {
+            isResolved: true,
+            resolvedBy,
+            reviewId: 'REVIEW_LATEST',
+          }),
+        ],
+      }),
+      baseOptions({ resolveWaiverAuthority: () => ({ outcome: 'error' }) }),
+    );
+    assertValidVerdict(verdict);
+    return verdict;
+  };
+  const untrusted = verdictFor({ login: 'Copilot' });
+  assert.equal(untrusted.review.itemCount, 1);
+  assert.equal(untrusted.review.satisfied, false);
+  assert.equal(untrusted.threads.satisfied, false);
+  assert.equal(untrusted.converged, false);
+
+  const trusted = verdictFor({ login: TRUSTED });
+  assert.equal(trusted.review.satisfied, true);
+  assert.equal(trusted.threads.satisfied, true);
+  assert.equal(trusted.converged, true);
+});
+
+test('Q1: a resolved Awaiting thread that an untrusted account resolved is listed in resolvedPendingDecisionIds, and the reason and next action say to reopen it', () => {
+  const resolvedUntrusted = awaitingThread('PRRT_q1_resolved', {
+    isResolved: true,
+    resolvedBy: { login: 'Copilot' },
+  });
+  const stillOpen = awaitingThread('PRRT_q1_open', {
+    isResolved: false,
+    resolvedBy: null,
+  });
+  const verdict = computeAdvisoryConvergenceVerdict(
+    baseInputs({
+      reviews: [copilotReview()],
+      threads: [resolvedUntrusted, stillOpen],
+    }),
+    baseOptions({
+      resolveWaiverAuthority: () => ({ outcome: 'found', roleName: 'admin' }),
+    }),
+  );
+  // Schema-valid, with the new optional field present.
+  assertValidVerdict(verdict);
+  assert.deepEqual(verdict.threads.blockingIds, [
+    'PRRT_q1_resolved',
+    'PRRT_q1_open',
+  ]);
+  assert.deepEqual(verdict.threads.pendingDecisionIds, [
+    'PRRT_q1_resolved',
+    'PRRT_q1_open',
+  ]);
+  assert.deepEqual(verdict.threads.resolvedPendingDecisionIds, [
+    'PRRT_q1_resolved',
+  ]);
+
+  // The Clause 2 pending reason names the resolved thread and says to reopen.
+  const pendingReason = verdict.reasons.find((reason) =>
+    reason.includes('hold a pending decision'),
+  );
+  assert.match(pendingReason ?? '', /PRRT_q1_resolved, PRRT_q1_open/);
+  assert.match(pendingReason ?? '', /reopen it/);
+  assert.match(pendingReason ?? '', /PRRT_q1_resolved already resolved by/);
+  assert.doesNotMatch(pendingReason ?? '', /PRRT_q1_open already resolved by/);
+
+  // The disposition-threads next action no longer calls every blocking thread
+  // unresolved, and tells the agent to reopen the resolved one.
+  const action = collectAssertNextActions(verdict).find(
+    (item) =>
+      item.token === ADVISORY_CONVERGENCE_NEXT_ACTION_TOKEN.DISPOSITION_THREADS,
+  );
+  assert.match(action?.summary ?? '', /reopen it/);
+  assert.match(action?.summary ?? '', /unresolveReviewThread/);
+  assert.match(action?.summary ?? '', /\(PRRT_q1_resolved\)/);
+  assert.doesNotMatch(action?.summary ?? '', /are unresolved and lack/);
+});
+
+test('Q1: without a resolved pending thread, resolvedPendingDecisionIds is absent and the Clause 2 wording is unchanged', () => {
+  const controls = [
+    // An open Awaiting thread.
+    awaitingThread('PRRT_q1_ctrl', { isResolved: false, resolvedBy: null }),
+    // A resolved Awaiting thread that a trusted login resolved.
+    awaitingThread('PRRT_q1_ctrl', {
+      isResolved: true,
+      resolvedBy: { login: TRUSTED },
+    }),
+  ];
+  const [open, trusted] = controls.map((thread) => {
+    const verdict = computeAdvisoryConvergenceVerdict(
+      baseInputs({ reviews: [copilotReview()], threads: [thread] }),
+      baseOptions({ resolveWaiverAuthority: () => ({ outcome: 'error' }) }),
+    );
+    assertValidVerdict(verdict);
+    return verdict;
+  });
+  assert.equal('resolvedPendingDecisionIds' in (open?.threads ?? {}), false);
+  assert.deepEqual(open?.reasons, [
+    '1 copilot-authored review thread(s) hold a pending decision, so a stamped **Accepted** does not settle them: PRRT_q1_ctrl -- the newest IDD reply carries **Awaiting maintainer decision**; wait for the maintainer, then post a settled reply and resolve',
+  ]);
+  const openAction = collectAssertNextActions(open as never).find(
+    (item) =>
+      item.token === ADVISORY_CONVERGENCE_NEXT_ACTION_TOKEN.DISPOSITION_THREADS,
+  );
+  assert.doesNotMatch(openAction?.summary ?? '', /reopen/);
+  assert.match(openAction?.summary ?? '', /are unresolved and lack a valid/);
+
+  assert.equal('resolvedPendingDecisionIds' in (trusted?.threads ?? {}), false);
+  assert.deepEqual(trusted?.threads.blockingIds, []);
+});
+
+test('Q1: the posted-items next action adds a reopen clause only when a pending thread is already resolved', () => {
+  const postedItems = (resolvedBy: { login: string } | null) => {
+    const verdict = computeAdvisoryConvergenceVerdict(
+      baseInputs({
+        reviews: [copilotReview({ itemCount: 2 })],
+        threads: [
+          awaitingThread('PRRT_q1_posted', {
+            isResolved: resolvedBy !== null,
+            resolvedBy,
+          }),
+          pendingDecisionThread('PRRT_q1_plain', []),
+        ],
+      }),
+      baseOptions({ resolveWaiverAuthority: () => ({ outcome: 'error' }) }),
+    );
+    assertValidVerdict(verdict);
+    return collectAssertNextActions(verdict).find(
+      (item) =>
+        item.token ===
+        ADVISORY_CONVERGENCE_NEXT_ACTION_TOKEN.DISPOSITION_POSTED_ITEMS,
+    );
+  };
+  const open = postedItems(null);
+  assert.match(
+    open?.summary ?? '',
+    /Do not run it on a pending-decision thread \(PRRT_q1_posted\); those stay open until the maintainer decides\.$/,
+  );
+  assert.doesNotMatch(open?.summary ?? '', /reopen/);
+
+  const resolved = postedItems({ login: 'Copilot' });
+  assert.match(
+    resolved?.summary ?? '',
+    /A pending-decision thread that was already resolved \(PRRT_q1_posted\) must be reopened \(GraphQL unresolveReviewThread\)\.$/,
+  );
+});
+
+test('Q1: each resolver login is looked up at most once per verdict, and an id shared by two threads needs every resolver trusted', () => {
+  // Two Awaiting threads bound to the latest review (so both the Clause 2 and
+  // the Clause 1 filter read them), resolved by the same login: one lookup.
+  const { calls, resolveWaiverAuthority } = recordingAuthority({
+    outcome: 'not-collaborator',
+  });
+  const verdict = computeAdvisoryConvergenceVerdict(
+    baseInputs({
+      reviews: [copilotReview({ id: 'REVIEW_LATEST', itemCount: 2 })],
+      threads: [
+        awaitingThread('PRRT_q1_a', {
+          isResolved: true,
+          resolvedBy: { login: 'Stranger' },
+          reviewId: 'REVIEW_LATEST',
+        }),
+        awaitingThread('PRRT_q1_b', {
+          isResolved: true,
+          resolvedBy: { login: 'stranger' },
+          reviewId: 'REVIEW_LATEST',
+        }),
+      ],
+    }),
+    baseOptions({ resolveWaiverAuthority }),
+  );
+  assertValidVerdict(verdict);
+  assert.deepEqual(verdict.threads.resolvedPendingDecisionIds, [
+    'PRRT_q1_a',
+    'PRRT_q1_b',
+  ]);
+  assert.deepEqual(calls, ['stranger']);
+
+  // A thread id that two payload entries share is trusted only when both were
+  // resolved by a trusted account.
+  const shared = (secondResolver: string) => {
+    const verdict = computeAdvisoryConvergenceVerdict(
+      baseInputs({
+        reviews: [copilotReview()],
+        threads: [
+          awaitingThread('PRRT_q1_dup', {
+            isResolved: true,
+            resolvedBy: { login: TRUSTED },
+          }),
+          awaitingThread('PRRT_q1_dup', {
+            isResolved: true,
+            resolvedBy: { login: secondResolver },
+          }),
+        ],
+      }),
+      baseOptions({ resolveWaiverAuthority: () => ({ outcome: 'error' }) }),
+    );
+    assertValidVerdict(verdict);
+    return verdict;
+  };
+  assert.equal(shared(TRUSTED).threads.satisfied, true);
+  assert.equal(shared('Copilot').threads.satisfied, false);
 });
 
 // --- 6. deadline-passed-with-waiver -------------------------------------------
