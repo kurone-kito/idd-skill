@@ -2332,8 +2332,10 @@ test('bin/idd-advisory-wait-state.mjs: a failing second read ends with the same 
   assert.equal(waited.status, control.status, JSON.stringify(waited));
   assert.equal(waited.stdout, '', 'nothing is printed when a poll fails');
   assert.deepEqual(waited.envelope, control.envelope);
-  // One served head read, then the failing one: the failure is the second read.
-  assert.equal(headReads, '2');
+  // One served head read, then the settled-tier flag's head check (the flag
+  // reads the head again and turns a failed read into false), then the
+  // failing second read, which is the failure this test is about.
+  assert.equal(headReads, '3');
 });
 
 // --- #4378: the instruction sentence and the helper reference ----------------
@@ -2605,6 +2607,8 @@ test('#5525 flag: a same-head marker is WAIT inside the settled window and SATIS
     const fixture = {
       ...waitFixture({ markerAgeMinutes: ageMinutes }),
       requestedReviewerLoginsGraphql: { [WAIT_PR]: [] },
+      changedFiles: { [WAIT_PR]: LOW_RISK_INDEPENDENT.paths },
+      renamedFromPaths: { [WAIT_PR]: LOW_RISK_INDEPENDENT.previousPaths },
     };
     const flagged = readerStub(LOW_RISK_RECORD);
     const withFlag = withEmptyCwd(() =>

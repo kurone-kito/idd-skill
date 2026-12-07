@@ -1163,6 +1163,7 @@ function readLowRiskTierSettled(
   primaryBotLogin: string,
   reviews: readonly ReviewPayload[],
   copilot: { known: boolean; pending: boolean },
+  prHeadSha: string,
 ): boolean {
   if (
     !isDefaultCopilotPrimary(primaryBotLogin) ||
@@ -1207,6 +1208,15 @@ function readLowRiskTierSettled(
       independent = null;
     }
   }
+  // The flag reports the head the state was read for. A head that moved during
+  // the reads leaves the flag false, so the wait is not exited on another head.
+  let headNow: string;
+  try {
+    headNow = port.getChangeRequestHeadSha(input.prNumber).trim().toLowerCase();
+  } catch {
+    return false;
+  }
+  if (headNow !== prHeadSha.trim().toLowerCase()) return false;
   return lowRiskTierHeadFlag({
     primaryBotLogin,
     reviews: rereadReviews,
@@ -1335,6 +1345,7 @@ export function readAdvisoryWaitState(
     primaryBotLogin,
     reviews,
     copilot,
+    prHeadSha,
   );
 
   const summary = buildAdvisoryWaitSummary(
