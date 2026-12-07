@@ -22,7 +22,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import type { DistributionSelectionReport } from '../src/scripts/distribution-selection.mts';
+import {
+  type DistributionSelectionReport,
+  isNoFollowReadSupported,
+} from '../src/scripts/distribution-selection.mts';
 import {
   buildCommandCatalog,
   collectVendoredFiles,
@@ -64,6 +67,7 @@ import {
   partitionScansByScope,
   planUntrustedLabelerGuardWorkflow,
   readExistingCommandsTable,
+  readPreparedDistributionManifest,
   resolveConfinedDirectory,
   resolveCoreTemplateFiles,
   resolveImportFiles,
@@ -81,6 +85,7 @@ import {
 } from '../src/scripts/idd-onboard.mts';
 import { loadOnboardingHearingCatalog } from '../src/scripts/onboarding-hearing.mts';
 import type { PromptFn } from '../src/scripts/readline-prompt.mts';
+import type { FsOps } from '../src/scripts/user-global-paths.mts';
 import { loadJson, validate } from '../src/scripts/validate-schemas.mts';
 import {
   type FixtureGhRule,
@@ -11541,14 +11546,16 @@ test('bin/idd-onboard.mjs --help warns that a broad --allow-root removes confine
 //
 // Every run uses a sandbox HOME with XDG_DATA_HOME, XDG_CONFIG_HOME, and
 // CODEX_HOME set explicitly (or removed), so no test touches the real home
-// directory. The installer refuses on Windows before any write (the no-follow
-// opens it needs are unavailable), so each test that installs skips there;
-// the usage-error tests run everywhere.
+// directory. The installer runs on Windows since issue #5290, but each
+// user-global file operation there starts PowerShell: the 2026-12-07 replay
+// took about 4.5 minutes to install and about 23 to prepare. That exceeds the
+// 15-minute `lint-windows` job, which does not include this file, so each test
+// that installs skips there; the usage-error tests run everywhere.
 // ---------------------------------------------------------------------------
 
 const NO_USER_GLOBAL_INSTALL =
   process.platform === 'win32'
-    ? 'the installer refuses on Windows before any write: no-follow opens are unavailable'
+    ? 'each user-global file operation starts PowerShell on Windows (about 4.5 minutes to install and about 23 to prepare), more than the 15-minute lint-windows job, which does not run this file'
     : false;
 const PACKAGE_JSON = JSON.parse(
   readFileSync(join(REPO_ROOT, 'package.json'), 'utf8'),
@@ -12081,7 +12088,8 @@ test('an unknown or empty --harness name is a usage error and writes nothing', (
 test('the user-global modes reject every other flag and every other stage with exit 2 and write nothing', () => {
   // An empty sandbox shows that no install happens. A sandbox that already
   // holds an install shows that no uninstall happens, which an empty one
-  // cannot. The installer refuses on Windows, so only the empty one runs there.
+  // cannot. The install is skipped on Windows (see NO_USER_GLOBAL_INSTALL), so
+  // only the empty one runs there.
   const sandboxes = [makeUserGlobalSandbox()];
   if (!NO_USER_GLOBAL_INSTALL) {
     const installed = makeUserGlobalSandbox();
@@ -12646,6 +12654,204 @@ test('distribution prepare reports staged recovery state after a writer failure'
       ?.session.id,
     'prepare-session',
   );
+});
+
+// ---------------------------------------------------------------------------
+// #5548: prepare reads its manifest through the shared no-follow reader, and a
+// host that cannot read it refuses before the write instead of after it.
+// ---------------------------------------------------------------------------
+
+function distributionManifestFixture(): Record<string, unknown> {
+  return loadDistributionFixture(
+    'fixtures/schemas/distribution-manifest.valid.json',
+  ) as Record<string, unknown>;
+}
+
+/** A `win32` helper substitute: a fake System32 and script, and a stub exec. */
+function windowsManifestShim(manifestBytes: Buffer): {
+  shim: FsOps;
+  calls: string[][];
+} {
+  const root = makeFixtureDir();
+  const system32 = join(root, 'System32', 'WindowsPowerShell', 'v1.0');
+  mkdirSync(system32, { recursive: true });
+  writeFileSync(join(system32, 'powershell.exe'), '');
+  const scriptPath = join(root, 'windows-nofollow.ps1');
+  writeFileSync(scriptPath, '');
+  const calls: string[][] = [];
+  const windowsNoFollow = {
+    platform: 'win32',
+    env: { SystemRoot: root },
+    scriptPath,
+    execFile: (file: string, args: readonly string[]) => {
+      calls.push([file, ...args]);
+      return JSON.stringify({
+        ok: true,
+        bytes: manifestBytes.toString('base64'),
+      });
+    },
+  };
+  return {
+    shim: { constants: {}, windowsNoFollow } as unknown as FsOps,
+    calls,
+  };
+}
+
+test('the prepared manifest read uses the Windows no-follow helper when O_NOFOLLOW is absent', () => {
+  const manifest = distributionManifestFixture();
+  const { shim, calls } = windowsManifestShim(
+    Buffer.from(JSON.stringify(manifest)),
+  );
+  const preparedPath = realpathSync.native(makeFixtureDir());
+  assert.equal(isNoFollowReadSupported(shim), true);
+  assert.deepEqual(
+    readPreparedDistributionManifest(preparedPath, shim),
+    manifest,
+  );
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]?.includes('read'), true);
+  assert.equal(calls[0]?.includes(join(preparedPath, 'manifest.json')), true);
+});
+
+test('the prepared manifest read keeps refusing links, hard links and non-files', (t) => {
+  const manifest = distributionManifestFixture();
+  const text = JSON.stringify(manifest);
+  // Each refusal below must come from the link or file check, never from a
+  // missing path, so the plain read first shows the layout reads back.
+  const assertRefused = (preparedPath: string): void => {
+    assert.throws(
+      () => readPreparedDistributionManifest(preparedPath),
+      (error: unknown) => {
+        assert.ok(error instanceof Error);
+        assert.doesNotMatch(error.message, /ENOENT|no such file/iu);
+        return true;
+      },
+    );
+  };
+
+  const plain = makeFixtureDir();
+  writeFileSync(join(plain, 'manifest.json'), text);
+  assert.deepEqual(readPreparedDistributionManifest(plain), manifest);
+
+  const outside = makeFixtureDir();
+  writeFileSync(join(outside, 'target.json'), text);
+  const linked = makeFixtureDir();
+  let linkCreated = true;
+  try {
+    symlinkSync(join(outside, 'target.json'), join(linked, 'manifest.json'));
+  } catch {
+    linkCreated = false;
+  }
+  if (linkCreated) assertRefused(linked);
+  else
+    t.diagnostic('a symbolic link cannot be created here; link case skipped');
+
+  const multiLink = makeFixtureDir();
+  writeFileSync(join(multiLink, 'manifest.json'), text);
+  linkSync(join(multiLink, 'manifest.json'), join(multiLink, 'second.json'));
+  assertRefused(multiLink);
+
+  const directory = makeFixtureDir();
+  mkdirSync(join(directory, 'manifest.json'));
+  assertRefused(directory);
+});
+
+test('the prepared manifest read refuses without flags or helper', () => {
+  const preparedPath = makeFixtureDir();
+  writeFileSync(
+    join(preparedPath, 'manifest.json'),
+    JSON.stringify(distributionManifestFixture()),
+  );
+  // `windowsNoFollow: false` forces the refusal on every host, so the case does
+  // not depend on whether a real helper exists on native Windows.
+  const disabled = {
+    constants: {},
+    windowsNoFollow: false,
+  } as unknown as FsOps;
+  assert.equal(isNoFollowReadSupported(disabled), false);
+  assert.throws(
+    () => readPreparedDistributionManifest(preparedPath, disabled),
+    /does not support the no-follow reads/u,
+  );
+  // A non-win32 platform override never reaches the helper either.
+  const linux = {
+    constants: {},
+    windowsNoFollow: { platform: 'linux' },
+  } as unknown as FsOps;
+  assert.equal(isNoFollowReadSupported(linux), false);
+  assert.throws(
+    () => readPreparedDistributionManifest(preparedPath, linux),
+    /does not support the no-follow reads/u,
+  );
+});
+
+test('prepare refuses before any write when the manifest read is unsupported', () => {
+  const calls: string[] = [];
+  const outcome = executeDistributionCli(
+    {
+      operation: 'prepare',
+      targetRoot: '/target/repository',
+      sourceRoot: '/source/checkout',
+      sessionId: 'prepare-session',
+    },
+    distributionServices({
+      canReadManifest: () => false,
+      prepare: () => {
+        calls.push('prepare');
+        throw new Error('prepare ran before the capability check');
+      },
+      readManifest: () => {
+        calls.push('readManifest');
+        throw new Error('the manifest was read after a refused prepare');
+      },
+    }),
+  );
+
+  assert.equal(outcome.exitCode, 1);
+  const output = outcome.output as {
+    operation: string;
+    status: string;
+    error: string;
+    selection?: DistributionSelectionReport;
+  };
+  assert.equal(output.operation, 'prepare');
+  assert.equal(output.status, 'failed');
+  assert.match(
+    output.error,
+    /^this platform does not support the no-follow manifest read required for distribution preparation; refusing before any write$/u,
+  );
+  assert.equal(output.selection?.session.id, 'prepare-session');
+  assert.deepEqual(calls, []);
+});
+
+test('prepare runs when the manifest read is supported', () => {
+  const calls: string[] = [];
+  const manifest = distributionManifestFixture();
+  manifest.sourceCommit = DISTRIBUTION_TEST_COMMIT;
+  const outcome = executeDistributionCli(
+    {
+      operation: 'prepare',
+      targetRoot: '/target/repository',
+      sourceRoot: '/source/checkout',
+      sessionId: 'prepare-session',
+    },
+    distributionServices({
+      canReadManifest: () => true,
+      prepare: () => {
+        calls.push('prepare');
+        return {
+          sourceCommit: DISTRIBUTION_TEST_COMMIT,
+          preparedPath: '/home/user/.local/share/idd-skill/prepared/test',
+          fileCount: 4,
+          reused: false,
+        };
+      },
+      readManifest: () => manifest,
+    }),
+  );
+
+  assert.equal(outcome.exitCode, 0);
+  assert.deepEqual(calls, ['prepare']);
 });
 
 test('distribution bind reports partial and refused outcomes without success', () => {
