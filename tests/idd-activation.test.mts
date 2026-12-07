@@ -141,6 +141,7 @@ function fakeRouting(
     },
     route,
     instructionsRoot: route === 'none' ? null : instructionsRoot,
+    bindBlocker: null,
   };
 }
 
@@ -251,6 +252,88 @@ test('an unbound selected set requires explicit binding before opening', () => {
     assert.equal(result.active, true);
     assert.equal(result.selection?.status, 'binding-required');
     assert.equal(result.instructionsRoot, null);
+  } finally {
+    box.cleanup();
+  }
+});
+
+const UNBOUND_CANDIDATE: Partial<DistributionSelectionReport> = {
+  session: { id: 'session-one', binding: 'unbound' },
+  verdict: 'pin-preserved',
+  source: 'repository-pin',
+};
+
+test('activation reports not-ready with migrate when bind needs a receipt-owned current', () => {
+  const box = sandbox();
+  try {
+    const repo = makeRepo(join(box.root, 'repo'));
+    writeFile(join(repo, '.github/idd/config.json'), '{}\n');
+    const routing: DistributionRoutingResult = {
+      ...fakeRouting(UNBOUND_CANDIDATE),
+      bindBlocker: 'bind-needs-receipt-owned-current',
+    };
+    const result = computeActivationForSession({
+      cwd: repo,
+      env: box.env,
+      sessionId: 'session-one',
+      inspectRouting: () => routing,
+    });
+    assert.equal(result.active, true);
+    assert.equal(result.instructionsRoot, null);
+    assert.equal(result.selection?.status, 'not-ready');
+    assert.equal(result.selection?.recovery, 'migrate');
+    assert.equal(result.selection?.reason, 'bind-needs-receipt-owned-current');
+    assert.deepEqual(result.selection?.report, routing.report);
+  } finally {
+    box.cleanup();
+  }
+});
+
+test('activation reports not-ready without a recovery when bind needs a repository identity', () => {
+  const box = sandbox();
+  try {
+    const repo = makeRepo(join(box.root, 'repo'));
+    writeFile(join(repo, '.github/idd/config.json'), '{}\n');
+    const routing: DistributionRoutingResult = {
+      ...fakeRouting({ ...UNBOUND_CANDIDATE, verdict: 'coherent-candidate' }),
+      bindBlocker: 'bind-needs-repository-identity',
+    };
+    const result = computeActivationForSession({
+      cwd: repo,
+      env: box.env,
+      sessionId: 'session-one',
+      inspectRouting: () => routing,
+    });
+    assert.equal(result.active, true);
+    assert.equal(result.instructionsRoot, null);
+    assert.equal(result.selection?.status, 'not-ready');
+    assert.equal(result.selection?.recovery, 'none');
+    assert.equal(result.selection?.reason, 'bind-needs-repository-identity');
+    assert.deepEqual(result.selection?.report, routing.report);
+  } finally {
+    box.cleanup();
+  }
+});
+
+test('an injected routing without a bind blocker never reports binding-required', () => {
+  const box = sandbox();
+  try {
+    const repo = makeRepo(join(box.root, 'repo'));
+    writeFile(join(repo, '.github/idd/config.json'), '{}\n');
+    const routing = fakeRouting(
+      UNBOUND_CANDIDATE,
+    ) as Partial<DistributionRoutingResult>;
+    delete routing.bindBlocker;
+    const result = computeActivationForSession({
+      cwd: repo,
+      env: box.env,
+      sessionId: 'session-one',
+      inspectRouting: () => routing as DistributionRoutingResult,
+    });
+    assert.equal(result.instructionsRoot, null);
+    assert.equal(result.selection?.status, 'not-ready');
+    assert.equal(result.selection?.recovery, 'none');
+    assert.equal(result.selection?.reason, 'pin-preserved');
   } finally {
     box.cleanup();
   }
@@ -1418,6 +1501,7 @@ const INJECTED_ROUTING: Array<[string, unknown, Record<string, unknown>]> = [
     {
       route: 'prepared-set',
       instructionsRoot: '/injected/root',
+      bindBlocker: null,
       report: {
         session: { id: OPT_IN_SESSION, binding: 'unbound' },
         verdict: 'coherent-candidate',

@@ -545,6 +545,31 @@ with a non-null `instructionsRoot`, the agent opens
 follows the phase routing from there. At `binding-required` the agent binds
 first. In every other state it stops and follows `selection.recovery`.
 
+Activation reports `binding-required` only when two preconditions of bind hold
+that the selection report does not show: a GitHub repository identity and a
+receipt-owned `current` version directory. Bind can still refuse afterwards,
+with its own reason, when another process holds the receipt lock or the
+selection changes between activation and bind (preventive; no observed incident
+yet). Before activation made this check, the drafting replay of 2026-12-07 for
+issue `#5549` showed the entry text looping on bind's refusal in both cases,
+because activation sent the agent to bind anyway. When one precondition fails,
+activation reports `not-ready` and names it in `selection.reason`. The entry
+text needs no change: its `migrate` rule and its stop rule cover both states.
+
+- `bind-needs-receipt-owned-current` has recovery `migrate`. The cause is in
+  `selection.reason` only, because the inspect report that the `migrate` route
+  forwards still reads `pin-preserved` with recovery `none` and names no cause.
+  The repair is a receipt-owned `current` link and version directory on that
+  machine, and only an install creates them, because install records a
+  directory or link only when it creates it. When `current` or its version
+  directory existed before install, move the version directory aside (rename it,
+  do not delete it), then move `current` aside, or remove it when it is a link.
+  Then run `idd-onboard --install-user-global` and rerun activation.
+- `bind-needs-repository-identity` has recovery `none`. The repair is an
+  `origin` remote whose URL is on `github.com`, because GitHub is the only
+  functional provider ([provider boundary](provider-boundary.md)). An SSH host
+  alias such as `git@github-work:o/r.git` does not count.
+
 A repository can opt in to its own instruction files with `instructionsSource`
 set to `repository-local` in `.github/idd/config.json`. The default is
 `distribution`, which means no opt-in. The setting is read only from the default

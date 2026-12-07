@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { injectGeneratedFromBanner } from '../src/scripts/consistency-helpers.mts';
 import {
   bindDistributionSelection,
+  type DistributionBindBlocker,
   type DistributionSelectionOptions,
   inspectDistributionRouting,
   inspectDistributionSelection,
@@ -2257,6 +2258,220 @@ test('explicit binding preserves its invocation after current moves and pin chan
   const afterPinChange = inspectDistributionSelection(fixture.options());
   assert.equal(afterPinChange.verdict, 'migration-required');
   assert.equal(afterPinChange.previousVerifiedSet?.sourceCommit, COMMIT_A);
+});
+
+interface BindBlockerCase {
+  name: string;
+  setup: (fixture: Fixture) => void;
+  verdict: 'coherent-candidate' | 'pin-preserved';
+  source:
+    | 'global-current'
+    | 'installed-bundle'
+    | 'repository-local'
+    | 'repository-pin';
+  route: 'prepared-set' | 'repository-local';
+  bindBlocker: DistributionBindBlocker;
+}
+
+// The core instruction file makes a prepared set routable: the prepared-set
+// route opens it, and the repository-local route compares the checkout with it.
+const LOCAL_INSTRUCTION_PATH =
+  '.github/instructions/idd-overview-core.instructions.md';
+
+function removeOrigin(fixture: Fixture): void {
+  execFileSync('git', ['remote', 'remove', 'origin'], { cwd: fixture.repo });
+}
+
+/** A version directory and a `current` link to it that no receipt entry lists. */
+function plantUnlistedCurrent(fixture: Fixture): string {
+  const versionRoot = join(fixture.dataRoot, '1.0.0');
+  fs.mkdirSync(versionRoot, { recursive: true });
+  fs.symlinkSync(versionRoot, join(fixture.dataRoot, 'current'), 'dir');
+  return versionRoot;
+}
+
+function writeLocalTree(fixture: Fixture, content: string): void {
+  const path = join(fixture.repo, LOCAL_INSTRUCTION_PATH);
+  fs.mkdirSync(dirname(path), { recursive: true });
+  fs.writeFileSync(path, content);
+}
+
+// Rows 1 to 7 of the verdict table in issue #5549, plus the variants that
+// exercise each of the two checks `readCurrentLink` makes on the receipt.
+const BIND_BLOCKER_CASES: BindBlockerCase[] = [
+  {
+    name: 'row 1: pinned, prepared, receipt-owned current, GitHub origin',
+    setup(fixture) {
+      fixture.addPreparedSet(COMMIT_A, 'one', LOCAL_INSTRUCTION_PATH);
+      fixture.installCurrent(COMMIT_A, '1.0.0', 'one', LOCAL_INSTRUCTION_PATH);
+      fixture.pin(`github:acme/app#${COMMIT_A}`);
+    },
+    verdict: 'pin-preserved',
+    source: 'repository-pin',
+    route: 'prepared-set',
+    bindBlocker: null,
+  },
+  {
+    name: 'row 2: pinned and prepared, no current',
+    setup(fixture) {
+      fixture.addPreparedSet(COMMIT_A, 'one', LOCAL_INSTRUCTION_PATH);
+      fixture.pin(`github:acme/app#${COMMIT_A}`);
+    },
+    verdict: 'pin-preserved',
+    source: 'repository-pin',
+    route: 'prepared-set',
+    bindBlocker: 'bind-needs-receipt-owned-current',
+  },
+  {
+    name: 'row 3: pinned, a raw current link to a version directory the receipt does not list',
+    setup(fixture) {
+      fixture.addPreparedSet(COMMIT_A, 'one', LOCAL_INSTRUCTION_PATH);
+      plantUnlistedCurrent(fixture);
+      fixture.pin(`github:acme/app#${COMMIT_A}`);
+    },
+    verdict: 'pin-preserved',
+    source: 'repository-pin',
+    route: 'prepared-set',
+    bindBlocker: 'bind-needs-receipt-owned-current',
+  },
+  {
+    name: 'row 3 variant: pinned, a receipt-owned current link to an unlisted version directory',
+    setup(fixture) {
+      fixture.addPreparedSet(COMMIT_A, 'one', LOCAL_INSTRUCTION_PATH);
+      const versionRoot = plantUnlistedCurrent(fixture);
+      const receipt = readReceipt(fixture.dataRoot, windowsFs);
+      assert.equal(receipt.state, 'valid');
+      writeReceipt(
+        fixture.dataRoot,
+        [
+          ...receipt.receipt.entries,
+          {
+            kind: 'link',
+            path: join(fixture.dataRoot, 'current'),
+            target: versionRoot,
+          },
+        ],
+        windowsFs,
+      );
+      fixture.pin(`github:acme/app#${COMMIT_A}`);
+    },
+    verdict: 'pin-preserved',
+    source: 'repository-pin',
+    route: 'prepared-set',
+    bindBlocker: 'bind-needs-receipt-owned-current',
+  },
+  {
+    name: 'row 4: repository-local route, local tree matches the pinned set, no current',
+    setup(fixture) {
+      fixture.addPreparedSet(COMMIT_A, 'one', LOCAL_INSTRUCTION_PATH);
+      writeLocalTree(fixture, 'entry one\n');
+      fixture.pin(`github:acme/app#${COMMIT_A}`);
+    },
+    verdict: 'pin-preserved',
+    source: 'repository-local',
+    route: 'repository-local',
+    bindBlocker: 'bind-needs-receipt-owned-current',
+  },
+  {
+    name: 'row 5: unpinned, receipt-owned current, prepared, no GitHub identity',
+    setup(fixture) {
+      fixture.addPreparedSet(COMMIT_A, 'one', LOCAL_INSTRUCTION_PATH);
+      fixture.installCurrent(COMMIT_A, '1.0.0', 'one', LOCAL_INSTRUCTION_PATH);
+      removeOrigin(fixture);
+    },
+    verdict: 'coherent-candidate',
+    source: 'installed-bundle',
+    route: 'prepared-set',
+    bindBlocker: 'bind-needs-repository-identity',
+  },
+  {
+    name: 'row 6: repository-local route, unpinned, no GitHub identity',
+    setup(fixture) {
+      fixture.addPreparedSet(COMMIT_A, 'one', LOCAL_INSTRUCTION_PATH);
+      fixture.installCurrent(COMMIT_A, '1.0.0', 'one', LOCAL_INSTRUCTION_PATH);
+      writeLocalTree(fixture, 'entry one\n');
+      removeOrigin(fixture);
+    },
+    verdict: 'coherent-candidate',
+    source: 'repository-local',
+    route: 'repository-local',
+    bindBlocker: 'bind-needs-repository-identity',
+  },
+  {
+    name: 'row 6: repository-local route, pinned, no GitHub identity',
+    setup(fixture) {
+      fixture.addPreparedSet(COMMIT_A, 'one', LOCAL_INSTRUCTION_PATH);
+      fixture.installCurrent(COMMIT_A, '1.0.0', 'one', LOCAL_INSTRUCTION_PATH);
+      writeLocalTree(fixture, 'entry one\n');
+      fixture.pin(`github:acme/app#${COMMIT_A}`);
+      removeOrigin(fixture);
+    },
+    verdict: 'pin-preserved',
+    source: 'repository-local',
+    route: 'repository-local',
+    bindBlocker: 'bind-needs-repository-identity',
+  },
+  {
+    name: 'row 6 variant: repository-local route, pinned, no GitHub identity and no current',
+    setup(fixture) {
+      fixture.addPreparedSet(COMMIT_A, 'one', LOCAL_INSTRUCTION_PATH);
+      writeLocalTree(fixture, 'entry one\n');
+      fixture.pin(`github:acme/app#${COMMIT_A}`);
+      removeOrigin(fixture);
+    },
+    verdict: 'pin-preserved',
+    source: 'repository-local',
+    route: 'repository-local',
+    bindBlocker: 'bind-needs-repository-identity',
+  },
+  {
+    name: 'row 7: unpinned, receipt-owned current, prepared, GitHub origin',
+    setup(fixture) {
+      fixture.addPreparedSet(COMMIT_A, 'one', LOCAL_INSTRUCTION_PATH);
+      fixture.installCurrent(COMMIT_A, '1.0.0', 'one', LOCAL_INSTRUCTION_PATH);
+    },
+    verdict: 'coherent-candidate',
+    source: 'global-current',
+    route: 'prepared-set',
+    bindBlocker: null,
+  },
+];
+
+test('routing names the bind blocker and bind agrees', () => {
+  for (const row of BIND_BLOCKER_CASES) {
+    const fixture = makeFixture();
+    row.setup(fixture);
+    const options = fixture.options();
+
+    const report = inspectDistributionSelection(options);
+    assert.equal(report.verdict, row.verdict, `${row.name}: inspect verdict`);
+    assert.equal(report.source, row.source, `${row.name}: inspect source`);
+    assert.equal(report.session.binding, 'unbound', `${row.name}: unbound`);
+
+    const routing = inspectDistributionRouting(options);
+    assert.equal(routing.report.verdict, row.verdict, `${row.name}: verdict`);
+    assert.equal(routing.route, row.route, `${row.name}: route`);
+    assert.equal(
+      routing.bindBlocker,
+      row.bindBlocker,
+      `${row.name}: bind blocker`,
+    );
+
+    // Bind must agree: it succeeds exactly when nothing blocks it.
+    const bound = bindDistributionSelection(options);
+    assert.equal(
+      bound.status,
+      row.bindBlocker === null ? 'created' : 'refused',
+      `${row.name}: bind status (${bound.reason ?? 'no reason'})`,
+    );
+
+    // Row 8: a bound session reports no blocker.
+    if (row.bindBlocker === null) {
+      const afterBind = inspectDistributionRouting(options);
+      assert.equal(afterBind.report.verdict, 'session-bound', row.name);
+      assert.equal(afterBind.bindBlocker, null, `${row.name}: after bind`);
+    }
+  }
 });
 
 test('binding reuse refuses while the shared receipt lock is held', () => {
