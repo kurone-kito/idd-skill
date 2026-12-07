@@ -3191,8 +3191,31 @@ function collectLowRiskTier(input) {
   } catch {
     reviewAppearedDuringReads = true;
   }
-  if (reviewAppearedDuringReads) return undefined;
-  return crossCheckLowRiskTier({ verdict, first: changed, independent });
+  // The requested reviewers can gain the primary bot during the reads too.
+  // Read them once more after the reads. A pending or unreadable answer keeps
+  // the tier but marks the Copilot state pending, so the waiver stays off.
+  let requestState = 'clear';
+  try {
+    requestState = isCopilotPending(
+      input.port
+        .getChangeRequestRequestedReviewerLogins(input.prNumber)
+        .map((login) => ({ login })),
+      input.primaryBotLogin,
+    )
+      ? 'pending'
+      : 'clear';
+  } catch {
+    requestState = 'unknown';
+  }
+  // A review that lands during the reads, or a head that moved, leaves no tier.
+  if (reviewAppearedDuringReads || !input.headStillCurrent()) return undefined;
+  const checked = crossCheckLowRiskTier({
+    verdict,
+    first: changed,
+    independent,
+  });
+  if (requestState === 'clear') return checked;
+  return { ...checked, copilotPending: true };
 }
 /**
  * `createPort` is injectable (defaults to the real GitHub adapter) so a test

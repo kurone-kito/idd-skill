@@ -2216,6 +2216,35 @@ test('#5524: a second read that is null or throws makes the tier review-required
   });
 });
 
+test('#5524: a Copilot request that appears during the reads keeps the tier and marks the copilot state pending', () => {
+  withHermeticCwd(() => {
+    const base = noReviewFixture();
+    let requestReads = 0;
+    const requesting = new Proxy(base, {
+      get(target, name) {
+        if (name === 'getChangeRequestRequestedReviewerLogins') {
+          return (_number: number) => {
+            requestReads += 1;
+            if (requestReads < 2) return [];
+            return [COPILOT_BOT];
+          };
+        }
+        return Reflect.get(target, name);
+      },
+    });
+    const { inputs, options } = collectWithChangedFiles(
+      requesting,
+      () => changedFilesRecord(['docs/guide.md']),
+      () => ({ paths: ['docs/guide.md'], previousPaths: [] }),
+    );
+    assert.equal(inputs.lowRiskTier?.tier, 'low-risk');
+    assert.equal(inputs.lowRiskTier?.copilotPending, true);
+    const verdict = computeAdvisoryConvergenceVerdict(inputs, options);
+    assert.equal(verdict.pending, true);
+    assert.equal(verdict.ready, false);
+  });
+});
+
 test('#5524: a Copilot review that lands during the independent read reads no tier', () => {
   withHermeticCwd(() => {
     const base = noReviewFixture();
