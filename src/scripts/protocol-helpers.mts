@@ -412,6 +412,11 @@ interface AdvisoryWaitOutcomeInput {
    * be read and no trusted review-ack for HEAD follows it. Both evaluators
    * then report DISPOSITION_NEEDED, so the review-ack route applies. */
   sameHeadUnreadable?: boolean;
+  /** #5525: `true` when the low-risk tier settles a head with no same-head
+   * marker (see `lowRiskTierHeadFlag` in advisory-wait-state.mts). Only read
+   * on the non-pending, no-marker branch of evaluateAdvisoryWaitOutcome; an
+   * absent value keeps the pre-#5525 result. */
+  lowRiskTierSettled?: boolean;
   requestMarkerCount: number;
   elapsedMinutes: number;
   requestCap?: number;
@@ -7469,6 +7474,22 @@ export function isVerifiedCopilotAuthor(
 }
 
 /**
+ * kurone-kito/idd-skill#5525: true when any row is a review by the primary
+ * bot, whatever its body, reply-only flag, or commit. Unlike
+ * {@link findLatestCopilotReviewIndex}, it applies no error-template or
+ * reply-only filter, so a head whose only review is an error template still
+ * counts as reviewed. Rows use the GraphQL shape.
+ */
+export function hasAnyPrimaryBotReview(
+  reviews: readonly CopilotSelectableReviewLike[],
+  primaryBotLogin: string,
+): boolean {
+  return reviews.some((review) =>
+    isVerifiedCopilotAuthor(review.author, primaryBotLogin),
+  );
+}
+
+/**
  * Author-type gate for the default Copilot login: an absent type passes, and
  * otherwise only `'Bot'` does. It guards the bare `copilot` login, which
  * {@link isCopilotReviewerLogin} accepts without consulting the author type,
@@ -7702,7 +7723,6 @@ export function resolveCopilotPending(
  * no pending signal, so a failed read cannot be told from a skipped one. A
  * pending result is always known. The function performs no I/O.
  */
-// audit:ignore-dead-export: consumed by the merge-side waiver child and later phase-2 children of roadmap #5504; remove when they land
 export function resolveCopilotPendingChecked(input: {
   requestedReviewers: RequestedReviewerLike[];
   copilotPendingCoversHead: boolean;
@@ -8287,6 +8307,10 @@ export function evaluateAdvisoryWaitOutcome(
   }
 
   if (!input.sameHeadMarkerPresent) {
+    // #5525: a settled low-risk tier head needs no Copilot request.
+    if (input.lowRiskTierSettled === true) {
+      return 'SATISFIED';
+    }
     return input.requestMarkerCount >= requestCap
       ? 'CAP_EXHAUSTED'
       : 'REQUEST_NEEDED';
@@ -8358,6 +8382,8 @@ export function buildAdvisoryWaitSummary(
     // present -- see the secondary-bot section below.
     secondaryBotLogin?: string;
     secondaryBotLogins?: unknown;
+    /** #5525: see `AdvisoryWaitOutcomeInput.lowRiskTierSettled`. */
+    lowRiskTierSettled?: boolean;
   } = {},
 ) {
   const now = String(options.now ?? '');
@@ -8436,9 +8462,17 @@ export function buildAdvisoryWaitSummary(
     requestCap,
     pendingWindowMinutes,
     settledWindowMinutes,
+    lowRiskTierSettled: options.lowRiskTierSettled === true,
   };
   const outcome = evaluateAdvisoryWaitOutcome(outcomeInput);
   const f3Outcome = evaluateAdvisoryWaitF3Outcome(outcomeInput);
+  // #5525: the outcome without the low-risk tier flag. A flagged head with no
+  // same-head marker and the cap reached is CAP_EXHAUSTED here, so the
+  // secondary trigger below still fires for it, as it does without the flag.
+  const preFlagOutcome = evaluateAdvisoryWaitOutcome({
+    ...outcomeInput,
+    lowRiskTierSettled: false,
+  });
 
   // Optional NON-GATING secondary advisory bot(s) (issue #1099; #3186 for the
   // list form). Resolved AFTER `outcome` and never fed into `outcomeInput`,
@@ -8459,8 +8493,8 @@ export function buildAdvisoryWaitSummary(
   // recovery) deliberately do not trigger the supplement.
   const secondaryTriggerMet =
     lastCopilotCommit !== prHeadSha &&
-    (outcome === 'CAP_EXHAUSTED' ||
-      (outcome === 'SATISFIED' && markerSummary.sameHeadMarkerPresent));
+    (preFlagOutcome === 'CAP_EXHAUSTED' ||
+      (preFlagOutcome === 'SATISFIED' && markerSummary.sameHeadMarkerPresent));
   // Once per HEAD per login, read from the GitHub timeline (a
   // `review_requested` for that login after the current HEAD's `committed`
   // event) — no marker is posted for any secondary, so none of them ever

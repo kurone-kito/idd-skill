@@ -29,6 +29,12 @@ import {
 } from './helper-cli-runner.mjs';
 import { loadIddConfig } from './idd-config.mjs';
 import {
+  crossCheckLowRiskTier,
+  lowRiskTierHead,
+  safetyPathRefusal,
+} from './low-risk-tier.mjs';
+import { readChangedFilesForWindow } from './low-risk-tier-files.mjs';
+import {
   normalizePolicyConfig,
   parseIsoDurationToMs,
 } from './policy-helpers.mjs';
@@ -40,12 +46,15 @@ import {
   computeCopilotPendingCoversHead,
   findLastCopilotDeclineCommit,
   findLastCopilotReviewCommit,
+  hasAnyPrimaryBotReview,
   isCopilotPending,
+  isDefaultCopilotPrimary,
   isValidIsoTimestamp,
   NOW_FLAG_USAGE_MESSAGE,
   normalizeNowFlag,
   normalizeTrustedMarkerLogins,
   parseAdvisoryRecoveryComment,
+  resolveCopilotPendingChecked,
   resolveTrustedMarkerActors,
 } from './protocol-helpers.mjs';
 import {
@@ -306,6 +315,7 @@ const STALE_REQUEST_RECOVERY_REASONS = {
   recheckBudgetUnspent: 'recheck-budget-unspent',
   nonPendingAttemptEligible: 'non-pending-recovery-attempt-eligible',
   recoveryMarkerOnly: 'recovery-marker-only-no-request-marker',
+  lowRiskTierHead: 'low-risk-tier-head',
 };
 /**
  * #4877: true when a completed Copilot review names `prHeadSha`. The review
@@ -328,6 +338,48 @@ export function hasCurrentHeadCopilotReview(
       primaryBotLogin,
     ) !== ''
   );
+}
+/**
+ * kurone-kito/idd-skill#5525: maps REST review rows (`ReviewPayload`) to the
+ * GraphQL shape that {@link hasAnyPrimaryBotReview} and
+ * {@link lowRiskTierHeadFlag} read. The author type becomes `__typename`, and
+ * no `replyOnly` is set.
+ */
+function toCopilotSelectableReviews(reviews) {
+  return reviews.map((review) => ({
+    author: {
+      login: review.user?.login ?? null,
+      __typename: review.user?.type ?? null,
+    },
+    body: review.body ?? null,
+  }));
+}
+/**
+ * kurone-kito/idd-skill#5525: the low-risk tier flag of one head. It is true
+ * only when the default Copilot bot has no review at all on the pull request,
+ * its copilot state is known and not pending, and its one changed-file record
+ * is complete, low risk, and free of safety paths. The function is pure.
+ *
+ * The independent read (`independent`) is cross-checked against the record
+ * with `crossCheckLowRiskTier`. A null independent read, a difference between
+ * the two sorted lists, or a safety path in the independent read keeps the flag
+ * false (kurone-kito/idd-skill#5524, operator decision on option B).
+ */
+export function lowRiskTierHeadFlag(input) {
+  const { primaryBotLogin, reviews, copilot, changed, independent } = input;
+  if (!isDefaultCopilotPrimary(primaryBotLogin)) return false;
+  if (hasAnyPrimaryBotReview(reviews, primaryBotLogin)) return false;
+  if (!copilot.known || copilot.pending) return false;
+  if (changed === null) return false;
+  if (safetyPathRefusal([...changed.paths, ...changed.previousPaths]).refused) {
+    return false;
+  }
+  const verdict = crossCheckLowRiskTier({
+    verdict: lowRiskTierHead({ changed, copilot }),
+    first: changed,
+    independent,
+  });
+  return verdict.tier === 'low-risk';
 }
 export function evaluateStaleRequestRecoveryAction(input) {
   if (!input.activeClaimProvided) {
@@ -401,6 +453,15 @@ export function evaluateStaleRequestRecoveryAction(input) {
     return {
       action: 'not-applicable',
       reason: STALE_REQUEST_RECOVERY_REASONS.recoveryMarkerOnly,
+    };
+  }
+  // #5525: a settled low-risk tier head has no Copilot review to wait for, so
+  // no recovery request applies. The check precedes the covers-head, elapsed,
+  // and budget checks, so an aged request marker cannot make it `attempt`.
+  if (input.lowRiskTierSettled === true) {
+    return {
+      action: 'not-applicable',
+      reason: STALE_REQUEST_RECOVERY_REASONS.lowRiskTierHead,
     };
   }
   // A `review_requested` event for the bot DID eventually follow this HEAD's
@@ -704,6 +765,84 @@ function usageFailure(message) {
   return { exitCode: 1, kind: 'usage', message, httpStatus: null };
 }
 /**
+ * kurone-kito/idd-skill#5525: the production changed-file read of one pull
+ * request. It returns `null` when the read throws, as the convergence
+ * collector's own reader does.
+ */
+export function readChangedFilesRecordForPr(owner, repo, prNumber) {
+  try {
+    return readChangedFilesForWindow(owner, repo, [prNumber])[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+/**
+ * kurone-kito/idd-skill#5525: the low-risk tier flag as `readAdvisoryWaitState`
+ * computes it. The reviews are read again after the copilot reads, so a
+ * primary-bot review posted in between is seen. The changed-file reader runs
+ * only after that re-read passes. When a changed-file record exists, the
+ * independent lists are read through the port in one try, and a failed read
+ * leaves the flag false.
+ */
+function readLowRiskTierSettled(
+  port,
+  input,
+  primaryBotLogin,
+  reviews,
+  copilot,
+) {
+  if (
+    !isDefaultCopilotPrimary(primaryBotLogin) ||
+    hasAnyPrimaryBotReview(
+      toCopilotSelectableReviews(reviews),
+      primaryBotLogin,
+    ) ||
+    !copilot.known ||
+    copilot.pending
+  ) {
+    return false;
+  }
+  let rereadReviews;
+  try {
+    rereadReviews = toCopilotSelectableReviews(
+      port.listReviews(input.prNumber),
+    );
+  } catch {
+    return false;
+  }
+  if (hasAnyPrimaryBotReview(rereadReviews, primaryBotLogin)) {
+    return false;
+  }
+  let changed;
+  try {
+    changed = (input.readChangedFilesRecord ?? readChangedFilesRecordForPr)(
+      input.owner,
+      input.repo,
+      input.prNumber,
+    );
+  } catch {
+    changed = null;
+  }
+  let independent = null;
+  if (changed !== null) {
+    try {
+      independent = {
+        paths: port.listChangeRequestChangedFiles(input.prNumber),
+        previousPaths: port.listChangeRequestRenamedFromPaths(input.prNumber),
+      };
+    } catch {
+      independent = null;
+    }
+  }
+  return lowRiskTierHeadFlag({
+    primaryBotLogin,
+    reviews: rereadReviews,
+    copilot,
+    changed,
+    independent,
+  });
+}
+/**
  * One full read of the advisory-wait state: every provider read the helper
  * makes, then the summary, the terminal-recovery state and the stale-request
  * recovery verdict. Read-only; the CLI prints its result once.
@@ -759,14 +898,33 @@ export function readAdvisoryWaitState(port, input) {
   );
   const copilotPendingCoversHeadForGraphqlGate =
     computeCopilotPendingCoversHead(timelineEvents, prHeadSha, primaryBotLogin);
-  const graphqlRequestedReviewerLogins =
+  const graphqlAttempted =
     !restCopilotPending &&
     !(
       copilotPendingCoversHeadForGraphqlGate &&
       lastCopilotCommitForGraphqlGate !== prHeadSha
-    )
-      ? port.getChangeRequestRequestedReviewerLoginsGraphql(input.prNumber)
-      : null;
+    );
+  const graphqlRequestedReviewerLogins = graphqlAttempted
+    ? port.getChangeRequestRequestedReviewerLoginsGraphql(input.prNumber)
+    : null;
+  // #5525: the copilot state with `known`, which the summary's own pending
+  // result does not carry.
+  const copilot = resolveCopilotPendingChecked({
+    requestedReviewers: restRequestedReviewers,
+    copilotPendingCoversHead: copilotPendingCoversHeadForGraphqlGate,
+    lastCopilotCommit: lastCopilotCommitForGraphqlGate,
+    prHeadSha,
+    graphqlAttempted,
+    graphqlRequestedReviewerLogins,
+    primaryBotLogin,
+  });
+  const lowRiskTierSettled = readLowRiskTierSettled(
+    port,
+    input,
+    primaryBotLogin,
+    reviews,
+    copilot,
+  );
   const summary = buildAdvisoryWaitSummary(
     {
       prHeadSha,
@@ -795,6 +953,7 @@ export function readAdvisoryWaitState(port, input) {
       configuredTrustedActors,
       collaboratorTrustEnabled,
       trustedMarkerLogins,
+      lowRiskTierSettled,
     },
   );
   // #2554: skipped entirely when no `advisoryWait.providerOutage.
@@ -863,6 +1022,7 @@ export function readAdvisoryWaitState(port, input) {
     activeClaimProvided: copilotRecovery.activeClaimProvided,
     elapsedMinutes: summary.elapsedMinutes,
     settledWindowMinutes: summary.settledWindowMinutes,
+    lowRiskTierSettled,
     // #4718: findLastCopilotReviewCommit returns the raw commit_id, so the
     // comparison lowercases it, the same normalization
     // buildCopilotRecoverySummary applies. Unlike the copilotDeclinedHead
