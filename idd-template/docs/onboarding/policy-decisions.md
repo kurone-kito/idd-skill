@@ -687,7 +687,9 @@ Keep these rules in mind:
   default archive URL. When a repository using the user-global distribution
   sets `packageSpec`, it pins a full 40-character commit, the one form
   distribution selection accepts (see
-  [Package spec forms by consumer](../idd-helper-scripts.md#package-spec-forms-by-consumer)).
+  [Package spec forms by consumer](../idd-helper-scripts.md#package-spec-forms-by-consumer));
+  a checkout that opts into `instructionsSource: repository-local` skips
+  distribution selection and is not held to that form.
   An omitted `packageSpec` under these profiles is a
   deliberate, supported choice, but
   `idd-onboard.mjs --verify` surfaces it as a non-blocking reminder (see

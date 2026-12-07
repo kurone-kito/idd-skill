@@ -4038,7 +4038,9 @@ a spec that ends in a full 40-character commit, in lowercase hexadecimal, after
 a `/` or `#`, such as
 `https://codeload.github.com/kurone-kito/idd-skill/tar.gz/<commit>`, and
 reports `not-verified-usable` with recovery `reselect` for any other form,
-whatever is prepared. Observed in the adopter report dated 2026-12-02 (issue
+whatever is prepared. A checkout that opts into
+`instructionsSource: repository-local` skips distribution selection, so that
+rule does not stop it. Observed in the adopter report dated 2026-12-02 (issue
 `#5554`): a tag-form spec passed validation and failed selection.
 
 ### Reviewed cleanup helper pin
