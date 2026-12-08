@@ -17,6 +17,12 @@ export interface RepositoryInstructionViolation {
 
 type ReadText = (path: string) => string;
 
+// Codex CLI's default `project_doc_max_bytes` (observed in 0.174.0): it
+// reads at most this many bytes of project instruction files and drops
+// the rest without telling the agent. The root AGENTS.md is the only
+// tracked AGENTS.md, so it alone uses that budget (#5587).
+const AGENTS_MD_MAX_BYTES = 32_768;
+
 const SHARED_TOP_LEVEL_SECTIONS = [
   '## Minimum requirements',
   '## Project standards',
@@ -314,6 +320,14 @@ function auditAgentEntry(
         `missing top-level section marker ${JSON.stringify(marker)}`,
       );
     }
+  }
+  const agentsBytes = Buffer.byteLength(agents, 'utf8');
+  if (agentsBytes > AGENTS_MD_MAX_BYTES) {
+    report(
+      'agent-entry.size',
+      agentsPath,
+      `is ${agentsBytes} bytes, above the ${AGENTS_MD_MAX_BYTES}-byte limit of Codex CLI's default project_doc_max_bytes, which drops the rest`,
+    );
   }
   const standards = extractTopLevelSection(
     agents,

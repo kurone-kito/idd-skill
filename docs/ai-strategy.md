@@ -19,7 +19,11 @@ multi-agent harness mix rather than any one tool.
   It follows the [AGENTS.md](https://agents.md) convention that Codex
   CLI, OpenCode, Grok Build, Cursor CLI, and GitHub Copilot (CLI, coding
   agent, and Chat) all discover automatically at the repository root.
-  Keep new guidance here first.
+  Keep new guidance here first. The audit rule `agent-entry.size` keeps
+  `AGENTS.md` at or under 32,768 bytes, the Codex CLI default
+  `project_doc_max_bytes`, so long source-only detail goes to a page
+  under `docs/`, such as
+  [Local Linux CI with nektos/act](local-linux-ci.md).
 - [CLAUDE.md](../CLAUDE.md) and [GEMINI.md](../GEMINI.md) are thin
   adapters for the two tools that do not read `AGENTS.md` by default in
   this repository's harness mix (Claude Code and Antigravity CLI). Each

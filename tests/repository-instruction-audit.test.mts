@@ -927,6 +927,54 @@ for (const mutation of mutations) {
   });
 }
 
+// Builds the passing AGENTS.md fixture at an exact UTF-8 byte length. The
+// em dash is 3 bytes but 1 UTF-16 code unit, so a rule that measured the
+// string length instead of the byte length would miss the oversized case.
+function agentsFixtureOfBytes(totalBytes: number): string {
+  const prefix = `${baseFiles['AGENTS.md']}\nCodex CLI budget filler — `;
+  const padding = totalBytes - Buffer.byteLength(prefix, 'utf8');
+  assert.ok(padding >= 0, `the base fixture already exceeds ${totalBytes}`);
+  const text = `${prefix}${'x'.repeat(padding)}`;
+  assert.equal(Buffer.byteLength(text, 'utf8'), totalBytes);
+  assert.notEqual(text.length, totalBytes);
+  return text;
+}
+
+test('repository instruction audit accepts an AGENTS.md of exactly 32,768 bytes', () => {
+  const root = writeFixture({
+    ...baseFiles,
+    'AGENTS.md': agentsFixtureOfBytes(32_768),
+  });
+  try {
+    const result = runAudit(root);
+    const output = `${result.stdout}\n${result.stderr}`;
+    assert.equal(result.status, 0, output);
+    assert.ok(!output.includes('agent-entry.size'), output);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('repository instruction audit reports agent-entry.size for an AGENTS.md of 32,769 bytes', () => {
+  const root = writeFixture({
+    ...baseFiles,
+    'AGENTS.md': agentsFixtureOfBytes(32_769),
+  });
+  try {
+    const result = runAudit(root);
+    const output = `${result.stdout}\n${result.stderr}`;
+    assert.equal(result.status, 1, output);
+    assert.ok(
+      output.includes(
+        'repository-instruction-audit/agent-entry.size: AGENTS.md: is 32769 bytes',
+      ),
+      output,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('issue authoring dependency guidance verifies consumed outputs', () => {
   const normalize = (value: string): string =>
     value
