@@ -489,7 +489,8 @@ checkout. Sessions here do not use the user-global IDD install:
   its tests, is unaffected.
 - Start IDD work from this checkout, as [For IDD work](#for-idd-work) says.
   Sessions here read the instruction files as they are in the checkout; the
-  gate's comparison with the default branch's tree does not apply.
+  activation gate's comparison of them with the default branch's tree does
+  not apply.
 - Read the skills this repository ships (`issue-authoring` and
   `idd-spec-audit`) from `skills/<name>/SKILL.md` and the references it
   names. When the host loads a same-named `SKILL.md` from outside this

@@ -28,5 +28,5 @@ directly in this file.
   observed 2026-12-04, roadmap `#5494`), so a skill invocation here can load
   an installed dispatcher from `~/.claude/skills/` instead of
   `.claude/skills/`. Follow
-  [User-global isolation](AGENTS.md#user-global-isolation) and read the
-  repository copy.
+  [User-global isolation](AGENTS.md#user-global-isolation) and read
+  `skills/<name>/SKILL.md`.
