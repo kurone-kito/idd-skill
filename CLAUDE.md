@@ -29,4 +29,4 @@ directly in this file.
   an installed dispatcher from `~/.claude/skills/` instead of
   `.claude/skills/`. Follow
   [User-global isolation](AGENTS.md#user-global-isolation) and read
-  `skills/<name>/SKILL.md`.
+  `skills/<name>/SKILL.md` from the process source that section names.
