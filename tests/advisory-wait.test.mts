@@ -1515,6 +1515,135 @@ test('buildAdvisoryWaitSummary: empty REST requestedReviewers and no GraphQL evi
   assert.equal(summary.copilotPending, false);
 });
 
+// #5535: a request that only GraphQL `reviewRequests` reports keeps F3 on WAIT
+// once its same-head marker reaches the pending window. `outcome` stays
+// SATISFIED, so E14 and F2 do not re-request. The marker is posted at
+// `MARKER_AT`; `now` sets the elapsed time against the 30-minute window.
+const GRAPHQL_ONLY_HEAD = 'd'.repeat(40);
+const GRAPHQL_ONLY_MARKER_AT = '2026-08-19T00:00:00Z';
+const GRAPHQL_ONLY_BOT = 'copilot-pull-request-reviewer';
+
+type GraphqlOnlySummaryInput = Parameters<typeof buildAdvisoryWaitSummary>[0];
+
+function graphqlOnlySummary({
+  now,
+  markerAt = GRAPHQL_ONLY_MARKER_AT,
+  requestedReviewers = [],
+  timelineEvents = [],
+  reviews = [],
+  graphqlRequestedReviewerLogins = [GRAPHQL_ONLY_BOT],
+}: {
+  now: string;
+  markerAt?: string | null;
+  requestedReviewers?: GraphqlOnlySummaryInput['requestedReviewers'];
+  timelineEvents?: GraphqlOnlySummaryInput['timelineEvents'];
+  reviews?: GraphqlOnlySummaryInput['reviews'];
+  graphqlRequestedReviewerLogins?: string[] | null;
+}) {
+  return buildAdvisoryWaitSummary(
+    {
+      prHeadSha: GRAPHQL_ONLY_HEAD,
+      reviews,
+      requestedReviewers,
+      timelineEvents,
+      comments:
+        markerAt === null
+          ? []
+          : [
+              {
+                author: { login: 'kurone-kito' },
+                body: `advisory-wait: agent ${GRAPHQL_ONLY_HEAD} ${markerAt}`,
+                createdAt: markerAt,
+                lastEditedAt: null,
+              },
+            ],
+      graphqlRequestedReviewerLogins,
+    },
+    {
+      now,
+      trustedMarkerLogins: ['kurone-kito'],
+      pendingWindowMinutes: 30,
+      requestCap: 3,
+    },
+  );
+}
+
+test('buildAdvisoryWaitSummary: a GraphQL-only request at the pending window gives outcome SATISFIED and f3Outcome WAIT (#5535)', () => {
+  const summary = graphqlOnlySummary({ now: '2026-08-19T00:30:00Z' });
+  assert.equal(summary.copilotPending, true);
+  assert.equal(summary.outcome, 'SATISFIED');
+  assert.equal(summary.f3Outcome, 'WAIT');
+  // The GraphQL-only flag is internal: it never reaches the report.
+  assert.equal(Object.hasOwn(summary, 'copilotPendingGraphqlOnly'), false);
+});
+
+test('buildAdvisoryWaitSummary: a GraphQL-only request with no marker keeps f3Outcome REQUEST_NEEDED (#5535)', () => {
+  const summary = graphqlOnlySummary({
+    now: '2026-08-19T00:30:00Z',
+    markerAt: null,
+  });
+  assert.equal(summary.copilotPending, true);
+  assert.equal(summary.outcome, 'REQUEST_NEEDED');
+  assert.equal(summary.f3Outcome, 'REQUEST_NEEDED');
+});
+
+test('buildAdvisoryWaitSummary: a GraphQL-only request younger than the pending window keeps f3Outcome WAIT (#5535)', () => {
+  const summary = graphqlOnlySummary({ now: '2026-08-19T00:10:00Z' });
+  assert.equal(summary.outcome, 'WAIT');
+  assert.equal(summary.f3Outcome, 'WAIT');
+});
+
+test('buildAdvisoryWaitSummary: a REST-listed request at the pending window keeps f3Outcome SATISFIED (#5535)', () => {
+  const summary = graphqlOnlySummary({
+    now: '2026-08-19T00:30:00Z',
+    requestedReviewers: [{ login: GRAPHQL_ONLY_BOT }],
+  });
+  assert.equal(summary.copilotPending, true);
+  assert.equal(summary.outcome, 'SATISFIED');
+  assert.equal(summary.f3Outcome, 'SATISFIED');
+});
+
+test('buildAdvisoryWaitSummary: a timeline-covered request at the pending window keeps f3Outcome SATISFIED (#5535)', () => {
+  const priorHeadSha = 'f'.repeat(40);
+  const summary = graphqlOnlySummary({
+    now: '2026-08-19T00:30:00Z',
+    reviews: [
+      {
+        user: { login: GRAPHQL_ONLY_BOT },
+        submitted_at: '2026-08-18T23:00:00Z',
+        commit_id: priorHeadSha,
+        body: MINIMAL_V2_REVIEW_BODY,
+      },
+    ],
+    timelineEvents: [
+      { event: 'committed', sha: priorHeadSha },
+      { event: 'committed', sha: GRAPHQL_ONLY_HEAD },
+      {
+        event: 'review_requested',
+        requested_reviewer: { login: GRAPHQL_ONLY_BOT },
+      },
+    ],
+  });
+  assert.equal(summary.copilotPendingCoversHead, true);
+  assert.equal(summary.copilotPending, true);
+  assert.equal(summary.f3Outcome, 'SATISFIED');
+});
+
+test('buildAdvisoryWaitSummary: a same-head Copilot review keeps f3Outcome SATISFIED even with a GraphQL-only request (#5535)', () => {
+  const summary = graphqlOnlySummary({
+    now: '2026-08-19T00:30:00Z',
+    reviews: [
+      {
+        user: { login: GRAPHQL_ONLY_BOT },
+        submitted_at: '2026-08-19T00:20:00Z',
+        commit_id: GRAPHQL_ONLY_HEAD,
+        body: MINIMAL_V2_REVIEW_BODY,
+      },
+    ],
+  });
+  assert.equal(summary.f3Outcome, 'SATISFIED');
+});
+
 // --- findLastCopilotReviewCommit: recognized-shape-only coverage (#3265) --
 //
 // kurone-kito/idd-skill#3258 gave Clause 1 a shared "what shape is this

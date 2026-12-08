@@ -68,7 +68,7 @@
     },
     "f3Outcome": {
       "type": "string",
-      "description": "F3-authoritative outcome; treats copilotPending=false as SATISFIED so F3 may merge a settled-but-not-re-reviewed advisory state, except any DISPOSITION_NEEDED (#4070; the same triggers as outcome), which never merges. F3 uses this field exclusively when helper output is valid, which is why it can diverge from outcome.",
+      "description": "F3-authoritative outcome; treats copilotPending=false as SATISFIED so F3 may merge a settled-but-not-re-reviewed advisory state, except any DISPOSITION_NEEDED (#4070; the same triggers as outcome), which never merges. F3 uses this field exclusively when helper output is valid, except the one pair named in the F3-specific section of the advisory-wait instructions (`f3Outcome` WAIT with `outcome` SATISFIED); that is why it can diverge from outcome. A GraphQL-only pending request whose same-head marker has reached the pending window gives WAIT, unless a Copilot review already covers this head (then SATISFIED).",
       "enum": [
         "SATISFIED",
         "REQUEST_NEEDED",
