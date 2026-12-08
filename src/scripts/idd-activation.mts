@@ -518,6 +518,25 @@ function repositoryInstructionsOptIn(
   return settled ? decision : NO_OPT_IN;
 }
 
+/**
+ * Whether a commit's tree under `dir` is structurally valid, not empty, and
+ * has the same paths and object IDs as the checkout's files there.
+ */
+function nonEmptyTreeMatches(
+  runGit: GitTextRunner,
+  topLevel: string,
+  commit: string,
+  dir: string,
+  checkout: Set<string>,
+): boolean {
+  const tree = treeUnder(runGit, topLevel, commit, dir);
+  return (
+    tree !== null &&
+    tree.size > 0 &&
+    checkoutMatchesTree(runGit, topLevel, tree, checkout)
+  );
+}
+
 /** Whether the checkout's skill files have the same paths and object IDs as a commit. */
 function skillsTreeMatches(
   runGit: GitTextRunner,
@@ -525,11 +544,12 @@ function skillsTreeMatches(
   commit: string,
   checkout: Set<string>,
 ): boolean {
-  const tree = treeUnder(runGit, topLevel, commit, REPOSITORY_SKILLS_DIR);
-  return (
-    tree !== null &&
-    tree.size > 0 &&
-    checkoutMatchesTree(runGit, topLevel, tree, checkout)
+  return nonEmptyTreeMatches(
+    runGit,
+    topLevel,
+    commit,
+    REPOSITORY_SKILLS_DIR,
+    checkout,
   );
 }
 
@@ -568,6 +588,190 @@ function repositorySkillsRootOf(
       : undefined;
   } catch {
     return undefined;
+  }
+}
+
+/** The shipped skill bundles, which a repository-local session reads (#5585). */
+const SHIPPED_SKILLS_DIR = 'skills';
+
+/** The directories the repository instruction check compares (#5585). */
+const CHECKED_DIRS = [
+  INSTRUCTIONS_DIR,
+  REPOSITORY_SKILLS_DIR,
+  SHIPPED_SKILLS_DIR,
+] as const;
+
+/**
+ * The result of {@link checkRepositoryInstructions} (#5585). `commit` is the
+ * accepted commit of a match. `defaultCommit` is the commit that
+ * `refs/remotes/origin/HEAD` resolved to, read once for the whole comparison,
+ * or `null` when it did not resolve.
+ */
+export type RepositoryInstructionsCheck =
+  | { verdict: 'match'; commit: string; defaultCommit: string }
+  | { verdict: 'mismatch'; commit: null; defaultCommit: string }
+  | { verdict: 'unknown'; commit: null; defaultCommit: string | null };
+
+/**
+ * The commit `refs/remotes/origin/HEAD` names, resolved once, or `null` when
+ * the ref is missing or does not name a commit. It makes the same reads as
+ * `defaultBranchOptsIn`, which keeps its own copy so the activation gate is
+ * unchanged.
+ */
+function resolveDefaultBranchCommit(
+  runGit: GitTextRunner,
+  topLevel: string,
+): string | null {
+  let ref: string;
+  try {
+    ref = runGit(
+      [
+        '--no-lazy-fetch',
+        'symbolic-ref',
+        '--quiet',
+        'refs/remotes/origin/HEAD',
+      ],
+      topLevel,
+    ).replace(/\n$/u, '');
+  } catch {
+    return null;
+  }
+  if (!/^refs\/remotes\/origin\/\S+$/u.test(ref)) return null;
+  let commit: string;
+  try {
+    commit = runGit(
+      [
+        '--no-lazy-fetch',
+        'rev-parse',
+        '--verify',
+        '--quiet',
+        `${ref}^{commit}`,
+      ],
+      topLevel,
+    ).trim();
+  } catch {
+    return null;
+  }
+  return /^[0-9a-f]{40,64}$/u.test(commit) ? commit : null;
+}
+
+/**
+ * Whether one candidate commit has the checkout's files under every checked
+ * directory: the instruction tree given, and a valid, non-empty tree under
+ * each skill directory (#5585).
+ */
+function candidateMatches(
+  runGit: GitTextRunner,
+  topLevel: string,
+  commit: string,
+  instructions: InstructionTree,
+  checkout: ReadonlyMap<string, Set<string>>,
+): boolean {
+  const checkoutInstructions = checkout.get(INSTRUCTIONS_DIR);
+  if (
+    checkoutInstructions === undefined ||
+    !checkoutMatchesTree(runGit, topLevel, instructions, checkoutInstructions)
+  ) {
+    return false;
+  }
+  for (const dir of [REPOSITORY_SKILLS_DIR, SHIPPED_SKILLS_DIR]) {
+    const files = checkout.get(dir);
+    if (
+      files === undefined ||
+      !nonEmptyTreeMatches(runGit, topLevel, commit, dir, files)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Compare the checkout's `.github/instructions/`, `.claude/skills/`, and
+ * `skills/` files with a reviewed tree, without an installed build (#5585).
+ *
+ * It applies the activation gate's comparison (#5467, #5496, #5497) with one
+ * condition dropped: the default branch's configuration need not set
+ * `instructionsSource: repository-local`. The default-branch commit is tried
+ * first, then the branch point from `branchPointOf`, which keeps every one of
+ * its conditions, the branch point's own opt-in included. One commit must
+ * match all three directories.
+ *
+ * Every git read runs with `--no-lazy-fetch`, so a blobless clone never
+ * fetches, and the default runner removes every inherited `GIT_*` variable.
+ * A failed read, a missing `refs/remotes/origin/HEAD`, a directory outside a
+ * work tree, a structural failure in the default branch's instruction tree, or
+ * a missing directory or non-regular entry in the checkout is `unknown`.
+ */
+export function checkRepositoryInstructions(
+  cwd: string,
+  runGit: GitTextRunner = defaultGitRunner,
+): RepositoryInstructionsCheck {
+  let defaultCommit: string | null = null;
+  try {
+    const start = resolve(cwd);
+    const inside = runGit(['rev-parse', '--is-inside-work-tree'], start).trim();
+    if (inside !== 'true') {
+      return { verdict: 'unknown', commit: null, defaultCommit };
+    }
+    const topLevel = runGit(['rev-parse', '--show-toplevel'], start).trim();
+    if (topLevel.length === 0) {
+      return { verdict: 'unknown', commit: null, defaultCommit };
+    }
+    defaultCommit = resolveDefaultBranchCommit(runGit, topLevel);
+    if (defaultCommit === null) {
+      return { verdict: 'unknown', commit: null, defaultCommit };
+    }
+    const defaultInstructions = instructionTreeOf(
+      runGit,
+      topLevel,
+      defaultCommit,
+    );
+    if (defaultInstructions === null) {
+      return { verdict: 'unknown', commit: null, defaultCommit };
+    }
+    const checkout = new Map<string, Set<string>>();
+    for (const dir of CHECKED_DIRS) {
+      const files = walkRegularFiles(topLevel, dir);
+      if (files === null) {
+        return { verdict: 'unknown', commit: null, defaultCommit };
+      }
+      checkout.set(dir, files);
+    }
+    if (
+      candidateMatches(
+        runGit,
+        topLevel,
+        defaultCommit,
+        defaultInstructions,
+        checkout,
+      )
+    ) {
+      return { verdict: 'match', commit: defaultCommit, defaultCommit };
+    }
+    const pointCommit = branchPointOf(runGit, topLevel, defaultCommit);
+    if (pointCommit !== null) {
+      const pointInstructions = instructionTreeOf(
+        runGit,
+        topLevel,
+        pointCommit,
+      );
+      if (
+        pointInstructions !== null &&
+        candidateMatches(
+          runGit,
+          topLevel,
+          pointCommit,
+          pointInstructions,
+          checkout,
+        )
+      ) {
+        return { verdict: 'match', commit: pointCommit, defaultCommit };
+      }
+    }
+    return { verdict: 'mismatch', commit: null, defaultCommit };
+  } catch {
+    return { verdict: 'unknown', commit: null, defaultCommit };
   }
 }
 

@@ -144,6 +144,7 @@ scripts/pull-request-draft-state.mjs linguist-generated=true
 scripts/readline-prompt.mjs linguist-generated=true
 scripts/release-tag.mjs linguist-generated=true
 scripts/repository-instruction-audit.mjs linguist-generated=true
+scripts/repository-instructions-check.mjs linguist-generated=true
 scripts/repository-inventory-audit.mjs linguist-generated=true
 scripts/repository-policy-audit.mjs linguist-generated=true
 scripts/repository-schema-audit.mjs linguist-generated=true

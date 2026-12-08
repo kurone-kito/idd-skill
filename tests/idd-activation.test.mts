@@ -23,6 +23,7 @@ import type {
   DistributionSelectionReport,
 } from '../src/scripts/distribution-selection.mts';
 import {
+  checkRepositoryInstructions,
   computeActivation,
   computeActivationForSession,
   resolveInstalledPayloadRoot,
@@ -1824,4 +1825,424 @@ test('#5550 activation omits the cause from the report it embeds', () => {
     assert.match(output, /"report"/, `${receipt}: no embedded report`);
     assert.doesNotMatch(output, /"cause"/, `${receipt}: cause leaked`);
   }
+});
+
+// #5585: the repository-local instruction check compares the same trees as the
+// gate, without the default branch's opt-in, and adds `skills/`.
+
+const CHECK_CLI = resolve(
+  REPO_ROOT,
+  'scripts/repository-instructions-check.mjs',
+);
+const CHECK_MIRROR_SKILL = '.claude/skills/s/SKILL.md';
+const CHECK_SHIPPED_SKILL = 'skills/s/SKILL.md';
+const CHECK_PATHSPEC_VARIABLES = [
+  'GIT_LITERAL_PATHSPECS',
+  'GIT_GLOB_PATHSPECS',
+  'GIT_NOGLOB_PATHSPECS',
+  'GIT_ICASE_PATHSPECS',
+] as const;
+
+/** Writes the configuration and one file under each checked directory. */
+function writeCheckBase(repo: string, optIn = true): void {
+  writeText(join(repo, OPT_IN_CORE), '# core\n');
+  writeText(
+    join(repo, '.github/idd/config.json'),
+    optIn ? OPT_IN_CONFIG : '{}\n',
+  );
+  writeText(join(repo, CHECK_MIRROR_SKILL), '# mirror\n');
+  writeText(join(repo, CHECK_SHIPPED_SKILL), '# skill\n');
+}
+
+/** Commits the base and publishes it as the default branch; returns its SHA. */
+function publishCheckBase(repo: string): string {
+  writeCheckBase(repo);
+  const tip = commitAllAt(repo, 'base');
+  publishDefault(repo, tip);
+  return tip;
+}
+
+/** A fresh repository under a temporary root, built by `build`. */
+function checkFixture(build: (repo: string) => void): {
+  repo: string;
+  cleanup: () => void;
+} {
+  const root = mkdtempSync(join(tmpdir(), 'b5585-'));
+  const repo = join(root, 'repo');
+  mkdirSync(repo, { recursive: true });
+  optInGit(repo, ['init', '--quiet']);
+  try {
+    build(repo);
+  } catch (error) {
+    rmSync(root, { recursive: true, force: true });
+    throw error;
+  }
+  return {
+    repo: realpathSync(repo),
+    cleanup: () => rmSync(root, { recursive: true, force: true }),
+  };
+}
+
+/** The in-process result for one fixture; `build` records commits in `shas`. */
+function checkScenario(
+  build: (repo: string, shas: Record<string, string>) => void,
+): { result: unknown; shas: Record<string, string> } {
+  const shas: Record<string, string> = {};
+  const fixture = checkFixture((repo) => build(repo, shas));
+  try {
+    return { result: checkRepositoryInstructions(fixture.repo), shas };
+  } finally {
+    fixture.cleanup();
+  }
+}
+
+/**
+ * The branch-point fixture: the default branch moves past the branch point
+ * with a `skills/` change, and the checkout is the branch point.
+ */
+function checkBranchPoint(
+  repo: string,
+  shas: Record<string, string>,
+  optIn: boolean,
+): void {
+  writeCheckBase(repo, optIn);
+  shas.point = commitAllAt(repo, 'point');
+  writeText(join(repo, 'skills/s/extra.md'), 'x\n');
+  shas.tip = commitAllAt(repo, 'tip');
+  publishDefault(repo, shas.tip);
+  optInGit(repo, ['checkout', '-q', '--detach', shas.point]);
+}
+
+test('#5585 match at the default-branch commit', () => {
+  const { result, shas } = checkScenario((repo, s) => {
+    s.tip = publishCheckBase(repo);
+  });
+  assert.deepEqual(result, {
+    verdict: 'match',
+    commit: shas.tip,
+    defaultCommit: shas.tip,
+  });
+});
+
+for (const [name, config] of [
+  ['a configuration without the opt-in', '{}\n'],
+  ['no configuration file', null],
+] as const) {
+  test(`#5585 match at the default-branch commit with ${name}`, () => {
+    // The one gate condition the check drops: the default branch's own
+    // configuration need not opt in.
+    const { result, shas } = checkScenario((repo, s) => {
+      writeCheckBase(repo, false);
+      const configPath = join(repo, '.github/idd/config.json');
+      if (config === null) rmSync(configPath);
+      else writeText(configPath, config);
+      s.tip = commitAllAt(repo, 'base');
+      publishDefault(repo, s.tip);
+    });
+    assert.deepEqual(result, {
+      verdict: 'match',
+      commit: shas.tip,
+      defaultCommit: shas.tip,
+    });
+  });
+}
+
+test('#5585 match at the branch point when the default branch moved past it', () => {
+  const { result, shas } = checkScenario((repo, s) =>
+    checkBranchPoint(repo, s, true),
+  );
+  assert.notEqual(shas.point, shas.tip);
+  assert.deepEqual(result, {
+    verdict: 'match',
+    commit: shas.point,
+    defaultCommit: shas.tip,
+  });
+});
+
+test('#5585 mismatch when the branch point does not opt in', () => {
+  // The same history as the branch-point match, except for the branch
+  // point's own configuration (the gate's #5496 8e rule).
+  const { result, shas } = checkScenario((repo, s) =>
+    checkBranchPoint(repo, s, false),
+  );
+  assert.deepEqual(result, {
+    verdict: 'mismatch',
+    commit: null,
+    defaultCommit: shas.tip,
+  });
+});
+
+for (const path of [OPT_IN_CORE, CHECK_MIRROR_SKILL, CHECK_SHIPPED_SKILL]) {
+  test(`#5585 mismatch for a committed branch change to ${path}`, () => {
+    const { result, shas } = checkScenario((repo, s) => {
+      s.tip = publishCheckBase(repo);
+      optInGit(repo, ['checkout', '-q', '-b', 'issue']);
+      writeText(join(repo, path), '# changed\n');
+      commitAllAt(repo, 'issue work');
+    });
+    assert.deepEqual(result, {
+      verdict: 'mismatch',
+      commit: null,
+      defaultCommit: shas.tip,
+    });
+  });
+}
+
+for (const [name, path, untracked] of [
+  ['an uncommitted edit', OPT_IN_CORE, false],
+  ['an untracked file', '.github/instructions/new.instructions.md', true],
+  ['an uncommitted edit', CHECK_SHIPPED_SKILL, false],
+  ['an untracked file', 'skills/s/new.md', true],
+] as const) {
+  test(`#5585 mismatch for ${name} at ${path}`, () => {
+    const { result, shas } = checkScenario((repo, s) => {
+      s.tip = publishCheckBase(repo);
+      writeText(join(repo, path), '# local\n');
+      const status = optInGit(repo, [
+        'status',
+        '--porcelain',
+        '--untracked-files=all',
+        '--',
+        path,
+      ]);
+      assert.equal(status.startsWith('??'), untracked, status);
+    });
+    assert.deepEqual(result, {
+      verdict: 'mismatch',
+      commit: null,
+      defaultCommit: shas.tip,
+    });
+  });
+}
+
+test('#5585 mismatch when the instructions match one candidate and the skills the other', () => {
+  const { result, shas } = checkScenario((repo, s) => {
+    writeCheckBase(repo);
+    s.point = commitAllAt(repo, 'point');
+    optInGit(repo, ['checkout', '-q', '-b', 'issue']);
+    writeText(join(repo, CHECK_SHIPPED_SKILL), '# skill v2\n');
+    commitAllAt(repo, 'issue skills');
+    optInGit(repo, ['checkout', '-q', '-b', 'mainline', s.point]);
+    writeText(join(repo, OPT_IN_CORE), '# core v2\n');
+    writeText(join(repo, CHECK_SHIPPED_SKILL), '# skill v2\n');
+    s.tip = commitAllAt(repo, 'tip');
+    publishDefault(repo, s.tip);
+    optInGit(repo, ['checkout', '-q', 'issue']);
+  });
+  assert.deepEqual(result, {
+    verdict: 'mismatch',
+    commit: null,
+    defaultCommit: shas.tip,
+  });
+});
+
+test('#5585 mismatch when the only merge base is off the first-parent history', () => {
+  // The checkout is a second-parent commit of a default-branch merge (the
+  // gate's #5496 8c shape), so its merge base with the tip is not a candidate.
+  const { result, shas } = checkScenario((repo, s) => {
+    writeCheckBase(repo);
+    const base = commitAllAt(repo, 'base');
+    optInGit(repo, ['checkout', '-q', '-b', 'side']);
+    writeText(join(repo, 'skills/s/side.md'), 's\n');
+    s.side = commitAllAt(repo, 'side');
+    optInGit(repo, ['checkout', '-q', '-b', 'mainline', base]);
+    writeText(join(repo, 'skills/s/main.md'), 'm\n');
+    commitAllAt(repo, 'main work');
+    optInGit(repo, ['merge', '--no-ff', '-q', 'side', '-m', 'merge side']);
+    s.tip = optInGit(repo, ['rev-parse', 'HEAD']).trim();
+    publishDefault(repo, s.tip);
+    optInGit(repo, ['checkout', '-q', '--detach', s.side]);
+  });
+  assert.deepEqual(result, {
+    verdict: 'mismatch',
+    commit: null,
+    defaultCommit: shas.tip,
+  });
+});
+
+test('#5585 unknown for a missing refs/remotes/origin/HEAD', () => {
+  const { result } = checkScenario((repo) => {
+    writeCheckBase(repo);
+    commitAllAt(repo, 'base');
+  });
+  assert.deepEqual(result, {
+    verdict: 'unknown',
+    commit: null,
+    defaultCommit: null,
+  });
+});
+
+test('#5585 unknown for a symlink in the checkout under skills/', () => {
+  const { result, shas } = checkScenario((repo, s) => {
+    s.tip = publishCheckBase(repo);
+    symlinkSync('SKILL.md', join(repo, 'skills/s/link.md'));
+  });
+  assert.deepEqual(result, {
+    verdict: 'unknown',
+    commit: null,
+    defaultCommit: shas.tip,
+  });
+});
+
+test('#5585 unknown for a directory outside a Git work tree', () => {
+  const outside = mkdtempSync(join(tmpdir(), 'b5585-outside-'));
+  try {
+    assert.deepEqual(checkRepositoryInstructions(realpathSync(outside)), {
+      verdict: 'unknown',
+      commit: null,
+      defaultCommit: null,
+    });
+  } finally {
+    rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+/** Runs the built CLI from `cwd` and parses its one JSON object. */
+function runCheckCli(
+  cwd: string,
+  env: NodeJS.ProcessEnv = process.env,
+  args: string[] = [],
+): { status: number | null; stdout: string; json: unknown } {
+  const run = spawnSync(process.execPath, [CHECK_CLI, ...args], {
+    cwd,
+    env,
+    encoding: 'utf8',
+  });
+  return {
+    status: run.status,
+    stdout: run.stdout,
+    json: JSON.parse(run.stdout),
+  };
+}
+
+/** A matching fixture and a mismatching one, for the CLI tests. */
+function withCheckFixtures(
+  body: (fixtures: { match: string; mismatch: string }) => void,
+): void {
+  const match = checkFixture((repo) => {
+    publishCheckBase(repo);
+  });
+  try {
+    const mismatch = checkFixture((repo) => {
+      publishCheckBase(repo);
+      writeText(join(repo, CHECK_SHIPPED_SKILL), '# local\n');
+    });
+    try {
+      body({ match: match.repo, mismatch: mismatch.repo });
+    } finally {
+      mismatch.cleanup();
+    }
+  } finally {
+    match.cleanup();
+  }
+}
+
+test('#5585 CLI exits 0, 1, and 2 for match, mismatch, and unknown, and 2 for an unknown flag', () => {
+  withCheckFixtures(({ match, mismatch }) => {
+    const unknown = checkFixture((repo) => {
+      writeCheckBase(repo);
+      commitAllAt(repo, 'base');
+    });
+    try {
+      for (const [cwd, status, verdict] of [
+        [match, 0, 'match'],
+        [mismatch, 1, 'mismatch'],
+        [unknown.repo, 2, 'unknown'],
+      ] as const) {
+        const run = runCheckCli(cwd);
+        assert.equal(run.status, status, run.stdout);
+        assert.equal((run.json as { verdict: string }).verdict, verdict);
+      }
+      const bogus = runCheckCli(match, process.env, ['--bogus']);
+      assert.equal(bogus.status, 2, bogus.stdout);
+      assert.deepEqual(bogus.json, {
+        verdict: 'unknown',
+        commit: null,
+        defaultCommit: null,
+      });
+    } finally {
+      unknown.cleanup();
+    }
+  });
+});
+
+test('#5585 CLI gives the same result from a subdirectory of the checkout', () => {
+  withCheckFixtures(({ match, mismatch }) => {
+    for (const repo of [match, mismatch]) {
+      assert.deepEqual(
+        runCheckCli(join(repo, 'skills/s')).json,
+        runCheckCli(repo).json,
+      );
+    }
+  });
+});
+
+test('#5585 CLI ignores each inherited pathspec variable', () => {
+  // GIT_GLOB_PATHSPECS and GIT_ICASE_PATHSPECS make `ls-tree -- <dir>` fail,
+  // so those runs catch a runner that keeps them. The other two change
+  // nothing for these reads; the GIT_DIR test below covers the stripping.
+  withCheckFixtures(({ match, mismatch }) => {
+    for (const repo of [match, mismatch]) {
+      const expected = runCheckCli(repo).json;
+      for (const variable of CHECK_PATHSPEC_VARIABLES) {
+        assert.deepEqual(
+          runCheckCli(repo, { ...process.env, [variable]: '1' }).json,
+          expected,
+          variable,
+        );
+      }
+    }
+  });
+});
+
+test('#5585 CLI ignores GIT_DIR and GIT_WORK_TREE that point at another repository', () => {
+  withCheckFixtures(({ match }) => {
+    // The decoy has no origin HEAD, so it would report unknown.
+    const decoy = checkFixture((repo) => {
+      writeCheckBase(repo);
+      commitAllAt(repo, 'decoy');
+    });
+    try {
+      assert.equal(
+        (runCheckCli(decoy.repo).json as { verdict: string }).verdict,
+        'unknown',
+      );
+      assert.deepEqual(
+        runCheckCli(match, {
+          ...process.env,
+          GIT_DIR: join(decoy.repo, '.git'),
+          GIT_WORK_TREE: decoy.repo,
+        }).json,
+        runCheckCli(match).json,
+      );
+    } finally {
+      decoy.cleanup();
+    }
+  });
+});
+
+test('#5585 CLI output does not depend on IDD user-global state', () => {
+  // The check reads neither file; this guards against a later change that
+  // would make it read either one.
+  withCheckFixtures(({ match }) => {
+    const box = sandbox();
+    try {
+      const env = { ...process.env, ...box.env };
+      const control = runCheckCli(match, env);
+      writeText(
+        join(box.env.XDG_DATA_HOME as string, 'idd-skill', 'receipt.json'),
+        '{corrupt',
+      );
+      writeText(
+        join(box.env.XDG_CONFIG_HOME as string, 'idd-skill', 'config.json'),
+        '{broken',
+      );
+      const planted = runCheckCli(match, env);
+      assert.equal(planted.status, control.status);
+      assert.equal(planted.stdout, control.stdout);
+      assert.equal((planted.json as { verdict: string }).verdict, 'match');
+    } finally {
+      box.cleanup();
+    }
+  });
 });
