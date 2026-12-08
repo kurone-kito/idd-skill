@@ -11494,6 +11494,7 @@ export function buildPreMergeReadinessSummary(
     protectionReadsUnreadable = false,
     branchRulesetsUnreadable = false,
     requestedReviewers = [],
+    graphqlRequestedReviewerLogins = null,
     timelineEvents = [],
     claimEvents = [],
     changedFiles = [],
@@ -11720,6 +11721,7 @@ export function buildPreMergeReadinessSummary(
       requestedReviewers,
       timelineEvents,
       comments,
+      graphqlRequestedReviewerLogins,
     },
     {
       now,
@@ -11729,6 +11731,7 @@ export function buildPreMergeReadinessSummary(
       collaboratorTrustEnabled: options.collaboratorTrustEnabled,
       trustedMarkerLogins,
       primaryBotLogin: options.primaryBotLogin,
+      lowRiskTierSettled: options.lowRiskTierSettled === true,
     },
   );
   // #4717: `collectPreMergeReadiness` passes the latest Copilot review commit
@@ -12603,6 +12606,7 @@ export function buildPreMergeReadinessSummary(
       currentHeadReviewExists:
         String(advisoryWait.lastCopilotCommit ?? '').toLowerCase() ===
         prHeadSha,
+      lowRiskTierSettled: options.lowRiskTierSettled === true,
     });
   }
   // Top-level rollup so a consumer reads one `ready` boolean + `blockers[]`

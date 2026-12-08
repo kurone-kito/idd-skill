@@ -12973,6 +12973,12 @@ export interface StaleRequestRecoveryEvidence {
   elapsedMinutes: number;
   settledWindowMinutes: number;
   currentHeadReviewExists: boolean;
+  /**
+   * kurone-kito/idd-skill#5527: true when the low-risk tier settles this head
+   * (see `lowRiskTierHeadFlag` in advisory-wait-state.mts). Read on the
+   * non-pending path of the classifier only.
+   */
+  lowRiskTierSettled: boolean;
 }
 
 const STALE_REQUEST_RECOVERY_ACTIONS = [
@@ -14034,6 +14040,7 @@ export function buildPreMergeReadinessSummary(
     protectionReadsUnreadable = false,
     branchRulesetsUnreadable = false,
     requestedReviewers = [],
+    graphqlRequestedReviewerLogins = null,
     timelineEvents = [],
     claimEvents = [],
     changedFiles = [],
@@ -14070,6 +14077,13 @@ export function buildPreMergeReadinessSummary(
     // behavior).
     branchRulesetsUnreadable?: boolean;
     requestedReviewers?: RequestedReviewerLike[];
+    /**
+     * kurone-kito/idd-skill#5527: optional, already-fetched GraphQL
+     * `reviewRequests` login list, forwarded to `buildAdvisoryWaitSummary`.
+     * `null` (the default) means "not attempted, or the attempt failed", as
+     * there; an unmigrated caller sees unchanged behavior.
+     */
+    graphqlRequestedReviewerLogins?: readonly string[] | null;
     timelineEvents?: TimelineEventLike[];
     claimEvents?: CommentLike[];
     changedFiles?: unknown[];
@@ -14184,6 +14198,11 @@ export function buildPreMergeReadinessSummary(
     evaluateStaleRequestRecovery?: (
       evidence: StaleRequestRecoveryEvidence,
     ) => unknown;
+    // kurone-kito/idd-skill#5527: the caller-computed settled low-risk tier
+    // flag (see `lowRiskTierHeadFlag` in advisory-wait-state.mts, which this
+    // file cannot import). It reaches `buildAdvisoryWaitSummary` and the
+    // stale-request evidence. Omitted/false keeps the existing behavior.
+    lowRiskTierSettled?: boolean;
     // kurone-kito/idd-skill#2919 (round 2): the caller-precomputed verdict
     // that this collection pass could NOT fully resolve real
     // `workflowPath` producer-identity for the `idd-advisory-convergence`
@@ -14627,6 +14646,7 @@ export function buildPreMergeReadinessSummary(
       requestedReviewers,
       timelineEvents,
       comments,
+      graphqlRequestedReviewerLogins,
     },
     {
       now,
@@ -14636,6 +14656,7 @@ export function buildPreMergeReadinessSummary(
       collaboratorTrustEnabled: options.collaboratorTrustEnabled,
       trustedMarkerLogins,
       primaryBotLogin: options.primaryBotLogin,
+      lowRiskTierSettled: options.lowRiskTierSettled === true,
     },
   );
   // #4717: `collectPreMergeReadiness` passes the latest Copilot review commit
@@ -15539,6 +15560,7 @@ export function buildPreMergeReadinessSummary(
       currentHeadReviewExists:
         String(advisoryWait.lastCopilotCommit ?? '').toLowerCase() ===
         prHeadSha,
+      lowRiskTierSettled: options.lowRiskTierSettled === true,
     });
   }
 
