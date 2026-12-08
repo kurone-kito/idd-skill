@@ -2999,8 +2999,11 @@ per-minute rates are billed per GitHub's own
 this guide does not hard-code a price since rates change.
 
 **The advisory review loop is a second, IDD-specific multiplier on top of
-re-sync cadence.** E14/F2/F3's advisory-wait protocol pushes repeatedly and
-collects a fresh bot review on each push, and every push plus every review
+re-sync cadence.** E14/F2/F3's advisory-wait protocol pushes repeatedly and,
+unless the head is settled by the low-risk tier: the convergence verdict's
+lowRiskTier.tier is "low-risk", AND the helper outcome is SATISFIED, AND
+copilotPending is false, AND sameHeadMarkerPresent is false, collects a fresh
+bot review on each push, and every push plus every review
 event can each independently trigger the advisory-convergence required
 check -- so one pull request's total run count is a multiple of its push
 count, not a fixed cost. This repository measures its own instance of that

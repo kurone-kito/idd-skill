@@ -2041,7 +2041,9 @@ Observed as Copilot review-submission counts climbing into the dozens
 on a handful of PRs in this repository's own dogfooding history
 (kurone-kito/idd-skill#2863); each review-submission count tracks one
 full E1-E15 loop iteration, since E14 requests a fresh review after
-every push, regardless of reviewer state.
+every push, unless the head is settled by the low-risk tier: the convergence
+verdict's lowRiskTier.tier is "low-risk", AND the helper outcome is SATISFIED,
+AND copilotPending is false, AND sameHeadMarkerPresent is false.
 
 Only Low-severity PATH A items are eligible for the deferral
 disposition — Medium and High stay fully blocking, matching
@@ -2193,7 +2195,10 @@ intent. A finding that is minor but genuinely _in scope_ is not Low
 under that definition, so it lands in Medium's "judge by context"
 branch and is typically accepted because it is correct — and every
 Accepted PATH A fix is a push, with E14 requesting a fresh review
-after every push, so each such fix can buy one more review wave whose
+after every push, unless the head is settled by the low-risk tier: the
+convergence verdict's lowRiskTier.tier is "low-risk", AND the helper outcome
+is SATISFIED, AND copilotPending is false, AND sameHeadMarkerPresent is false,
+so each such fix can buy one more review wave whose
 own diff surfaces new findings. The round-count cutoff above doesn't
 cover this case: it only fires after its own round threshold, for Low
 items only, and most review waves in this repository's own dogfooding
