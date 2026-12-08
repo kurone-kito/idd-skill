@@ -425,7 +425,9 @@ test('activation gate section shows how to create the launchers the entry names'
   // Both blocks name node and the package's own entry file by absolute path,
   // never a global-bin shim, and write both paths into the launcher line, plus
   // strings unique to each creation step: the POSIX block and the PowerShell
-  // block, which reads node and npm output as UTF-8.
+  // block, which reads node and npm output as UTF-8, matches non-ASCII
+  // case-sensitively, and writes a .cmd that turns off delayed expansion;
+  // the POSIX aside name carries the shell's process ID.
   const steps = [
     `node_bin="$(node -p 'process.execPath')"`,
     'entry="$(npm root -g)/@kurone-kito/idd-skill/bin/idd-activation.mjs"',
@@ -434,6 +436,9 @@ test('activation gate section shows how to create the launchers the entry names'
     "'@kurone-kito\\idd-skill\\bin\\idd-activation.mjs'",
     `$line = '@"{0}" "{1}" %*' -f $paths[0], $paths[1]`,
     '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)',
+    "$lines = '@setlocal DisableDelayedExpansion', $line",
+    `"$paths" -cmatch '[^ -~]'`,
+    'aside="$launcher.aside-$(date +%Y%m%d%H%M%S)-$$"',
     'set -euC',
     'chmod 755 "$launcher"',
     'Get-Command npm -CommandType Application',

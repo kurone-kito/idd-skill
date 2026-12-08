@@ -934,7 +934,10 @@ already be there: on the maintainer's host, a host-provided wrapper was at
   it is not kept (preventive; no observed incident yet).
 - Otherwise the step renames it aside to a name that does not exist yet, and
   never deletes it. This follows operator decision Q3 of issue `#5552` ("Move
-  aside by renaming, never delete").
+  aside by renaming, never delete"). On POSIX the name also carries the shell's
+  process ID, because `mv` replaces an existing file and two runs started in the
+  same second would otherwise pick the same name; PowerShell's `Move-Item`
+  refuses an existing name (preventive; no observed incident yet).
 - A kept link or shim that a package manager made finds `node` through `PATH`.
   npm's link on POSIX starts the entry file through its `#!/usr/bin/env node`
   line, and a pnpm shim, or an npm shim on Windows, runs a bare `node`, which
@@ -980,7 +983,7 @@ stop does not close the shell:
     if "$launcher" --help 2>/dev/null | grep -Fq "$usage"; then
       echo "kept: $launcher"; exit 0
     fi
-    aside="$launcher.aside-$(date +%Y%m%d%H%M%S)"
+    aside="$launcher.aside-$(date +%Y%m%d%H%M%S)-$$"
     if [ -e "$aside" ] || [ -L "$aside" ]; then
       echo "stop: $aside already exists" >&2; exit 1
     fi
@@ -1005,9 +1008,12 @@ Command Prompt and the PowerShell forms of the entry run. PowerShell decodes
 what `node` and `npm` print with the console's code page, which garbles a path
 outside ASCII unless that code page is UTF-8, so the step switches the console
 to UTF-8 while it reads them and then restores it (reproduced 2026-12-08 with
-code pages 932 and 437 in the review of issue `#5582`). The part of a path
-under `%USERPROFILE%` is written as `%USERPROFILE%`, so a user name outside
-ASCII still works. Any other character outside ASCII, a `%`, or a `"` stops the
+code pages 932 and 437 in the review of issue `#5582`). The `.cmd` file turns
+off delayed expansion on its first line, so a `!` in a path or an argument
+survives a Command Prompt that turns it on, such as `cmd /V:ON` (reproduced
+2026-12-08 in the review of PR `#5590`). The part of a path under
+`%USERPROFILE%` is written as `%USERPROFILE%`, so a user name outside ASCII
+still works. Any other character outside ASCII, a `%`, or a `"` stops the
 step, because a `.cmd` line cannot carry it safely (preventive; no observed
 incident yet):
 
@@ -1039,7 +1045,7 @@ incident yet):
       '%USERPROFILE%\' + $path.Substring($profileDir.Length)
     } else { $path }
   }
-  if ("$paths" -match '[^ -~]') {
+  if ("$paths" -cmatch '[^ -~]') {
     Write-Error 'stop: a path outside %USERPROFILE% is not ASCII'; return
   }
   $dirItem = Get-Item -LiteralPath $dir -Force -ErrorAction SilentlyContinue
@@ -1058,7 +1064,8 @@ incident yet):
     "moved aside: $aside"
   }
   $line = '@"{0}" "{1}" %*' -f $paths[0], $paths[1]
-  Set-Content -LiteralPath $launcher -Encoding ascii -Value $line -ErrorAction Stop
+  $lines = '@setlocal DisableDelayedExpansion', $line
+  Set-Content -LiteralPath $launcher -Encoding ascii -Value $lines -ErrorAction Stop
   $out = & $launcher --help | Out-String
   if ($out.Contains($usage)) { "created: $launcher" }
   else { Write-Error "stop: $launcher does not print the usage line" }
