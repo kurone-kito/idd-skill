@@ -160,6 +160,8 @@ const INTERNAL_ENTRY_REASONS = {
   'scripts/snapshot-issue-body-corpus.mjs':
     'source-repository issue corpus tool',
   'scripts/audit-dead-exports.mjs': 'source-repository lint audit',
+  'scripts/repository-instructions-check.mjs':
+    'source-repository instruction and skill tree check',
 };
 const NON_ADOPTER_BIN_REASONS = {
   'idd-emit-authoring-marker':
