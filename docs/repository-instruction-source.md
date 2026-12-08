@@ -52,9 +52,11 @@ folder.
 
 - After `match`, the process source is the files under the recorded folder,
   opened by absolute path and never by a path relative to the session's
-  current directory. After B1 a session works in an issue worktree, where a
-  relative path reads that branch's unreviewed copy (preventive; no observed
-  incident yet).
+  current directory. A session that started elsewhere can work in an issue
+  worktree, for example after B1, the step that creates the issue's worktree
+  and branch when they do not exist yet and moves the session into that
+  worktree. There a relative path reads that branch's unreviewed copy
+  (preventive; no observed incident yet).
 - After `mismatch`, the process source is `git show <defaultCommit>:<path>`,
   using the `defaultCommit` of that run, or of the last run that reported
   one. If this page or another file the session needs is absent from that
