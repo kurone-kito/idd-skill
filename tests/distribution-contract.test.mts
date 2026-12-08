@@ -460,6 +460,15 @@ test('activation gate section shows how to create the launchers the entry names'
   for (const text of [...launchers, ...steps, ...rules]) {
     assert.ok(section.includes(text), text);
   }
+  // The capture must be an executable line. A `# ` prefix would leave the
+  // collapsed span intact, because the span starts at `$consoleEncoding`
+  // (CodeRabbit review on PR #5595), so match the raw guide line instead.
+  const guide = readFileSync(join(ROOT, 'docs/user-global-install.md'), 'utf8');
+  assert.match(
+    guide,
+    /^[ \t]*\$consoleEncoding = \[Console\]::OutputEncoding[ \t]*$/mu,
+    'the PowerShell block must save the console encoding on an executable line',
+  );
   assert.ok(
     !section.includes('host setup'),
     'the section still defers to a host setup it never describes',
