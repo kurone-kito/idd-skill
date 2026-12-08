@@ -136,7 +136,7 @@ full.
 - **Orchestrator worker cap**: Cap each orchestrator session at 4 workers; remove both the config and enforcing dogfood rule to opt out. See [evidence](docs/repository-policy-evidence.md).
 - **Live status digest**: This repository does not use live status digests; leave existing digests untouched and use the helper only by explicit request. See [evidence](docs/repository-policy-evidence.md).
 - **Provisional decision opt-in**: `dangerouslyAutoDecide` acts only when each class's own switch and matching consumer are ready; only `worktreeRemnant` and `b1Leftover` may replace their stops after saving all data, with every other gate retained. See [evidence](docs/repository-policy-evidence.md).
-- **Repository instructions opt-in**: This repository sets `instructionsSource: repository-local`, so a session can run its own instruction files once the installed gate supports the opt-in; remove both the field and the `instructions-source-dogfood` rule to opt out. See [evidence](docs/repository-policy-evidence.md).
+- **Repository instructions opt-in**: This repository sets `instructionsSource: repository-local`, so an installed gate that supports the opt-in still routes a session here to its own instruction files if a harness reaches that gate; sessions here do not depend on it (see [User-global isolation](#user-global-isolation)). Remove both the field and the `instructions-source-dogfood` rule to opt out. See [evidence](docs/repository-policy-evidence.md).
 <!-- markdownlint-enable MD013 -->
 <!-- dprint-ignore-end -->
 
@@ -475,6 +475,37 @@ with mode `000`, failed as root in `node:24.21.0-trixie-slim` with
 `tests/token-cost-event.test.mts`, depend on the same bits. Some of them
 skip rather than fail as root, so a root run would lose their coverage
 without any failure. The uid is part of the design, not a convenience.
+
+## User-global isolation
+
+This repository is the IDD source, and its `main` branch is ahead of the
+latest release except at a release cut. A user-global IDD install is a
+released build, so in this repository it is almost always older than the
+checkout. Sessions here do not use the user-global IDD install:
+
+- Do not run `idd-activation` or `idd-onboard --distribution` to decide how
+  a session here starts, and do not follow their stop, bind, or recovery
+  routing. Running this checkout's own helpers for an issue's work, such as
+  its tests, is unaffected.
+- Start IDD work from this checkout, as [For IDD work](#for-idd-work) says.
+  Sessions here read the instruction files as they are in the checkout; the
+  gate's comparison with the default branch's tree does not apply.
+- Read the skills this repository ships (`issue-authoring` and
+  `idd-spec-audit`) from `skills/<name>/SKILL.md` and the references it
+  names. When the host loads a same-named `SKILL.md` from outside this
+  checkout instead, such as `~/.claude/skills/<name>/` or
+  `~/.agents/skills/<name>/`, do not follow that file (observed 2026-12-04,
+  roadmap `#5494`).
+
+This rule covers only the user-global IDD install: its entry text, the
+activation gate, the installed skill dispatchers, and its distribution
+state. Other user-global guidance still applies where this file does not
+override it. Helpers still run from this checkout, and their policy
+resolution is unchanged. The rule depends on no installed build, so it
+holds whichever release a user-global install pins. A fix inside the gate
+or the dispatcher reaches this repository only after the install moves to
+a newer release: on 2026-12-08 the installed `v0.18.0` gate still stopped
+a session here (issue `#5580`).
 
 ## For IDD work
 

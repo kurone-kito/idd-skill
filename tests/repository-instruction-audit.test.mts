@@ -260,6 +260,7 @@ const baseFiles: Record<string, string> = {
     agentSharedHeadings[3],
     '## Branch strategy',
     '## Commit rules',
+    '## User-global isolation',
     '## Dogfood: token-cost events',
     '## Issue-authoring skill (dogfooded)',
     '## Codex issue-authoring route',
@@ -739,6 +740,17 @@ const mutations: {
     mutate: (files) => {
       files['AGENTS.md'] = files['AGENTS.md'].replace(
         '## Branch strategy\n',
+        '',
+      );
+    },
+  },
+  {
+    name: 'agent-entry user-global isolation section',
+    ruleId: 'agent-entry.canonical-sections',
+    path: 'AGENTS.md',
+    mutate: (files) => {
+      files['AGENTS.md'] = files['AGENTS.md'].replace(
+        '## User-global isolation\n',
         '',
       );
     },
