@@ -110,7 +110,6 @@ function headReason(paths, verdict) {
  * when every path, the new and the previous paths of a rename alike, is under
  * `docs/` or `tests/` and none is a safety path.
  */
-// audit:ignore-dead-export: consumed by the merge-side waiver child and the later phase-2 children of roadmap #5504; remove this comment when those children land
 export function lowRiskTierHead(input) {
   const copilotPending = !input.copilot.known || input.copilot.pending;
   const changed = input.changed;

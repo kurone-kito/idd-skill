@@ -32,6 +32,8 @@ import {
 import {
   buildCopilotRecoverySummary,
   evaluateStaleRequestRecoveryAction,
+  lowRiskTierHeadFlag,
+  readChangedFilesRecordForPr,
 } from './advisory-wait-state.mts';
 import { auditAuthoredIssue } from './audit-authored-issue.mts';
 import { resolveAuthoringGuardPolicy } from './authoring-label-guard.mts';
@@ -67,6 +69,7 @@ import {
 } from './helper-cli-runner.mts';
 import { type ActivationResult, computeActivation } from './idd-activation.mts';
 import { type IddConfig, loadTrustedIddConfig } from './idd-config.mts';
+import { lowRiskTierHead } from './low-risk-tier.mts';
 import type { ChangedFilesRecord } from './low-risk-tier-files.mts';
 import { maskMarkdownForScan } from './markdown-code.mts';
 import {
@@ -98,9 +101,14 @@ import {
   classifyCommentEditState,
   classifyIddPrComment,
   classifyPrLoopMembership,
+  computeCopilotPendingCoversHead,
   DEFAULT_ADVISORY_BOT_LOGINS,
   deriveIddAgentLogins,
   extractSameRepoClosingIssueNumbers,
+  findLastCopilotReviewCommit,
+  hasAnyPrimaryBotReview,
+  isCopilotPending,
+  isDefaultCopilotPrimary,
   NOW_FLAG_USAGE_MESSAGE,
   normalizeNowFlag,
   normalizeTrustedMarkerLogins,
@@ -112,6 +120,7 @@ import {
   resolveClaimPrFirstCommitAt,
   resolveClosingIssueNumbersForClassifier,
   resolveCodeownersForFiles,
+  resolveCopilotPendingChecked,
   resolvePrFirstCommitAt,
   resolveRulesetDetailPath,
   resolveTrustedMarkerActors,
@@ -1417,14 +1426,17 @@ export function collectPreMergeReadiness(
     baseRefName: string,
     headSha: string,
   ) => string = readScopeOverrunMergeBaseForRepo,
-  // Reserved for the low-risk tier report (#5523, child C1b): a reader of one
-  // pull request's changed-file record. The default reads nothing, so the
-  // collector's behavior is unchanged until C1b passes a reader.
-  _changedFilesRecord: (
+  // The low-risk tier report (#5523, child C1b): a reader of one pull
+  // request's changed-file record. It runs only when every other input of the
+  // settled-tier flag holds, so most runs never call it. A test injects a
+  // counting stub, so no real `gh` call is made. No production caller passes
+  // it, so idd-merge-execute.mts and merged-pr-feedback-sweep.mts get the
+  // production reader through this default.
+  changedFilesRecord: (
     owner: string,
     repo: string,
     prNumber: number,
-  ) => ChangedFilesRecord | null = () => null,
+  ) => ChangedFilesRecord | null = readChangedFilesRecordForPr,
 ): PreMergeReadinessReport {
   const args = parseArgs(argv);
   // --help used to exit from inside the parseArgs token loop; relocated
@@ -2719,6 +2731,106 @@ export function collectPreMergeReadiness(
     }
   }
 
+  // kurone-kito/idd-skill#5527: the copilot state of the report, with the
+  // GraphQL `reviewRequests` list that `buildAdvisoryWaitSummary` reads too.
+  // `reviewLastCopilotCommit` is the expression the builder uses for its own
+  // `lastCopilotCommit`, over the same REST-derived rows, so the flag and the
+  // report derive one value. It differs in name from `lastCopilotCommit` above,
+  // which comes from the GraphQL rows.
+  const reviewLastCopilotCommit = findLastCopilotReviewCommit(
+    normalizedReviews,
+    primaryBotLogin,
+  );
+  const copilotPendingCoversHead = computeCopilotPendingCoversHead(
+    timelineEvents,
+    prHeadSha,
+    primaryBotLogin,
+  );
+  // The gate of `readAdvisoryWaitState`, applied to the report's own inputs:
+  // the optional GraphQL call is paid for only when the REST and timeline
+  // signals are both inconclusive. No try/catch: the adapter returns `null` on
+  // its own failure, and a throw that reached here would crash the collector,
+  // as the other uncaught reads above do.
+  const graphqlAttempted =
+    !isCopilotPending(requestedReviewerLogins, primaryBotLogin) &&
+    !(copilotPendingCoversHead && reviewLastCopilotCommit !== prHeadSha);
+  const graphqlRequestedReviewerLogins = graphqlAttempted
+    ? port.getChangeRequestRequestedReviewerLoginsGraphql(args.prNumber)
+    : null;
+  const copilot = resolveCopilotPendingChecked({
+    requestedReviewers: requestedReviewerLogins,
+    copilotPendingCoversHead,
+    lastCopilotCommit: reviewLastCopilotCommit,
+    prHeadSha,
+    graphqlAttempted,
+    graphqlRequestedReviewerLogins,
+    primaryBotLogin,
+  });
+
+  // kurone-kito/idd-skill#5527: the low-risk tier flag of this head (see
+  // `lowRiskTierHeadFlag` in advisory-wait-state.mts). It is read only for the
+  // default Copilot bot, when no GraphQL review row is by the primary bot and
+  // the copilot state is known and not pending; otherwise the flag is false and
+  // the changed-file reader is not called. Inside one `try`, the reviews are
+  // read again so a primary-bot review posted since the first read is seen, and
+  // the changed-file reader runs only after that re-read passes. A throw
+  // anywhere in the block leaves the flag false, so the head keeps
+  // REQUEST_NEEDED and the report does not crash. The first read of
+  // `advisoryConvergenceReviews` above stays uncaught, because it has no
+  // fallback value.
+  let lowRiskTierSettled = false;
+  if (
+    isDefaultCopilotPrimary(primaryBotLogin) &&
+    !hasAnyPrimaryBotReview(advisoryConvergenceReviews, primaryBotLogin) &&
+    copilot.known &&
+    !copilot.pending
+  ) {
+    try {
+      const { reviews: rereadReviews } = fetchReviewsAndHeadCommit(
+        owner,
+        repo,
+        args.prNumber,
+        port,
+      );
+      if (!hasAnyPrimaryBotReview(rereadReviews, primaryBotLogin)) {
+        const changed = changedFilesRecord(owner, repo, args.prNumber);
+        // The independent read of `lowRiskTierHeadFlag` (the #5524 cross-check),
+        // made as `readAdvisoryWaitState` makes it: through the port, only for a
+        // first record that classifies as low risk, so other heads make no extra
+        // calls. A first record that is not low risk cannot settle the head, so
+        // the flag is false without the second read or the head read.
+        if (
+          changed !== null &&
+          lowRiskTierHead({ changed, copilot }).tier === 'low-risk'
+        ) {
+          const independent = {
+            paths: port.listChangeRequestChangedFiles(args.prNumber),
+            previousPaths: port.listChangeRequestRenamedFromPaths(
+              args.prNumber,
+            ),
+          };
+          // The flag reports the head this report was read for. A head that
+          // moved during the reads leaves it false.
+          const headNow = port
+            .getChangeRequestHeadSha(args.prNumber)
+            .trim()
+            .toLowerCase();
+          lowRiskTierSettled =
+            headNow === prHeadSha.trim().toLowerCase() &&
+            lowRiskTierHeadFlag({
+              primaryBotLogin,
+              reviews: rereadReviews,
+              copilot,
+              changed,
+              independent,
+            });
+        }
+      }
+    } catch {
+      lowRiskTierSettled = false;
+    }
+  }
+
   // kurone-kito/idd-skill#4717: the claim-bound stale-request recovery object is
   // computed only when both active-claim arguments are supplied, the same
   // predicate as copilotRecovery.activeClaimProvided, through the existing
@@ -2750,6 +2862,9 @@ export function collectPreMergeReadiness(
       protectionReadsUnreadable,
       branchRulesetsUnreadable,
       requestedReviewers: requestedReviewerLogins,
+      // kurone-kito/idd-skill#5527: the GraphQL `reviewRequests` list, so a
+      // request that only GraphQL shows counts as pending in the report too.
+      graphqlRequestedReviewerLogins,
       timelineEvents,
       claimEvents: claimComments.map(normalizeClaimComment),
       changedFiles,
@@ -2804,6 +2919,8 @@ export function collectPreMergeReadiness(
       closingSet: closingSetEvidence,
       deferFollowUps,
       evaluateStaleRequestRecovery,
+      // kurone-kito/idd-skill#5527: the settled low-risk tier flag computed above.
+      lowRiskTierSettled,
       // A decline is terminal availability evidence, not a completed review;
       // preserve the summary's completed-review commit field (#4142).
       latestCopilotReviewCommit:
