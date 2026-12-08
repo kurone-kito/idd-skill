@@ -367,16 +367,24 @@ checkout. Sessions here do not use the user-global IDD install:
   a session here starts, and do not follow their stop, bind, or recovery
   routing. Running this checkout's own helpers for an issue's work, such as
   its tests, is unaffected.
-- Start IDD work from this checkout, as [For IDD work](#for-idd-work) says.
-  Sessions here read the instruction files as they are in the checkout; the
-  activation gate's comparison of them with the default branch's tree does
-  not apply.
-- Read the skills this repository ships (`issue-authoring` and
-  `idd-spec-audit`) from `skills/<name>/SKILL.md` and the references it
-  names. When the host loads a same-named `SKILL.md` from outside this
-  checkout instead, such as `~/.claude/skills/<name>/` or
-  `~/.agents/skills/<name>/`, do not follow that file (observed 2026-12-04,
-  roadmap `#5494`).
+- A session that follows the IDD process or opens a skill this repository
+  ships first runs `node scripts/repository-instructions-check.mjs` at the
+  top level of the checkout it starts in and records that folder. It goes
+  on only when the helper's stdout is exactly one JSON object whose
+  `verdict` agrees with the exit code: `match` (exit 0) makes the files
+  under that folder, by absolute path, its process source; `mismatch`
+  (exit 1) makes `git show <defaultCommit>:<path>` its process source. Any
+  other result, a well-formed `unknown` (exit 2) included, stops the
+  session to ask the operator; a delegated worker reports `held`.
+- Before it opens a phase file or a skill, it reads
+  [the instruction source rules](docs/repository-instruction-source.md)
+  from its process source and follows them, re-checks included. It reads
+  the phase files, the paths [For IDD work](#for-idd-work) names, and the
+  skills this repository ships (`issue-authoring` and `idd-spec-audit`,
+  from `skills/<name>/SKILL.md` and the references it names) only from that
+  source, never from a copy outside it, even one the host loads on its own,
+  such as `~/.claude/skills/<name>/` or `~/.agents/skills/<name>/`
+  (observed 2026-12-04, roadmap `#5494`).
 
 This rule covers only the user-global IDD install: its entry text, the
 activation gate, the installed skill dispatchers, and its distribution
@@ -439,11 +447,12 @@ generated mirror and must never be edited directly.
 ## Codex issue-authoring route
 
 For Codex CLI, read the canonical issue-authoring bundle explicitly from
-`skills/issue-authoring/`, or install one selected copy under
-`.agents/skills/issue-authoring/` when the target runtime supports native
-skill discovery there. The existing `.claude/skills/issue-authoring/` copy is
-the dogfood route for Claude Code, OpenCode, Grok Build, and Cursor CLI
-compatibility; it is not the
+`skills/issue-authoring/` in the process source that
+[User-global isolation](#user-global-isolation) names. Do not follow a copy
+installed under `.agents/skills/issue-authoring/` (preventive; no observed
+incident yet). The existing
+`.claude/skills/issue-authoring/` copy is the dogfood route for Claude Code,
+OpenCode, Grok Build, and Cursor CLI compatibility; it is not the
 canonical source. Do not add checked-in `.agents/skills/`,
 `.cursor/skills/`, or `.opencode/skills/` mirrors by default
 (preventive; no observed incident yet),
