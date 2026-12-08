@@ -110,6 +110,47 @@ COPILOT_PENDING_COVERS_HEAD=$(
            $request_index > $head_index)
       '
 )
+
+# A Copilot request that only the GraphQL list reports (#5536). Read it under
+# the helper's read condition: REST does not name Copilot, and the timeline
+# does not cover HEAD without a Copilot review of it. COPILOT_PENDING keeps
+# its REST-only meaning. A failed or malformed read stops here, as the
+# timeline read does; the helper treats a failed read as not pending.
+COPILOT_PENDING_GRAPHQL_ONLY="false"
+if [ "$COPILOT_PENDING" != "true" ] &&
+  ! { [ "$COPILOT_PENDING_COVERS_HEAD" = "true" ] &&
+    [ "$LAST_COPILOT_COMMIT" != "${PR_HEAD_SHA}" ]; }; then
+  COPILOT_REQUESTS_RAW=$(
+    gh api graphql -f query='
+      query($owner:String!, $repo:String!, $number:Int!) {
+        repository(owner:$owner, name:$repo) {
+          pullRequest(number:$number) {
+            copilotRequests: reviewRequests(first:100) {
+              nodes { requestedReviewer { __typename ... on Bot { login } ... on User { login } } }
+            }
+          }
+        }
+      }' -F owner="{owner}" -F repo="{repo}" -F number={pr-number}
+  ) || {
+    echo "reviewRequests read failed; not trusted" >&2
+    exit 2
+  }
+  printf '%s' "$COPILOT_REQUESTS_RAW" | jq -e '
+    .data.repository.pullRequest.copilotRequests.nodes | type == "array"
+  ' > /dev/null || {
+    echo "reviewRequests read malformed; not trusted" >&2
+    exit 2
+  }
+  COPILOT_PENDING_GRAPHQL_ONLY=$(
+    printf '%s' "$COPILOT_REQUESTS_RAW" | jq -r '
+      .data.repository.pullRequest.copilotRequests.nodes
+      | any((.requestedReviewer.login // "" | ascii_downcase) as $l
+            | $l == "copilot"
+            or $l == "copilot-pull-request-reviewer"
+            or $l == "copilot-pull-request-reviewer[bot]")
+    '
+  ) || exit 2
+fi
 ```
 
 ## AW2

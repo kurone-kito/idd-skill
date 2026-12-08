@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -190,6 +191,9 @@ case "$*" in
   "pr edit "*) exit "\${STUB_PR_EDIT_EXIT:-0}" ;;
   "api graphql"*)
     case "$*" in
+      *copilotRequests:*)
+        if [ "\${STUB_AW1_REQUESTS_FAIL:-0}" = 1 ]; then exit 1; fi
+        answer "$STUB_AW1_REQUESTS" ;;
       *reviewRequests*)
         if [ "$(grep -c reviewRequests "$GH_CALLS")" -le 1 ]; then
           cat "$STUB_PROOF_BEFORE"
@@ -216,7 +220,8 @@ case "$*" in
       late) cat "$STUB_REVIEWS"; exit 1 ;;
     esac
     answer "$STUB_REVIEWS" ;;
-  *"/pulls/"*"/requested_reviewers"*) exit 0 ;;
+  *"/pulls/"*"/requested_reviewers"*)
+    if [ -n "\${STUB_AW1_REST:-}" ]; then answer "$STUB_AW1_REST"; else exit 0; fi ;;
   "api repos/"*"/issues/"*"/timeline"*)
     if [ "\${STUB_TIMELINE_FAIL:-0}" = 1 ]; then exit 1; fi
     cat "$STUB_TIMELINE" ;;
@@ -249,6 +254,9 @@ interface Fixtures {
   restFail?: boolean;
   timeline?: string;
   timelineFail?: boolean;
+  aw1Rest?: unknown;
+  aw1Requests?: unknown;
+  aw1RequestsFail?: boolean;
   prEditExit?: number;
   markerPrefixConfig?: string;
   advisoryBotLogins?: string[];
@@ -317,6 +325,13 @@ function makeSandbox(fixtures: Fixtures): string {
   write('rest-fail.txt', fixtures.restFail ? '1' : '0');
   write('timeline.json', fixtures.timeline ?? '[]');
   write('timeline-fail.txt', fixtures.timelineFail ? '1' : '0');
+  // The REST requested_reviewers answer is written only when a case gives
+  // one, so every other test keeps the empty answer (#5536).
+  if (fixtures.aw1Rest !== undefined) {
+    write('aw1-rest.json', fixtures.aw1Rest);
+  }
+  write('aw1-requests.json', fixtures.aw1Requests ?? copilotRequests([]));
+  write('aw1-requests-fail.txt', fixtures.aw1RequestsFail ? '1' : '0');
   return root;
 }
 
@@ -337,6 +352,13 @@ function emptyNodes(field: 'comments'): unknown {
 
 function emptyThreads(): unknown {
   return threadsResponse([]);
+}
+
+/** The AW1 GraphQL answer for the aliased `copilotRequests` list (#5536). */
+function copilotRequests(nodes: unknown): unknown {
+  return {
+    data: { repository: { pullRequest: { copilotRequests: { nodes } } } },
+  };
 }
 
 /**
@@ -413,6 +435,14 @@ function runScript(
         STUB_TIMELINE: join(root, 'timeline.json'),
         STUB_TIMELINE_FAIL: readFileSync(
           join(root, 'timeline-fail.txt'),
+          'utf8',
+        ).trim(),
+        ...(existsSync(join(root, 'aw1-rest.json'))
+          ? { STUB_AW1_REST: join(root, 'aw1-rest.json') }
+          : {}),
+        STUB_AW1_REQUESTS: join(root, 'aw1-requests.json'),
+        STUB_AW1_REQUESTS_FAIL: readFileSync(
+          join(root, 'aw1-requests-fail.txt'),
           'utf8',
         ).trim(),
         REG_LOG: registration,
@@ -1347,12 +1377,17 @@ function runAw1(fixtures: Fixtures): {
   status: number;
   stderr: string;
   covers: string;
+  pending: string;
+  graphqlOnly: string;
+  ghCalls: string[];
 } {
   const root = makeSandbox(fixtures);
-  const block = substitutePlaceholders(fencedBlock('## AW1'));
+  const block = inlineGraphqlVariables(
+    substitutePlaceholders(fencedBlock('## AW1')),
+  );
   const result = runScript(
     root,
-    `${block}\nprintf "COVERS=%s\\n" "$COPILOT_PENDING_COVERS_HEAD"`,
+    `${block}\nprintf "COVERS=%s\\nPENDING=%s\\nGRAPHQL_ONLY=%s\\n" "$COPILOT_PENDING_COVERS_HEAD" "$COPILOT_PENDING" "$COPILOT_PENDING_GRAPHQL_ONLY"`,
     {},
   );
   rmSync(root, { recursive: true, force: true });
@@ -1360,6 +1395,9 @@ function runAw1(fixtures: Fixtures): {
     status: result.status,
     stderr: result.stderr,
     covers: /COVERS=(\S*)/.exec(result.stdout)?.[1] ?? '',
+    pending: /PENDING=(\S*)/.exec(result.stdout)?.[1] ?? '',
+    graphqlOnly: /GRAPHQL_ONLY=(\S*)/.exec(result.stdout)?.[1] ?? '',
+    ghCalls: result.ghCalls,
   };
 }
 
@@ -1397,6 +1435,236 @@ test('AW1 reads a multi-page timeline and finds the request after HEAD (#3860)',
   assert.equal(run.status, 0, run.stderr);
   assert.equal(run.covers, 'true');
 });
+
+// AW1: the GraphQL-only request flag (#5536). REST answers go through
+// STUB_AW1_REST as a `users` list, so the real --jq filter runs.
+const REST_NO_COPILOT = { users: [] };
+const REST_NAMES_COPILOT = {
+  users: [{ login: `${BOT_LOGIN}[bot]` }],
+};
+const GRAPHQL_NAMES_COPILOT = copilotRequests([
+  { requestedReviewer: { __typename: 'Bot', login: BOT_LOGIN } },
+]);
+const REVIEW_ON_OTHER_COMMIT = [
+  {
+    user: { login: `${BOT_LOGIN}[bot]` },
+    submitted_at: '2026-10-08T09:00:00Z',
+    commit_id: '2'.repeat(40),
+    id: 901,
+  },
+];
+const readsCopilotRequests = (ghCalls: string[]): boolean =>
+  ghCalls.some((line) => line.includes('copilotRequests:'));
+
+test('AW1 flags a request that only GraphQL reports (#5536)', {
+  skip: SKIP_REASON ?? false,
+}, () => {
+  const run = runAw1({
+    aw1Rest: REST_NO_COPILOT,
+    aw1Requests: GRAPHQL_NAMES_COPILOT,
+    reviews: [],
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.covers, 'false');
+  assert.equal(run.pending, 'false');
+  assert.equal(run.graphqlOnly, 'true');
+  assert.equal(readsCopilotRequests(run.ghCalls), true);
+});
+
+test('AW1 reads the GraphQL flag as false when the list is empty (#5536)', {
+  skip: SKIP_REASON ?? false,
+}, () => {
+  const run = runAw1({
+    aw1Rest: REST_NO_COPILOT,
+    aw1Requests: copilotRequests([]),
+    reviews: [],
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.pending, 'false');
+  assert.equal(run.graphqlOnly, 'false');
+  assert.equal(readsCopilotRequests(run.ghCalls), true);
+});
+
+test('AW1 makes no GraphQL read when REST already names Copilot (#5536)', {
+  skip: SKIP_REASON ?? false,
+}, () => {
+  const run = runAw1({
+    aw1Rest: REST_NAMES_COPILOT,
+    aw1Requests: GRAPHQL_NAMES_COPILOT,
+    reviews: [],
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.pending, 'true');
+  assert.equal(run.graphqlOnly, 'false');
+  assert.equal(readsCopilotRequests(run.ghCalls), false);
+});
+
+test('AW1 makes no GraphQL read when the timeline covers HEAD without a review of it (#5536)', {
+  skip: SKIP_REASON ?? false,
+}, () => {
+  const run = runAw1({
+    aw1Rest: REST_NO_COPILOT,
+    aw1Requests: GRAPHQL_NAMES_COPILOT,
+    reviews: REVIEW_ON_OTHER_COMMIT,
+    timeline: `${TIMELINE_HEAD}\n${TIMELINE_REQUEST}`,
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.covers, 'true');
+  assert.equal(run.graphqlOnly, 'false');
+  assert.equal(readsCopilotRequests(run.ghCalls), false);
+});
+
+test('AW1 still reads the GraphQL list when the timeline covers HEAD but Copilot reviewed HEAD (#5536)', {
+  skip: SKIP_REASON ?? false,
+}, () => {
+  // The exception needs LAST_COPILOT_COMMIT to differ from PR_HEAD_SHA; the
+  // default reviews fixture puts the latest Copilot review on HEAD.
+  const run = runAw1({
+    aw1Rest: REST_NO_COPILOT,
+    aw1Requests: GRAPHQL_NAMES_COPILOT,
+    timeline: `${TIMELINE_HEAD}\n${TIMELINE_REQUEST}`,
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.covers, 'true');
+  assert.equal(run.graphqlOnly, 'true');
+  assert.equal(readsCopilotRequests(run.ghCalls), true);
+});
+
+test('AW1 does not flag a GraphQL reviewer that is not a Copilot login (#5536)', {
+  skip: SKIP_REASON ?? false,
+}, () => {
+  const run = runAw1({
+    aw1Rest: REST_NO_COPILOT,
+    aw1Requests: copilotRequests([
+      { requestedReviewer: { __typename: 'User', login: 'octocat' } },
+    ]),
+    reviews: [],
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.graphqlOnly, 'false');
+  assert.equal(readsCopilotRequests(run.ghCalls), true);
+});
+
+test('AW1 compares the GraphQL login case-insensitively (#5536)', {
+  skip: SKIP_REASON ?? false,
+}, () => {
+  const run = runAw1({
+    aw1Rest: REST_NO_COPILOT,
+    aw1Requests: copilotRequests([
+      { requestedReviewer: { __typename: 'Bot', login: 'Copilot' } },
+    ]),
+    reviews: [],
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.graphqlOnly, 'true');
+});
+
+test('AW1 reads a GraphQL list with a team node and a null reviewer without failing (#5536)', {
+  skip: SKIP_REASON ?? false,
+}, () => {
+  const run = runAw1({
+    aw1Rest: REST_NO_COPILOT,
+    aw1Requests: copilotRequests([
+      { requestedReviewer: { __typename: 'Team' } },
+      { requestedReviewer: null },
+    ]),
+    reviews: [],
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.graphqlOnly, 'false');
+  assert.equal(readsCopilotRequests(run.ghCalls), true);
+});
+
+test('AW1 stops when the GraphQL reviewRequests read fails (#5536)', {
+  skip: SKIP_REASON ?? false,
+}, () => {
+  const run = runAw1({
+    aw1Rest: REST_NO_COPILOT,
+    aw1RequestsFail: true,
+    reviews: [],
+  });
+  assert.equal(run.status, 2, run.stderr);
+  assert.match(run.stderr, /reviewRequests read failed; not trusted/);
+});
+
+test('AW1 stops when the GraphQL reviewRequests nodes are not a list (#5536)', {
+  skip: SKIP_REASON ?? false,
+}, () => {
+  for (const nodes of [null, 'not a list', {}]) {
+    const run = runAw1({
+      aw1Rest: REST_NO_COPILOT,
+      aw1Requests: copilotRequests(nodes),
+      reviews: [],
+    });
+    assert.equal(run.status, 2, run.stderr);
+    assert.match(run.stderr, /reviewRequests read malformed; not trusted/);
+  }
+});
+
+// Pins for the GraphQL-only text in the template and its live copy (#5536).
+// Each text is compared with its whitespace collapsed, as the dprint line
+// wrapping of a paragraph or list item is not part of the contract.
+const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const readCollapsed = (path: string): string =>
+  readFileSync(join(REPO_ROOT, path), 'utf8').replace(/\s+/g, ' ');
+const occurrences = (text: string, needle: string): number =>
+  text.split(needle).length - 1;
+
+const ADVISORY_WAIT_COPIES = [
+  'idd-template/.github/instructions/idd-advisory-wait.instructions.md',
+  '.github/instructions/idd-advisory-wait.instructions.md',
+] as const;
+const PRE_MERGE_COPIES = [
+  'idd-template/.github/instructions/idd-pre-merge.instructions.md',
+  '.github/instructions/idd-pre-merge.instructions.md',
+] as const;
+const SHELL_FALLBACK_COPIES = [
+  'idd-template/docs/idd-advisory-wait-shell-fallback.md',
+  'docs/idd-advisory-wait-shell-fallback.md',
+] as const;
+
+const GRAPHQL_ONLY_AW3_ROW =
+  '| `!= PR_HEAD_SHA` | `"false"` | marker exists | GraphQL-only | any | `WAIT` |';
+const SETTLED_AW3_ROW =
+  '| `!= PR_HEAD_SHA` | `"false"` | marker exists | any | >= `SETTLED_WINDOW_MINUTES` min | `SATISFIED` |';
+const GRAPHQL_ONLY_TERMINAL_SENTENCE =
+  'On the advisory-wait route, a GraphQL-only `WAIT` posts no marker; a waiver does not clear it.';
+const SETTLED_WAIT_BULLET =
+  '- **WAIT** (`COPILOT_PENDING` is `"false"`, elapsed < `SETTLED_WINDOW_MINUTES` min)';
+const GRAPHQL_ONLY_WAIT_BULLET =
+  '- **WAIT** (`COPILOT_PENDING_GRAPHQL_ONLY` is `"true"`, elapsed >= `SETTLED_WINDOW_MINUTES` min) → poll every `POLL_INTERVAL_MINUTES` min (same polling rules), then **go back to the first condition in F2**.';
+
+for (const path of ADVISORY_WAIT_COPIES) {
+  test(`${path}: the GraphQL-only AW3 row and terminal sentence appear once, the row before the settled row (#5536)`, () => {
+    const doc = readCollapsed(path);
+    assert.equal(occurrences(doc, GRAPHQL_ONLY_AW3_ROW), 1);
+    assert.equal(occurrences(doc, SETTLED_AW3_ROW), 1);
+    assert.ok(
+      doc.indexOf(GRAPHQL_ONLY_AW3_ROW) < doc.indexOf(SETTLED_AW3_ROW),
+      'the GraphQL-only row must come before the settled-window row',
+    );
+    assert.equal(occurrences(doc, GRAPHQL_ONLY_TERMINAL_SENTENCE), 1);
+  });
+}
+
+for (const path of PRE_MERGE_COPIES) {
+  test(`${path}: the F2 GraphQL-only WAIT bullet appears once, after the settled WAIT bullet (#5536)`, () => {
+    const doc = readCollapsed(path);
+    assert.equal(occurrences(doc, GRAPHQL_ONLY_WAIT_BULLET), 1);
+    assert.equal(occurrences(doc, SETTLED_WAIT_BULLET), 1);
+    assert.ok(
+      doc.indexOf(GRAPHQL_ONLY_WAIT_BULLET) > doc.indexOf(SETTLED_WAIT_BULLET),
+      'the GraphQL-only bullet must follow the settled-window bullet',
+    );
+  });
+}
+
+for (const path of SHELL_FALLBACK_COPIES) {
+  test(`${path}: the aliased copilotRequests read appears once (#5536)`, () => {
+    const doc = readFileSync(join(REPO_ROOT, path), 'utf8');
+    assert.equal(occurrences(doc, 'copilotRequests:'), 1);
+  });
+}
 
 test('AW3-S stops when the removal snapshot is truncated (#3860)', {
   skip: SKIP_REASON ?? false,
