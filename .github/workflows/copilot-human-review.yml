@@ -1,5 +1,10 @@
 name: Copilot review request (human pull requests)
 on:
+  pull_request:
+    types:
+      - opened
+      - ready_for_review
+      - synchronize
   workflow_dispatch:
     inputs:
       pr_number:

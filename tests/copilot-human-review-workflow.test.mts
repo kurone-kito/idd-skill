@@ -341,12 +341,22 @@ const DECIDE_BODY = step('decide').run as string;
 
 // --- Structural ---------------------------------------------------------------
 
-test('the trigger is workflow_dispatch only: no pull_request or pull_request_target key', () => {
+test('the on block is exactly pull_request (opened, ready_for_review, synchronize) plus workflow_dispatch', () => {
   const workflow = parseWorkflow();
   const on = workflow.on as WorkflowYamlMapping;
-  assert.deepEqual(Object.keys(on), ['workflow_dispatch']);
+  assert.deepEqual(Object.keys(on).sort(), [
+    'pull_request',
+    'workflow_dispatch',
+  ]);
+  assert.deepEqual((on.pull_request as WorkflowYamlMapping).types, [
+    'opened',
+    'ready_for_review',
+    'synchronize',
+  ]);
+  assert.deepEqual(Object.keys(on.workflow_dispatch as WorkflowYamlMapping), [
+    'inputs',
+  ]);
   assert.ok(!WORKFLOW_TEXT.includes('pull_request_target'));
-  assert.ok(!/^\s*pull_request:/mu.test(WORKFLOW_TEXT));
 });
 
 test('the top-level permissions are empty and the job grants exactly issues read and pull-requests write', () => {

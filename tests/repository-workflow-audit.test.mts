@@ -5382,8 +5382,10 @@ test('a missing advisory-convergence copy is an inspection failure for each rule
       ],
     );
     // The required-check rule reads the copy directly, so it reports the
-    // missing input itself. The concurrency rule lists the directory instead,
-    // so the absent copy shows up as a shortfall of pull_request workflows.
+    // missing input itself. The concurrency rule lists the directory instead.
+    // With the human-review workflow's pull_request trigger (#5534) the
+    // directory holds six pull_request workflows, so dropping this copy leaves
+    // five, which still meets the minimum: RWA002 reports no shortfall.
     assert.ok(
       violations.some(
         (violation) =>
@@ -5394,7 +5396,7 @@ test('a missing advisory-convergence copy is an inspection failure for each rule
       'RWA001 must report the missing copy',
     );
     assert.ok(
-      violations.some(
+      !violations.some(
         (violation) =>
           violation.ruleId === 'RWA002' &&
           violation.path === '.github/workflows' &&
@@ -5402,7 +5404,7 @@ test('a missing advisory-convergence copy is an inspection failure for each rule
             'expected >= 5 pull_request-triggered workflows',
           ),
       ),
-      'RWA002 must report the inventory shortfall',
+      'RWA002 must not report a shortfall while five remain',
     );
   });
 });
