@@ -413,6 +413,59 @@ test('chezmoi section keeps the receipt installer-owned', () => {
   }
 });
 
+test('activation gate section shows how to create the launchers the entry names', () => {
+  const section = installGuideSection('Activation gate and context cost');
+  // The two user-local launchers that idd-template/user-global/entry.md
+  // names, and the installer's hands-off statement (issue #5582).
+  const launchers = [
+    'two user-local launchers, `~/.local/bin/idd-activation` and `%USERPROFILE%\\.local\\bin\\idd-activation.cmd`',
+    'neither creates nor removes these launchers',
+    '### Create the activation launchers',
+  ];
+  // Both blocks name node and the package's own entry file by absolute path,
+  // never a global-bin shim, and write both paths into the launcher line, plus
+  // strings unique to each creation step: the POSIX block and the PowerShell
+  // block, which reads node and npm output as UTF-8.
+  const steps = [
+    `node_bin="$(node -p 'process.execPath')"`,
+    'entry="$(npm root -g)/@kurone-kito/idd-skill/bin/idd-activation.mjs"',
+    `printf "exec '%s' '%s' \\"\\$@\\"\\n" "$node_bin" "$entry"`,
+    "$nodeBin = & node -p 'process.execPath'",
+    "'@kurone-kito\\idd-skill\\bin\\idd-activation.mjs'",
+    `$line = '@"{0}" "{1}" %*' -f $paths[0], $paths[1]`,
+    '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)',
+    'set -euC',
+    'chmod 755 "$launcher"',
+    'Get-Command npm -CommandType Application',
+    '-Encoding ascii',
+  ];
+  // The existing-file rule and the re-creation rule.
+  const rules = [
+    'It keeps it when its `--help` prints the usage line',
+    'renames it aside to a name that does not exist yet',
+    'never deletes it',
+    'is itself a link, the step stops',
+    'idd-activation.mjs [--cwd <path>] [--session-id <id>]',
+    'Run the step again after `node` or the package CLI moves',
+    'after a Node.js upgrade',
+    'a host may provide them another way',
+    'A launcher whose target is missing makes activation fail',
+  ];
+  for (const text of [...launchers, ...steps, ...rules]) {
+    assert.ok(section.includes(text), text);
+  }
+  assert.ok(
+    !section.includes('host setup'),
+    'the section still defers to a host setup it never describes',
+  );
+  // A `#!` inside double quotes triggers history expansion when the POSIX
+  // block is pasted into interactive bash or zsh.
+  assert.ok(
+    !section.includes('"#!'),
+    'a double-quoted #! breaks the POSIX block in interactive bash and zsh',
+  );
+});
+
 test('four route fixtures match their expected reports and validate', () => {
   const manifest = readJson<DistributionManifest>(
     'fixtures/schemas/distribution-manifest.valid.json',

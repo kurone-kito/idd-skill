@@ -862,12 +862,14 @@ from the repository directory. On POSIX and PowerShell, run
 `idd-activation --session-id <id>` from the repository directory. If it is
 absent from `PATH`, use `~/.local/bin/idd-activation --session-id <id>` on
 POSIX, or `& "$HOME\.local\bin\idd-activation.cmd" --session-id <id>` in
-PowerShell. Those
-executables are deployed by the host setup; `--install-user-global` installs
-the payload and does not copy CLI helpers or write to `~/.local/bin`. The
-onboarding output prints separate `npm install -g` and `pnpm add -g` commands
-for installing the package CLI from its commit archive, with `<commit>` as the
-reviewed checkout's full commit:
+PowerShell. These paths name two user-local launchers,
+`~/.local/bin/idd-activation` and `%USERPROFILE%\.local\bin\idd-activation.cmd`;
+PowerShell's `$HOME` is `%USERPROFILE%` by default. `--install-user-global`
+installs the payload and neither creates nor removes these launchers;
+[Create the activation launchers](#create-the-activation-launchers) below shows
+how to create them. The onboarding output prints separate `npm install -g` and
+`pnpm add -g` commands for installing the package CLI from its commit archive,
+with `<commit>` as the reviewed checkout's full commit:
 
 ```text
 npm install -g https://codeload.github.com/kurone-kito/idd-skill/tar.gz/<commit>
@@ -897,6 +899,181 @@ inactive when it is unavailable. They report `payload-root-unresolved` (no
 qualified data root) or `payload-not-installed` (the core instruction file is
 missing from the payload, is not a regular file, or cannot be checked). The
 `repository-instruction-files` rule does not check the payload.
+
+### Create the activation launchers
+
+A launcher runs the package CLI that the `npm install -g` or `pnpm add -g`
+command above installed. It names `node` and the CLI's entry file by absolute
+path, resolved once when the launcher is created. The entry file is the
+package's own `bin/idd-activation.mjs`. A launcher never runs a bare
+`idd-activation` or `node` name. That way it cannot call itself through `PATH`
+and still works when a version manager's bin directory is off `PATH` (both
+preventive; no observed incident yet), and the current-directory lookup of
+Command Prompt cannot supply its target (issue `#5227`). Do not point a launcher
+at a file in the package manager's global bin directory. Those files are shims,
+and pnpm on every platform and npm on Windows generate shims that run a bare
+`node` (preventive; no observed incident yet).
+
+The steps below use the npm form, where the entry file is
+`@kurone-kito/idd-skill/bin/idd-activation.mjs` under the directory that
+`npm root -g` prints. pnpm installs each global package in its own directory.
+With pnpm, point the launcher at the same `bin/idd-activation.mjs` inside pnpm's
+global install; this guide gives no pnpm path.
+
+Each step checks the launcher path before it writes anything. A launcher can
+already be there: on the maintainer's host, a host-provided wrapper was at
+`~/.local/bin/idd-activation` (observed 2026-12-08 while authoring issue
+`#5582`).
+
+- When a file or link is already at the launcher path, the step does not
+  overwrite it. It keeps it when its `--help` prints the usage line
+  `idd-activation.mjs [--cwd <path>] [--session-id <id>]`. That includes a
+  package manager's own link or shim at that path and a host launcher that runs
+  another build of the package; the gate version is then the host's choice. A
+  build whose usage line lacks `--session-id` cannot run the entry's command, so
+  it is not kept (preventive; no observed incident yet).
+- Otherwise the step renames it aside to a name that does not exist yet, and
+  never deletes it. This follows operator decision Q3 of issue `#5552` ("Move
+  aside by renaming, never delete").
+- A kept link or shim that a package manager made finds `node` through `PATH`.
+  npm's link on POSIX starts the entry file through its `#!/usr/bin/env node`
+  line, and a pnpm shim, or an npm shim on Windows, runs a bare `node`, which
+  Command Prompt looks up in the current directory first (issue `#5227`). Such
+  a link or shim is at the launcher path only when that package manager's global
+  bin directory is the launcher directory. To replace it, reinstall the package
+  CLI with that global bin directory moved elsewhere, rename the old link or
+  shim aside, and run the step again. Renaming it aside without moving the bin
+  directory does not last, because npm puts its link back on each reinstall
+  (reproduced 2026-12-08 in the review of issue `#5582`).
+- The step does not write through a link at the launcher directory or the
+  launcher path (preventive; no observed incident yet). When `~/.local/bin` or
+  `%USERPROFILE%\.local\bin` is itself a link, the step stops and says so
+  instead of writing into the link's target. It creates that directory only
+  when it is missing. It does not check the directories above it, such as
+  `~/.local`.
+
+On POSIX, paste this into `sh`, `bash`, or `zsh`. It runs in a subshell, so a
+stop does not close the shell:
+
+```sh
+(
+  set -euC
+  usage='idd-activation.mjs [--cwd <path>] [--session-id <id>]'
+  dir="$HOME/.local/bin"
+  launcher="$dir/idd-activation"
+  node_bin="$(node -p 'process.execPath')"
+  entry="$(npm root -g)/@kurone-kito/idd-skill/bin/idd-activation.mjs"
+  if [ ! -f "$entry" ]; then
+    echo "stop: no package CLI at $entry" >&2; exit 1
+  fi
+  nl='
+'
+  case "$node_bin$entry" in
+    *"'"* | *"$nl"*)
+      echo "stop: a path contains a quote or a newline" >&2; exit 1 ;;
+  esac
+  if [ -L "$dir" ]; then
+    echo "stop: $dir is a link; not writing into its target" >&2; exit 1
+  fi
+  [ -d "$dir" ] || mkdir -p "$dir"
+  if [ -e "$launcher" ] || [ -L "$launcher" ]; then
+    if "$launcher" --help 2>/dev/null | grep -Fq "$usage"; then
+      echo "kept: $launcher"; exit 0
+    fi
+    aside="$launcher.aside-$(date +%Y%m%d%H%M%S)"
+    if [ -e "$aside" ] || [ -L "$aside" ]; then
+      echo "stop: $aside already exists" >&2; exit 1
+    fi
+    mv "$launcher" "$aside"
+    echo "moved aside: $aside"
+  fi
+  {
+    echo '#!/bin/sh'
+    printf "exec '%s' '%s' \"\$@\"\n" "$node_bin" "$entry"
+  } > "$launcher"
+  chmod 755 "$launcher"
+  if "$launcher" --help | grep -Fq "$usage"; then
+    echo "created: $launcher"
+  else
+    echo "stop: $launcher does not print the usage line" >&2; exit 1
+  fi
+)
+```
+
+On Windows, paste this into PowerShell. It writes the file that both the
+Command Prompt and the PowerShell forms of the entry run. PowerShell decodes
+what `node` and `npm` print with the console's code page, which garbles a path
+outside ASCII unless that code page is UTF-8, so the step switches the console
+to UTF-8 while it reads them and then restores it (reproduced 2026-12-08 with
+code pages 932 and 437 in the review of issue `#5582`). The part of a path
+under `%USERPROFILE%` is written as `%USERPROFILE%`, so a user name outside
+ASCII still works. Any other character outside ASCII, a `%`, or a `"` stops the
+step, because a `.cmd` line cannot carry it safely (preventive; no observed
+incident yet):
+
+```powershell
+& {
+  $usage = 'idd-activation.mjs [--cwd <path>] [--session-id <id>]'
+  $dir = Join-Path $env:USERPROFILE '.local\bin'
+  $launcher = Join-Path $dir 'idd-activation.cmd'
+  $npm = (Get-Command npm -CommandType Application -ErrorAction Stop)[0].Source
+  $consoleEncoding = [Console]::OutputEncoding
+  try {
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+    $nodeBin = & node -p 'process.execPath'
+    $root = & $npm root -g
+  } finally { [Console]::OutputEncoding = $consoleEncoding }
+  if (-not $nodeBin -or -not $root) {
+    Write-Error 'stop: node or npm printed no path'; return
+  }
+  $entry = Join-Path $root '@kurone-kito\idd-skill\bin\idd-activation.mjs'
+  if (-not (Test-Path -LiteralPath $entry -PathType Leaf)) {
+    Write-Error "stop: no package CLI at $entry"; return
+  }
+  if ("$nodeBin$entry" -match '[%"]') {
+    Write-Error 'stop: a path contains % or "'; return
+  }
+  $profileDir = $env:USERPROFILE.TrimEnd('\') + '\'
+  $paths = foreach ($path in $nodeBin, $entry) {
+    if ($path.StartsWith($profileDir, [StringComparison]::OrdinalIgnoreCase)) {
+      '%USERPROFILE%\' + $path.Substring($profileDir.Length)
+    } else { $path }
+  }
+  if ("$paths" -match '[^ -~]') {
+    Write-Error 'stop: a path outside %USERPROFILE% is not ASCII'; return
+  }
+  $dirItem = Get-Item -LiteralPath $dir -Force -ErrorAction SilentlyContinue
+  if ($dirItem -and ($dirItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    Write-Error "stop: $dir is a link; not writing into its target"; return
+  }
+  if (-not $dirItem) { New-Item -ItemType Directory -Path $dir -ErrorAction Stop | Out-Null }
+  if (Get-ChildItem -LiteralPath $dir -Force -Filter 'idd-activation.cmd') {
+    try { $help = & $launcher --help 2>&1 | Out-String } catch { $help = '' }
+    if ($help.Contains($usage)) { "kept: $launcher"; return }
+    $aside = "$launcher.aside-$(Get-Date -Format 'yyyyMMddHHmmss')"
+    if (Get-ChildItem -LiteralPath $dir -Force -Filter (Split-Path -Leaf $aside)) {
+      Write-Error "stop: $aside already exists"; return
+    }
+    Move-Item -LiteralPath $launcher -Destination $aside -ErrorAction Stop
+    "moved aside: $aside"
+  }
+  $line = '@"{0}" "{1}" %*' -f $paths[0], $paths[1]
+  Set-Content -LiteralPath $launcher -Encoding ascii -Value $line -ErrorAction Stop
+  $out = & $launcher --help | Out-String
+  if ($out.Contains($usage)) { "created: $launcher" }
+  else { Write-Error "stop: $launcher does not print the usage line" }
+}
+```
+
+`--install-user-global` does not track these launchers, and a host may provide
+them another way, as long as the file at that path runs the package CLI. Run the
+step again after `node` or the package CLI moves: after a Node.js upgrade, after
+a Node.js version change under a version manager, which also moves npm's global
+prefix, or after the package CLI is reinstalled to another place or with another
+package manager. A launcher whose target is missing makes activation fail, so
+the entry's stop rule applies (preventive; no observed incident yet). The step
+keeps a launcher that still prints the usage line, even one that runs an older
+install; rename it aside first to point it at the new install.
 
 ## Distribution selection
 
