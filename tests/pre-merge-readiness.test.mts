@@ -18,7 +18,10 @@ import {
   resolveAdvisorySecondaryQuietWindowMinutes,
   SELF_REFERENTIAL_BOOTSTRAP_AUTO_REASON,
 } from '../src/scripts/advisory-wait-policy.mts';
-import { evaluateStaleRequestRecoveryAction } from '../src/scripts/advisory-wait-state.mts';
+import {
+  evaluateStaleRequestRecoveryAction,
+  readAdvisoryWaitState,
+} from '../src/scripts/advisory-wait-state.mts';
 import { EFFORT_CANDIDATE_FILE_LIMITS } from '../src/scripts/audit-authored-issue.mts';
 import { isGeneratedMirrorOf } from '../src/scripts/consistency-helpers.mts';
 import {
@@ -30,6 +33,7 @@ import {
   type MergeExecuteDeps,
   runMergeExecute,
 } from '../src/scripts/idd-merge-execute.mts';
+import type { ChangedFilesRecord } from '../src/scripts/low-risk-tier-files.mts';
 import {
   renderClaimedByMarker,
   renderExternalCheckWaiverComment,
@@ -25294,4 +25298,658 @@ test('pre-merge readiness schema accepts every provisionalRead shape', () => {
   ]) {
     assert.notDeepEqual(validate(withRead(rejected), readinessSchema), []);
   }
+});
+
+// --- kurone-kito/idd-skill#5527: the report takes the low-risk tier flag -----
+//
+// These cases run the real collector against the fake provider with an
+// injected counting changed-file reader, so no `gh` call is made. A case that
+// compares outcomes runs the same fixture through `readAdvisoryWaitState` with
+// the same reader, the same `now`, and the same trusted marker logins. A parity
+// fixture holds the same rows under the REST `reviews` key (the CLI's read) and
+// the GraphQL `reviewsWithHeadCommitDate` key (the report's read), because the
+// fake port feeds the two reads from separate fields. The port's `changedFiles`,
+// `renamedFromPaths`, and head SHA match the injected record, so the second
+// read of the flag agrees with the first and the parity checks are not vacuous.
+
+const TIER_PR = 1;
+const TIER_ISSUE = 7;
+const TIER_HEAD = 'a'.repeat(40);
+const TIER_OTHER_HEAD = 'b'.repeat(40);
+const TIER_NOW = '2026-12-08T12:00:00Z';
+const TIER_NOW_MS = Date.parse(TIER_NOW);
+const TIER_CLAIM_ID = '2f7b8c1e-5a3d-4e6f-9b0a-1c2d3e4f5a6b';
+const TIER_AGENT_ID = 'claude-tier5527';
+const TIER_COPILOT_LOGIN = 'copilot-pull-request-reviewer';
+const TIER_ERROR_BODY =
+  'Copilot encountered an error and was unable to review this pull request. You can try again by re-requesting a review.';
+const TIER_DECLINE_BODY =
+  "Copilot wasn't able to review any files in this pull request. Check if the **files changed** in this pull request are included in [default exclusions](https://docs.github.com/en/copilot/reference/review-excluded-files).";
+const TIER_DOCS_RECORD: ChangedFilesRecord = {
+  number: TIER_PR,
+  state: 'complete',
+  paths: ['docs/guide.md'],
+  previousPaths: [],
+};
+
+type TierReviewsRead = ReturnType<
+  ProviderPort['getChangeRequestReviewsWithHeadCommitDate']
+>;
+
+/** A reader stub that records each call and returns `record`. */
+function tierReader(record: ChangedFilesRecord | null) {
+  const calls: [string, string, number][] = [];
+  const reader = (owner: string, repo: string, prNumber: number) => {
+    calls.push([owner, repo, prNumber]);
+    return record;
+  };
+  return { calls, reader };
+}
+
+function tierGraphqlReview(commitId: string, body: string) {
+  return {
+    id: `review-${commitId.slice(0, 7)}`,
+    authorLogin: TIER_COPILOT_LOGIN,
+    authorTypename: 'Bot',
+    submittedAt: '2026-12-08T10:30:00Z',
+    commitId,
+    commentCount: 0,
+    body,
+    replyOnly: false,
+    state: 'COMMENTED',
+  };
+}
+
+/** A same-head request marker (`advisory-wait:`), `ageMinutes` old at `TIER_NOW`. */
+function tierMarker(ageMinutes: number): ProviderComment {
+  const at = new Date(TIER_NOW_MS - ageMinutes * 60_000)
+    .toISOString()
+    .replace('.000Z', 'Z');
+  return {
+    id: 501,
+    body: `advisory-wait: ${TIER_AGENT_ID} ${TIER_HEAD} ${at}`,
+    createdAt: at,
+    updatedAt: at,
+    authorLogin: HINT_VIEWER,
+    lastEditedAt: null,
+  };
+}
+
+interface TierFixtureOptions {
+  /** Age of the same-head request marker, or `null` for none. */
+  markerAgeMinutes?: number | null;
+  /** Primary-bot review rows, written under both review keys. */
+  reviews?: { commitId: string; body: string }[];
+  /** The REST requested reviewers. */
+  restRequested?: string[];
+  /** The GraphQL `reviewRequests` list; `null` leaves the read at `null`. */
+  graphqlRequested?: string[] | null;
+  /** The port's independent changed-file lists (and its head SHA). */
+  changedFiles?: string[];
+  renamedFromPaths?: string[];
+  headSha?: string;
+}
+
+function tierFixture(options: TierFixtureOptions = {}): FakeProviderFixture {
+  const reviews = options.reviews ?? [];
+  const graphqlRequested =
+    options.graphqlRequested === undefined ? [] : options.graphqlRequested;
+  return {
+    viewerLogin: HINT_VIEWER,
+    changeRequestReadinessSnapshots: {
+      [TIER_PR]: {
+        headSha: TIER_HEAD,
+        baseRefName: 'main',
+        url: 'https://github.com/o/r/pull/1',
+        authorLogin: 'author-user',
+        reviewDecision: null,
+        statusCheckRollup: [],
+        mergeable: 'MERGEABLE',
+        mergeStateStatus: 'CLEAN',
+        closingIssuesReferences: [{ number: TIER_ISSUE }],
+      },
+    },
+    changeRequestHeadShas: { [TIER_PR]: options.headSha ?? TIER_HEAD },
+    comments: {
+      [TIER_PR]:
+        options.markerAgeMinutes === undefined ||
+        options.markerAgeMinutes === null
+          ? []
+          : [tierMarker(options.markerAgeMinutes)],
+    },
+    branchRules: { 'o/r/main': [] },
+    branchProtection: { 'o/r/main': {} },
+    reviewThreadsWithComments: { [TIER_PR]: [] },
+    reviews: {
+      [TIER_PR]: reviews.map((review) => ({
+        state: 'COMMENTED',
+        user: { login: `${TIER_COPILOT_LOGIN}[bot]`, type: 'Bot' },
+        submitted_at: '2026-12-08T10:30:00Z',
+        commit_id: review.commitId,
+        body: review.body,
+      })),
+    },
+    reviewsWithHeadCommitDate: {
+      [TIER_PR]: {
+        reviews: reviews.map((review) =>
+          tierGraphqlReview(review.commitId, review.body),
+        ),
+        headCommittedAt: '2026-12-08T10:00:00Z',
+      },
+    },
+    requestedReviewerLogins: { [TIER_PR]: options.restRequested ?? [] },
+    ...(graphqlRequested === null
+      ? {}
+      : { requestedReviewerLoginsGraphql: { [TIER_PR]: graphqlRequested } }),
+    changedFiles: { [TIER_PR]: options.changedFiles ?? ['docs/guide.md'] },
+    renamedFromPaths: { [TIER_PR]: options.renamedFromPaths ?? [] },
+    repositoryDefaultBranch: 'main',
+  };
+}
+
+/** Counts of the reads this child adds or reuses, by port method. */
+interface TierReadCounts {
+  graphqlRequested: number;
+  reviewsWithHeadCommitDate: number;
+  changedFiles: number;
+  renamedFromPaths: number;
+  headSha: number;
+}
+
+function tierCountedPort(port: ProviderPort): {
+  port: ProviderPort;
+  counts: TierReadCounts;
+} {
+  const counts: TierReadCounts = {
+    graphqlRequested: 0,
+    reviewsWithHeadCommitDate: 0,
+    changedFiles: 0,
+    renamedFromPaths: 0,
+    headSha: 0,
+  };
+  return {
+    counts,
+    port: {
+      ...port,
+      getChangeRequestRequestedReviewerLoginsGraphql(number) {
+        counts.graphqlRequested += 1;
+        return port.getChangeRequestRequestedReviewerLoginsGraphql(number);
+      },
+      getChangeRequestReviewsWithHeadCommitDate(number) {
+        counts.reviewsWithHeadCommitDate += 1;
+        return port.getChangeRequestReviewsWithHeadCommitDate(number);
+      },
+      listChangeRequestChangedFiles(number) {
+        counts.changedFiles += 1;
+        return port.listChangeRequestChangedFiles(number);
+      },
+      listChangeRequestRenamedFromPaths(number) {
+        counts.renamedFromPaths += 1;
+        return port.listChangeRequestRenamedFromPaths(number);
+      },
+      getChangeRequestHeadSha(number) {
+        counts.headSha += 1;
+        return port.getChangeRequestHeadSha(number);
+      },
+    },
+  };
+}
+
+/** A port whose second and later GraphQL review reads answer as `second` does. */
+function tierRereadPort(
+  port: ProviderPort,
+  second: () => TierReviewsRead,
+): ProviderPort {
+  let calls = 0;
+  return {
+    ...port,
+    getChangeRequestReviewsWithHeadCommitDate(number) {
+      calls += 1;
+      return calls === 1
+        ? port.getChangeRequestReviewsWithHeadCommitDate(number)
+        : second();
+    },
+  };
+}
+
+function withTierEmptyCwd<T>(run: () => T): T {
+  const previous = process.cwd();
+  const dir = mkdtempSync(join(tmpdir(), 'idd-pmr-tier-'));
+  process.chdir(dir);
+  try {
+    return run();
+  } finally {
+    process.chdir(previous);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** The report fields these cases read. */
+interface TierReport {
+  advisoryWait: {
+    outcome: string;
+    f3Outcome: string;
+    copilotPending: boolean;
+    settledWindowMinutes: number;
+    pendingWindowMinutes: number;
+  };
+  staleRequestRecovery?: { action: string; reason: string };
+  blockers: { gate: string }[];
+}
+
+/** The pre-merge report for `port`, claim-bound, with the injected reader. */
+function tierReport(
+  port: ProviderPort,
+  reader: ReturnType<typeof tierReader>['reader'],
+  config: Record<string, unknown> = {},
+): TierReport {
+  return withHintEnvCleared(() =>
+    collectPreMergeReadiness(
+      [
+        '--pr',
+        String(TIER_PR),
+        '--claim-issue',
+        String(TIER_ISSUE),
+        '--claim-id',
+        TIER_CLAIM_ID,
+        '--agent-id',
+        TIER_AGENT_ID,
+        '--owner',
+        'o',
+        '--repo',
+        'r',
+        '--now',
+        TIER_NOW,
+      ],
+      () => port,
+      () => config as never,
+      undefined,
+      undefined,
+      reader,
+    ),
+  ) as unknown as TierReport;
+}
+
+/** The advisory-wait CLI state for the same fixture, reader, and clock. */
+function tierCliState(
+  port: ProviderPort,
+  reader: ReturnType<typeof tierReader>['reader'],
+) {
+  return withHintEnvCleared(() =>
+    withTierEmptyCwd(() =>
+      readAdvisoryWaitState(port, {
+        prNumber: TIER_PR,
+        owner: 'o',
+        repo: 'r',
+        trustedMarkerLogins: '',
+        claimId: TIER_CLAIM_ID,
+        agentId: TIER_AGENT_ID,
+        now: TIER_NOW,
+        clock: () => TIER_NOW_MS,
+        readChangedFilesRecord: reader,
+      }),
+    ),
+  );
+}
+
+/** The gate of each blocker in a report. */
+function tierBlockerGates(report: TierReport): string[] {
+  return report.blockers.map((blocker) => blocker.gate);
+}
+
+/** Report and CLI outcomes for one fixture, each with its own counting reader. */
+function tierBoth(
+  options: TierFixtureOptions,
+  record: ChangedFilesRecord | null = TIER_DOCS_RECORD,
+) {
+  const reportReader = tierReader(record);
+  const cliReader = tierReader(record);
+  const report = tierReport(
+    createFakeProviderAdapter(tierFixture(options)),
+    reportReader.reader,
+  );
+  const cli = tierCliState(
+    createFakeProviderAdapter(tierFixture(options)),
+    cliReader.reader,
+  );
+  return { report, cli, reportReader, cliReader };
+}
+
+test('#5527 report: a settled head with no primary-bot review and no marker is SATISFIED, as in the CLI', () => {
+  const { report, cli, reportReader, cliReader } = tierBoth({});
+  assert.equal(report.advisoryWait.outcome, 'SATISFIED');
+  assert.equal(report.advisoryWait.outcome, cli.outcome);
+  assert.equal(report.advisoryWait.f3Outcome, cli.f3Outcome);
+  assert.deepEqual(reportReader.calls, [['o', 'r', TIER_PR]]);
+  assert.deepEqual(cliReader.calls, [['o', 'r', TIER_PR]]);
+  assert.deepEqual(validate(report, readinessSchema), []);
+  // Control: with the reader returning null the same head keeps the request.
+  const control = tierBoth({}, null);
+  assert.equal(control.report.advisoryWait.outcome, 'REQUEST_NEEDED');
+  assert.equal(control.report.advisoryWait.outcome, control.cli.outcome);
+});
+
+test('#5527 report: a same-head marker younger than the settled window is WAIT, as in the CLI', () => {
+  const settledWindow = tierBoth({}).report.advisoryWait.settledWindowMinutes;
+  assert.equal(typeof settledWindow, 'number');
+  const younger = tierBoth({ markerAgeMinutes: settledWindow - 4 });
+  assert.equal(younger.report.advisoryWait.outcome, 'WAIT');
+  assert.equal(younger.report.advisoryWait.outcome, younger.cli.outcome);
+  assert.equal(
+    younger.reportReader.calls.length,
+    younger.cliReader.calls.length,
+  );
+  // At the window the marker settles the head with or without the flag.
+  const atWindow = tierBoth({ markerAgeMinutes: settledWindow });
+  assert.equal(atWindow.report.advisoryWait.outcome, 'SATISFIED');
+  assert.equal(atWindow.report.advisoryWait.outcome, atWindow.cli.outcome);
+});
+
+test('#5527 report: a null GraphQL requested-reviewer read keeps REQUEST_NEEDED and never calls the reader', () => {
+  const { report, cli, reportReader, cliReader } = tierBoth({
+    graphqlRequested: null,
+  });
+  assert.equal(report.advisoryWait.outcome, 'REQUEST_NEEDED');
+  assert.equal(report.advisoryWait.outcome, cli.outcome);
+  assert.deepEqual(reportReader.calls, []);
+  assert.deepEqual(cliReader.calls, []);
+});
+
+test('#5527 report: a primary-bot review of any shape leaves the flag false and the reader uncalled, as in the CLI', () => {
+  // A decline-shaped review on the head is an unreadable same-head review under
+  // the #4070 rule, so its outcome is DISPOSITION_NEEDED in the report and in
+  // the CLI alike (before this child too). The flag is false for it as well.
+  const cases: [string, { commitId: string; body: string }, string][] = [
+    [
+      'an error-template review on the head',
+      { commitId: TIER_HEAD, body: TIER_ERROR_BODY },
+      'REQUEST_NEEDED',
+    ],
+    [
+      'a decline-shaped review on an older commit',
+      { commitId: TIER_OTHER_HEAD, body: TIER_DECLINE_BODY },
+      'REQUEST_NEEDED',
+    ],
+    [
+      'a decline-shaped review on the head',
+      { commitId: TIER_HEAD, body: TIER_DECLINE_BODY },
+      'DISPOSITION_NEEDED',
+    ],
+  ];
+  for (const [name, review, expected] of cases) {
+    const { report, cli, reportReader, cliReader } = tierBoth({
+      reviews: [review],
+    });
+    assert.equal(report.advisoryWait.outcome, expected, name);
+    assert.equal(report.advisoryWait.outcome, cli.outcome, name);
+    assert.deepEqual(reportReader.calls, [], name);
+    assert.deepEqual(cliReader.calls, [], name);
+  }
+});
+
+test('#5527 report: a primary-bot review posted between the two GraphQL review reads leaves the flag false', () => {
+  const reader = tierReader(TIER_DOCS_RECORD);
+  const { port, counts } = tierCountedPort(
+    tierRereadPort(createFakeProviderAdapter(tierFixture()), () => ({
+      reviews: [tierGraphqlReview(TIER_HEAD, '<!-- ccr-overview-v2 -->')],
+      headCommittedAt: '2026-12-08T10:00:00Z',
+    })),
+  );
+  const report = tierReport(port, reader.reader);
+  assert.equal(report.advisoryWait.outcome, 'REQUEST_NEEDED');
+  assert.equal(counts.reviewsWithHeadCommitDate, 2);
+  assert.deepEqual(reader.calls, []);
+});
+
+test('#5527 report: a throwing GraphQL review re-read leaves the flag false without crashing', () => {
+  const reader = tierReader(TIER_DOCS_RECORD);
+  const report = tierReport(
+    tierRereadPort(createFakeProviderAdapter(tierFixture()), () => {
+      throw new Error('fixture: the re-read failed');
+    }),
+    reader.reader,
+  );
+  assert.equal(report.advisoryWait.outcome, 'REQUEST_NEEDED');
+  assert.deepEqual(reader.calls, []);
+});
+
+test('#5527 report: a null or files-unknown record keeps REQUEST_NEEDED, as in the CLI', () => {
+  for (const [name, record] of [
+    ['null', null],
+    [
+      'files-unknown',
+      {
+        number: TIER_PR,
+        state: 'files-unknown',
+        paths: [],
+        previousPaths: [],
+      } satisfies ChangedFilesRecord,
+    ],
+  ] as const) {
+    const { report, cli, reportReader } = tierBoth({}, record);
+    assert.equal(report.advisoryWait.outcome, 'REQUEST_NEEDED', name);
+    assert.equal(report.advisoryWait.outcome, cli.outcome, name);
+    assert.equal(reportReader.calls.length, 1, name);
+  }
+});
+
+test('#5527 report: the independent read, the head check, and a safety path each keep the flag false, as in the CLI', () => {
+  const cases: [string, TierFixtureOptions, ChangedFilesRecord][] = [
+    [
+      'the independent list adds a safety path',
+      { changedFiles: ['docs/guide.md', 'src/a.mts'] },
+      TIER_DOCS_RECORD,
+    ],
+    [
+      'the two lists differ',
+      { changedFiles: ['docs/other.md'] },
+      TIER_DOCS_RECORD,
+    ],
+    [
+      'the independent rename list adds a safety path',
+      { renamedFromPaths: ['.github/workflows/ci.yml'] },
+      TIER_DOCS_RECORD,
+    ],
+    [
+      'the record lists a safety path',
+      {},
+      { ...TIER_DOCS_RECORD, paths: ['docs/guide.md', 'src/a.mts'] },
+    ],
+  ];
+  for (const [name, options, record] of cases) {
+    const { report, cli } = tierBoth(options, record);
+    assert.equal(report.advisoryWait.outcome, 'REQUEST_NEEDED', name);
+    assert.equal(report.advisoryWait.outcome, cli.outcome, name);
+  }
+});
+
+test('#5527 report: a moved head, a failed independent read, or a failed head read keeps the flag false without crashing', () => {
+  // The collector makes its own first read of the changed files and of the
+  // rename list (the claim-bound scope check), so a failing method answers its
+  // first `skip` calls and throws on every later call, the flag's own read.
+  const failing = (
+    method:
+      | 'listChangeRequestChangedFiles'
+      | 'listChangeRequestRenamedFromPaths'
+      | 'getChangeRequestHeadSha',
+    skip: number,
+  ) => {
+    const base = createFakeProviderAdapter(tierFixture());
+    let calls = 0;
+    let threw = false;
+    const port: ProviderPort = {
+      ...base,
+      [method]: (number: number) => {
+        calls += 1;
+        if (calls > skip) {
+          threw = true;
+          throw new Error(`fixture: ${method} failed`);
+        }
+        return base[method](number);
+      },
+    };
+    return { port, threw: () => threw };
+  };
+  for (const [name, method, skip] of [
+    ['the changed-file read', 'listChangeRequestChangedFiles', 1],
+    ['the rename read', 'listChangeRequestRenamedFromPaths', 1],
+    ['the head read', 'getChangeRequestHeadSha', 0],
+  ] as const) {
+    const { port, threw } = failing(method, skip);
+    const report = tierReport(port, tierReader(TIER_DOCS_RECORD).reader);
+    assert.equal(threw(), true, `${name} was not reached`);
+    assert.equal(report.advisoryWait.outcome, 'REQUEST_NEEDED', name);
+  }
+  // A head that differs from the report's head leaves the flag false.
+  const moved = tierReport(
+    createFakeProviderAdapter(tierFixture({ headSha: TIER_OTHER_HEAD })),
+    tierReader(TIER_DOCS_RECORD).reader,
+  );
+  assert.equal(moved.advisoryWait.outcome, 'REQUEST_NEEDED');
+});
+
+test('#5527 report: a GraphQL-only reviewRequests entry makes copilotPending true and blocks the advisory-wait gate', () => {
+  const options: TierFixtureOptions = { graphqlRequested: ['copilot'] };
+  const { report, cli, reportReader } = tierBoth(options);
+  assert.equal(report.advisoryWait.copilotPending, true);
+  assert.equal(report.advisoryWait.copilotPending, cli.copilotPending);
+  assert.notEqual(report.advisoryWait.f3Outcome, 'SATISFIED');
+  assert.equal(report.advisoryWait.f3Outcome, cli.f3Outcome);
+  assert.ok(
+    tierBlockerGates(report).includes('advisory-wait'),
+    'expected an advisory-wait blocker',
+  );
+  assert.deepEqual(reportReader.calls, []);
+  // A same-head marker younger than the pending window keeps the same hold.
+  const pendingWindow = report.advisoryWait.pendingWindowMinutes;
+  const younger = tierBoth({ ...options, markerAgeMinutes: pendingWindow - 3 });
+  assert.equal(younger.report.advisoryWait.copilotPending, true);
+  assert.notEqual(younger.report.advisoryWait.f3Outcome, 'SATISFIED');
+  assert.equal(younger.report.advisoryWait.f3Outcome, younger.cli.f3Outcome);
+  // Known residual, as on main: a marker at or past the pending window leaves
+  // f3Outcome SATISFIED. The wave-2 child C1c-flag changes this case.
+  const older = tierBoth({ ...options, markerAgeMinutes: pendingWindow });
+  assert.equal(older.report.advisoryWait.f3Outcome, 'SATISFIED');
+  assert.equal(older.report.advisoryWait.f3Outcome, older.cli.f3Outcome);
+});
+
+test('#5527 report: a pending request keeps the flag false, so f3Outcome equals the null-reader value', () => {
+  for (const options of [
+    { restRequested: [TIER_COPILOT_LOGIN] },
+    { graphqlRequested: [TIER_COPILOT_LOGIN] },
+  ] satisfies TierFixtureOptions[]) {
+    const withRecord = tierBoth(options);
+    const withNull = tierBoth(options, null);
+    assert.equal(withRecord.report.advisoryWait.copilotPending, true);
+    assert.deepEqual(withRecord.reportReader.calls, []);
+    assert.equal(
+      withRecord.report.advisoryWait.f3Outcome,
+      withNull.report.advisoryWait.f3Outcome,
+    );
+    assert.equal(
+      withRecord.report.advisoryWait.outcome,
+      withNull.report.advisoryWait.outcome,
+    );
+  }
+});
+
+test('#5527 report: a non-default primary bot never calls the reader and matches the null-reader outcome', () => {
+  const config = { advisoryWait: { primaryBotLogin: 'coderabbitai' } };
+  const reader = tierReader(TIER_DOCS_RECORD);
+  const report = tierReport(
+    createFakeProviderAdapter(tierFixture()),
+    reader.reader,
+    config,
+  );
+  const control = tierReport(
+    createFakeProviderAdapter(tierFixture()),
+    tierReader(null).reader,
+    config,
+  );
+  assert.deepEqual(reader.calls, []);
+  assert.equal(report.advisoryWait.outcome, control.advisoryWait.outcome);
+  // Control: under the default bot the same head settles and reads the files.
+  const defaultBot = tierBoth({});
+  assert.equal(defaultBot.report.advisoryWait.outcome, 'SATISFIED');
+  assert.equal(defaultBot.reportReader.calls.length, 1);
+});
+
+test('#5527 report: a claim-bound settled head with an aged request marker is not-applicable, not attempt', () => {
+  const settledWindow = tierBoth({}).report.advisoryWait.settledWindowMinutes;
+  const options: TierFixtureOptions = { markerAgeMinutes: settledWindow + 5 };
+  const flagged = tierBoth(options);
+  assert.deepEqual(flagged.report.staleRequestRecovery, {
+    action: 'not-applicable',
+    reason: 'low-risk-tier-head',
+  });
+  assert.deepEqual(flagged.report.staleRequestRecovery, {
+    action: flagged.cli.staleRequestRecovery?.action,
+    reason: flagged.cli.staleRequestRecovery?.reason,
+  });
+  assert.ok(
+    !tierBlockerGates(flagged.report).includes('stale-request-recovery'),
+    'a settled head needs no stale-request recovery',
+  );
+  assert.deepEqual(validate(flagged.report, readinessSchema), []);
+  const unflagged = tierBoth(options, null);
+  assert.deepEqual(unflagged.report.staleRequestRecovery, {
+    action: 'attempt',
+    reason: 'non-pending-recovery-attempt-eligible',
+  });
+  assert.ok(
+    tierBlockerGates(unflagged.report).includes('stale-request-recovery'),
+    'expected a stale-request-recovery blocker without the flag',
+  );
+});
+
+test('#5527 report: the new reads happen only where the flag gate and the GraphQL gate allow them', () => {
+  const run = (
+    options: TierFixtureOptions,
+    record: ChangedFilesRecord = TIER_DOCS_RECORD,
+  ) => {
+    const { port, counts } = tierCountedPort(
+      createFakeProviderAdapter(tierFixture(options)),
+    );
+    tierReport(port, tierReader(record).reader);
+    return counts;
+  };
+  // The first changed-file read and the first review read are the collector's own.
+  const settled = run({});
+  const gateFails = run({ graphqlRequested: null });
+  assert.equal(settled.graphqlRequested, 1);
+  assert.equal(
+    settled.reviewsWithHeadCommitDate,
+    gateFails.reviewsWithHeadCommitDate + 1,
+  );
+  assert.equal(settled.changedFiles, gateFails.changedFiles + 1);
+  assert.equal(settled.renamedFromPaths, gateFails.renamedFromPaths + 1);
+  assert.equal(settled.headSha, gateFails.headSha + 1);
+  // A first record that is not low risk passes the flag gate, so the re-read
+  // happens, but item 3d's low-risk gate skips the three independent reads.
+  const notLowRisk = run(
+    {},
+    { ...TIER_DOCS_RECORD, paths: ['docs/guide.md', 'src/a.mts'] },
+  );
+  assert.equal(
+    notLowRisk.reviewsWithHeadCommitDate,
+    gateFails.reviewsWithHeadCommitDate + 1,
+  );
+  assert.equal(notLowRisk.changedFiles, gateFails.changedFiles);
+  assert.equal(notLowRisk.renamedFromPaths, gateFails.renamedFromPaths);
+  assert.equal(notLowRisk.headSha, gateFails.headSha);
+  // A REST-pending request skips the GraphQL call and the flag block.
+  const restPending = run({ restRequested: [TIER_COPILOT_LOGIN] });
+  assert.equal(restPending.graphqlRequested, 0);
+  assert.equal(
+    restPending.reviewsWithHeadCommitDate,
+    gateFails.reviewsWithHeadCommitDate,
+  );
+  // A primary-bot review on the first read skips the re-read.
+  const reviewed = run({
+    reviews: [{ commitId: TIER_OTHER_HEAD, body: '<!-- ccr-overview-v2 -->' }],
+  });
+  assert.equal(
+    reviewed.reviewsWithHeadCommitDate,
+    gateFails.reviewsWithHeadCommitDate,
+  );
 });
