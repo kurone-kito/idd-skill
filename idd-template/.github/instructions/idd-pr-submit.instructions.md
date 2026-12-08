@@ -715,14 +715,12 @@ confirmed condition above. Delegate polling mechanics to
   stop without a marker. D4 must not inline or separately repeat those
   calls; this covers the no-review-items case without a silent-success
   marker.
-  When `copilotPending` is `true` instead
-  (a pending reviewer with unproven HEAD coverage and no same-head
-  marker), this is **AW3-S**'s own pending entry — the fuller
+  When `copilotPending` is `true` instead, this is **AW3-S**'s own
+  pending entry — the fuller
   remove/re-request cycle this bullet does not reimplement — exit
   CI-wait and proceed directly to `idd-review-snapshot.instructions.md`
   (E1) instead, same as `CAP_EXHAUSTED`/`RECOVERY_NEEDED` below.
-  `WAIT` (a same-head request already exists,
-  still inside its settle window) means request nothing — wait for
+  `WAIT` means request nothing — wait for
   Copilot's review to land for the current HEAD SHA, then rerun via
   `rerun-advisory-convergence.mjs` (see `idd-ci.instructions.md` §Rerun
   mechanics) and resume D4. `DISPOSITION_NEEDED` (#4070) takes no rerun:
@@ -743,13 +741,12 @@ confirmed condition above. Delegate polling mechanics to
   `"attempt"` runs the bounded cycle (skip **Remove**, start at
   **Request**; a proven failure-to-register completes the cycle per
   the entry's inverted step 4/5 disposition); `"cap-exhausted"` handles
-  like **CAP_EXHAUSTED** below. Either way, `idd-advisory-convergence`
-  stays `pending: true` for this HEAD regardless, so rerunning and
-  resuming D4 would only reproduce the same wait indefinitely — treat
-  it like `CAP_EXHAUSTED`/
-  `RECOVERY_NEEDED` below instead. `CAP_EXHAUSTED` (the request cap is
-  already spent) or `RECOVERY_NEEDED` (a proven same-head request
-  exists but needs its marker, not a new request) both need the fuller
+  like **CAP_EXHAUSTED** below. Either way, `idd-advisory-convergence` stays
+  `pending: true` for this HEAD, so rerunning and resuming D4 would only
+  reproduce the same wait indefinitely — treat it like
+  `CAP_EXHAUSTED`/`RECOVERY_NEEDED` below instead. `CAP_EXHAUSTED` (the
+  request cap is already spent) or `RECOVERY_NEEDED` (a proven same-head
+  request exists but needs its marker, not a new request) both need the fuller
   AW3 handling this bullet does not reimplement — exit CI-wait and
   proceed directly to `idd-review-snapshot.instructions.md` (E1)
   instead, the same carve-out the pending-disposition case above and

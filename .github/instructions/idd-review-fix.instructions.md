@@ -426,11 +426,14 @@ below for the exact login each path needs.
 **Primary advisory bot** (default Copilot; also invoked directly by
 `idd-review-triage.instructions.md`'s **Zero-Accepted-PATH-A advisory
 re-review gate**, reusing steps 1-4 and the polling loop below with its
-own on-success target instead of E15): after every push, regardless of
-reviewer state, request a re-review from the configured primary
-advisory bot (`advisoryWait.primaryBotLogin`, default Copilot) if it
-hasn't reviewed current HEAD SHA — subject to the re-review request
-cap (`REQUEST_CAP` / `advisoryWait.requestCap`, default 30; a process
+own on-success target instead of E15): after every push, unless the head is
+settled by the low-risk tier: the convergence verdict's lowRiskTier.tier is
+"low-risk", AND the helper outcome is SATISFIED, AND copilotPending is false, AND
+sameHeadMarkerPresent is false, request a re-review from the configured
+primary advisory bot (`advisoryWait.primaryBotLogin`, default Copilot) if it
+hasn't reviewed current HEAD SHA (a settled head takes step 2's `SATISFIED`
+branch) — subject to the re-review request cap (`REQUEST_CAP` /
+`advisoryWait.requestCap`, default 30; a process
 limit, not GitHub-enforced).
 
 Substitute `{primary-advisory-bot}` below with that bare login (default
