@@ -2384,6 +2384,23 @@ for (const path of ADVISORY_WAIT_DOC_COPIES) {
   });
 }
 
+// #5535: the F3 bullet for the one pair that the GraphQL-only rule produces
+// (`f3Outcome` WAIT with `outcome` SATISFIED). Without it, F3 would loop back
+// through F2, which reads `outcome` SATISFIED.
+const GRAPHQL_ONLY_WAIT_BULLET =
+  '- `f3Outcome` `WAIT` with `outcome` `SATISFIED` (GraphQL-only, at or past\n  the pending window): do not merge; stop with no marker of its own.';
+
+for (const path of ADVISORY_WAIT_DOC_COPIES) {
+  test(`${path}: the F3 bullet for the GraphQL-only WAIT pair appears exactly once (#5535)`, () => {
+    const doc = readFileSync(join(REPO_ROOT, path), 'utf8');
+    assert.equal(
+      doc.split(GRAPHQL_ONLY_WAIT_BULLET).length - 1,
+      1,
+      'the GraphQL-only WAIT bullet is missing or repeated',
+    );
+  });
+}
+
 test('the helper reference documents --wait, --poll-interval, waitedSeconds and waitEnded', () => {
   const doc = readFileSync(join(REPO_ROOT, HELPER_REFERENCE_DOC), 'utf8');
   for (const needle of [

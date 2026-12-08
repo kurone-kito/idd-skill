@@ -124,13 +124,15 @@ Trigger condition and per-login procedure:
 ### F3-specific interpretation
 
 **Precedence**: when helper output is valid, **F3 uses `f3Outcome`
-exclusively** (the **F3** column reads from it); `Outcome` governs
-**E14**, **F2**, and shell-fallback rows only (no `f3Outcome` there).
+exclusively**, except the pair below; `Outcome` governs **E14**, **F2**,
+and shell-fallback rows. For that pair, the bullet overrides the SATISFIED row.
 
 - If `copilotPending` is `false`, F3 treats advisory wait as satisfied,
   except `DISPOSITION_NEEDED`: do not merge; return to E14.
 - If `copilotPending` is `true`, F3 must not merge on `WAIT`,
   `REQUEST_NEEDED`, or `RECOVERY_NEEDED`.
+- `f3Outcome` `WAIT` with `outcome` `SATISFIED` (GraphQL-only, at or past
+  the pending window): do not merge; stop with no marker of its own.
 
 ## 2. Fail-closed fallback trigger
 

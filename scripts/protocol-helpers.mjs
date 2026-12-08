@@ -6575,7 +6575,10 @@ export function evaluateAdvisoryWaitOutcome(input) {
 // treats the advisory wait as SATISFIED so a settled-but-not-re-reviewed
 // HEAD can merge, even while the shared `outcome` still routes E14/F2 to
 // REQUEST_NEEDED. F3 reads f3Outcome exclusively when helper output is
-// valid; see idd-advisory-wait.instructions.md §1 (F3-specific interpretation).
+// valid, except one pair: f3Outcome WAIT with outcome SATISFIED, which arises
+// only for a GraphQL-only pending request at or past the pending window. That
+// pair also reads outcome; see idd-advisory-wait.instructions.md §1
+// (F3-specific interpretation).
 export function evaluateAdvisoryWaitF3Outcome(input) {
   // #4070 (rp1kz): an unreadable same-head review never merges.
   if (input.sameHeadUnreadable === true) {
@@ -6591,7 +6594,12 @@ export function evaluateAdvisoryWaitF3Outcome(input) {
   if (!input.copilotPending) {
     return 'SATISFIED';
   }
-  return evaluateAdvisoryWaitOutcome(input);
+  const outcome = evaluateAdvisoryWaitOutcome(input);
+  // #5535: a GraphQL-only request keeps blocking once its marker reaches the
+  // pending window. `outcome` stays SATISFIED so E14 and F2 do not re-request.
+  return input.copilotPendingGraphqlOnly === true && outcome === 'SATISFIED'
+    ? 'WAIT'
+    : outcome;
 }
 export function buildAdvisoryWaitSummary(
   {
@@ -6646,6 +6654,12 @@ export function buildAdvisoryWaitSummary(
     graphqlRequestedReviewerLogins,
     primaryBotLogin,
   );
+  // #5535: internal only. Same precedence as resolveCopilotPending: REST,
+  // then timeline, then GraphQL. True when only GraphQL reports the request.
+  const copilotPendingGraphqlOnly =
+    copilotPending &&
+    !isCopilotPending(requestedReviewers, primaryBotLogin) &&
+    !(copilotPendingCoversHead && lastCopilotCommit !== prHeadSha);
   const {
     requestCap,
     pendingWindowMinutes,
@@ -6657,6 +6671,7 @@ export function buildAdvisoryWaitSummary(
     lastCopilotCommit,
     prHeadSha,
     copilotPending,
+    copilotPendingGraphqlOnly,
     copilotPendingCoversHead,
     sameHeadMarkerPresent: markerSummary.sameHeadMarkerPresent,
     sameHeadUnreadable: hasUnreadableSameHeadReview({
@@ -10847,9 +10862,24 @@ export function computePreMergeReadinessBlockers(report) {
   const advisoryWait = preMergeAsRecord(report.advisoryWait);
   const f3Outcome = String(advisoryWait.f3Outcome ?? '');
   if (f3Outcome !== 'SATISFIED') {
+    // #5535: WAIT with a same-head marker at or past the pending window and a
+    // pending request is reachable only through the GraphQL-only rule, so the
+    // detail can name that cause. Any missing or non-numeric field keeps the
+    // generic detail.
+    const elapsedMinutes = advisoryWait.elapsedMinutes;
+    const pendingWindowMinutes = advisoryWait.pendingWindowMinutes;
+    const graphqlOnlyPastWindow =
+      f3Outcome === 'WAIT' &&
+      advisoryWait.copilotPending === true &&
+      advisoryWait.sameHeadMarkerPresent === true &&
+      typeof elapsedMinutes === 'number' &&
+      typeof pendingWindowMinutes === 'number' &&
+      elapsedMinutes >= pendingWindowMinutes;
     blockers.push({
       gate: 'advisory-wait',
-      detail: `f3Outcome is "${f3Outcome}" (expected "SATISFIED")`,
+      detail: graphqlOnlyPastWindow
+        ? "Copilot's review request for this HEAD exists only as a GraphQL reviewRequests entry, and its advisory-wait marker has reached the pending window (elapsed time at or past `pendingWindowMinutes`). The window does not settle it. Merge waits for a Copilot review of this HEAD, or for a person to remove the request on the pull request."
+        : `f3Outcome is "${f3Outcome}" (expected "SATISFIED")`,
     });
   }
   // kurone-kito/idd-skill#4879: the claim-bound stale-request recovery

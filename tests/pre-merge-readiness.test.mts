@@ -25534,7 +25534,7 @@ interface TierReport {
     pendingWindowMinutes: number;
   };
   staleRequestRecovery?: { action: string; reason: string };
-  blockers: { gate: string }[];
+  blockers: { gate: string; detail?: string }[];
 }
 
 /** The pre-merge report for `port`, claim-bound, with the injected reader. */
@@ -25826,11 +25826,36 @@ test('#5527 report: a GraphQL-only reviewRequests entry makes copilotPending tru
   assert.equal(younger.report.advisoryWait.copilotPending, true);
   assert.notEqual(younger.report.advisoryWait.f3Outcome, 'SATISFIED');
   assert.equal(younger.report.advisoryWait.f3Outcome, younger.cli.f3Outcome);
-  // Known residual, as on main: a marker at or past the pending window leaves
-  // f3Outcome SATISFIED. The wave-2 child C1c-flag changes this case.
-  const older = tierBoth({ ...options, markerAgeMinutes: pendingWindow });
-  assert.equal(older.report.advisoryWait.f3Outcome, 'SATISFIED');
-  assert.equal(older.report.advisoryWait.f3Outcome, older.cli.f3Outcome);
+});
+
+test('#5535 report: a GraphQL-only request at or past the pending window keeps the advisory-wait gate closed', () => {
+  const options: TierFixtureOptions = { graphqlRequested: ['copilot'] };
+  const pendingWindow =
+    tierBoth(options).report.advisoryWait.pendingWindowMinutes;
+  const { report, cli } = tierBoth({
+    ...options,
+    markerAgeMinutes: pendingWindow,
+  });
+  assert.equal(report.advisoryWait.copilotPending, true);
+  assert.equal(report.advisoryWait.f3Outcome, 'WAIT');
+  assert.equal(report.advisoryWait.f3Outcome, cli.f3Outcome);
+  // `outcome` stays SATISFIED, so E14 and F2 do not re-request this HEAD.
+  assert.equal(report.advisoryWait.outcome, 'SATISFIED');
+  assert.equal(report.advisoryWait.outcome, cli.outcome);
+  const gate = report.blockers.find(
+    (blocker) => blocker.gate === 'advisory-wait',
+  );
+  assert.ok(gate, 'expected an advisory-wait blocker');
+  assert.match(gate.detail ?? '', /GraphQL reviewRequests/);
+  assert.equal(report.staleRequestRecovery?.action, 'not-applicable');
+  assert.ok(!tierBlockerGates(report).includes('stale-request-recovery'));
+  // The same age with a REST-listed request keeps the settled SATISFIED result.
+  const rest = tierBoth({
+    restRequested: [TIER_COPILOT_LOGIN],
+    markerAgeMinutes: pendingWindow,
+  });
+  assert.equal(rest.report.advisoryWait.f3Outcome, 'SATISFIED');
+  assert.equal(rest.report.advisoryWait.f3Outcome, rest.cli.f3Outcome);
 });
 
 test('#5527 report: a pending request keeps the flag false, so f3Outcome equals the null-reader value', () => {
