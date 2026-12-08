@@ -115,7 +115,9 @@ COPILOT_PENDING_COVERS_HEAD=$(
 # the helper's read condition: REST does not name Copilot, and the timeline
 # does not cover HEAD without a Copilot review of it. COPILOT_PENDING keeps
 # its REST-only meaning. A failed or malformed read stops here, as the
-# timeline read does; the helper treats a failed read as not pending.
+# timeline read does; the helper treats a failed read as not pending. A list
+# that GitHub truncates after the first 100 requests stops here too, so a
+# Copilot request on a later page is never read as absent.
 COPILOT_PENDING_GRAPHQL_ONLY="false"
 if [ "$COPILOT_PENDING" != "true" ] &&
   ! { [ "$COPILOT_PENDING_COVERS_HEAD" = "true" ] &&
@@ -126,6 +128,7 @@ if [ "$COPILOT_PENDING" != "true" ] &&
         repository(owner:$owner, name:$repo) {
           pullRequest(number:$number) {
             copilotRequests: reviewRequests(first:100) {
+              pageInfo { hasNextPage }
               nodes { requestedReviewer { __typename ... on Bot { login } ... on User { login } } }
             }
           }
@@ -136,9 +139,16 @@ if [ "$COPILOT_PENDING" != "true" ] &&
     exit 2
   }
   printf '%s' "$COPILOT_REQUESTS_RAW" | jq -e '
-    .data.repository.pullRequest.copilotRequests.nodes | type == "array"
+    .data.repository.pullRequest.copilotRequests
+    | (.nodes | type == "array") and (.pageInfo | has("hasNextPage"))
   ' > /dev/null || {
     echo "reviewRequests read malformed; not trusted" >&2
+    exit 2
+  }
+  printf '%s' "$COPILOT_REQUESTS_RAW" | jq -e '
+    .data.repository.pullRequest.copilotRequests.pageInfo.hasNextPage == false
+  ' > /dev/null || {
+    echo "reviewRequests read truncated; not trusted" >&2
     exit 2
   }
   COPILOT_PENDING_GRAPHQL_ONLY=$(

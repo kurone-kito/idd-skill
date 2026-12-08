@@ -355,9 +355,14 @@ function emptyThreads(): unknown {
 }
 
 /** The AW1 GraphQL answer for the aliased `copilotRequests` list (#5536). */
-function copilotRequests(nodes: unknown): unknown {
+function copilotRequests(
+  nodes: unknown,
+  pageInfo: unknown = { hasNextPage: false },
+): unknown {
   return {
-    data: { repository: { pullRequest: { copilotRequests: { nodes } } } },
+    data: {
+      repository: { pullRequest: { copilotRequests: { pageInfo, nodes } } },
+    },
   };
 }
 
@@ -1601,6 +1606,39 @@ test('AW1 stops when the GraphQL reviewRequests nodes are not a list (#5536)', {
   }
 });
 
+test('AW1 stops when the GraphQL reviewRequests answer has no usable pageInfo (#5536)', {
+  skip: SKIP_REASON ?? false,
+}, () => {
+  for (const pageInfo of [null, {}, { hasNextPage: null }]) {
+    const run = runAw1({
+      aw1Rest: REST_NO_COPILOT,
+      aw1Requests: copilotRequests([], pageInfo),
+      reviews: [],
+    });
+    assert.equal(run.status, 2, run.stderr);
+    assert.match(
+      run.stderr,
+      /reviewRequests read (malformed|truncated); not trusted/,
+    );
+  }
+});
+
+test('AW1 stops when the GraphQL reviewRequests list is truncated, even without Copilot on the first page (#5536)', {
+  skip: SKIP_REASON ?? false,
+}, () => {
+  const run = runAw1({
+    aw1Rest: REST_NO_COPILOT,
+    aw1Requests: copilotRequests(
+      [{ requestedReviewer: { __typename: 'User', login: 'octocat' } }],
+      { hasNextPage: true },
+    ),
+    reviews: [],
+  });
+  assert.equal(run.status, 2, run.stderr);
+  assert.match(run.stderr, /reviewRequests read truncated; not trusted/);
+  assert.equal(readsCopilotRequests(run.ghCalls), true);
+});
+
 // Pins for the GraphQL-only text in the template and its live copy (#5536).
 // Each text is compared with its whitespace collapsed, as the dprint line
 // wrapping of a paragraph or list item is not part of the contract.
@@ -1660,9 +1698,16 @@ for (const path of PRE_MERGE_COPIES) {
 }
 
 for (const path of SHELL_FALLBACK_COPIES) {
-  test(`${path}: the aliased copilotRequests read appears once (#5536)`, () => {
+  test(`${path}: the aliased copilotRequests read appears once and selects pageInfo (#5536)`, () => {
     const doc = readFileSync(join(REPO_ROOT, path), 'utf8');
     assert.equal(occurrences(doc, 'copilotRequests:'), 1);
+    assert.equal(
+      occurrences(
+        readCollapsed(path),
+        'copilotRequests: reviewRequests(first:100) { pageInfo { hasNextPage } nodes {',
+      ),
+      1,
+    );
   });
 }
 
