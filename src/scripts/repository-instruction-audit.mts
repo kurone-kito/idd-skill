@@ -302,6 +302,7 @@ function auditAgentEntry(
     ...SHARED_TOP_LEVEL_SECTIONS,
     '## Branch strategy',
     '## Commit rules',
+    '## User-global isolation',
     '## Dogfood: token-cost events',
     '## Issue-authoring skill (dogfooded)',
     '## Codex issue-authoring route',

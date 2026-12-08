@@ -23,3 +23,10 @@ directly in this file.
   that skill here too.
 - See [docs/idd-workflow.md](docs/idd-workflow.md) for the cross-agent
   entry path and phase routing this loop follows.
+- Claude Code runs a personal skill over a project skill of the same name
+  ([skills docs](https://code.claude.com/docs/en/skills#resolve-skills-that-share-a-name);
+  observed 2026-12-04, roadmap `#5494`), so a skill invocation here can load
+  an installed dispatcher from `~/.claude/skills/` instead of
+  `.claude/skills/`. Follow
+  [User-global isolation](AGENTS.md#user-global-isolation) and read
+  `skills/<name>/SKILL.md`.
