@@ -427,15 +427,16 @@ test('activation gate section shows how to create the launchers the entry names'
   // strings unique to each creation step: the POSIX block and the PowerShell
   // block, which reads node and npm output as UTF-8, matches non-ASCII
   // case-sensitively, and writes a .cmd that turns off delayed expansion;
-  // the POSIX aside name carries the shell's process ID.
+  // the POSIX aside name carries the shell's process ID. The PowerShell
+  // console-encoding span is one exact string (issue #5591): a moved or dropped
+  // capture, UTF-8 switch, read, or finally restore changes it.
   const steps = [
     `node_bin="$(node -p 'process.execPath')"`,
     'entry="$(npm root -g)/@kurone-kito/idd-skill/bin/idd-activation.mjs"',
     `printf "exec '%s' '%s' \\"\\$@\\"\\n" "$node_bin" "$entry"`,
-    "$nodeBin = & node -p 'process.execPath'",
+    "$consoleEncoding = [Console]::OutputEncoding try { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) $nodeBin = & node -p 'process.execPath' $root = & $npm root -g } finally { [Console]::OutputEncoding = $consoleEncoding }",
     "'@kurone-kito\\idd-skill\\bin\\idd-activation.mjs'",
     `$line = '@"{0}" "{1}" %*' -f $paths[0], $paths[1]`,
-    '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)',
     "$lines = '@setlocal DisableDelayedExpansion', $line",
     `"$paths" -cmatch '[^ -~]'`,
     'aside="$launcher.aside-$(date +%Y%m%d%H%M%S)-$$"',
@@ -459,6 +460,15 @@ test('activation gate section shows how to create the launchers the entry names'
   for (const text of [...launchers, ...steps, ...rules]) {
     assert.ok(section.includes(text), text);
   }
+  // The capture must be an executable line. A `# ` prefix would leave the
+  // collapsed span intact, because the span starts at `$consoleEncoding`
+  // (CodeRabbit review on PR #5595), so match the raw guide line instead.
+  const guide = readFileSync(join(ROOT, 'docs/user-global-install.md'), 'utf8');
+  assert.match(
+    guide,
+    /^[ \t]*\$consoleEncoding = \[Console\]::OutputEncoding[ \t]*$/mu,
+    'the PowerShell block must save the console encoding on an executable line',
+  );
   assert.ok(
     !section.includes('host setup'),
     'the section still defers to a host setup it never describes',
