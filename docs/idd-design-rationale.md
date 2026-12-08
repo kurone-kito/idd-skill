@@ -1913,8 +1913,10 @@ repos/kurone-kito/idd-skill/pulls/<n>/reviews`,
 review-submission counts of 11-59 per PR were observed on issue #2018,
 issue #2255, issue #2264, issue #2368, issue #2403, and issue #2840.
 Each review-submission count tracks one full E1-E15 loop iteration,
-since E14 requests a fresh review after every push, regardless of
-reviewer state.
+since E14 requests a fresh review after every push, unless the head is
+settled by the low-risk tier: the convergence verdict's lowRiskTier.tier is
+"low-risk", AND the helper outcome is SATISFIED, AND copilotPending is false,
+AND sameHeadMarkerPresent is false.
 
 Repository-owner-confirmed scope (2026-09-10, before #2863 was
 drafted): only Low-severity PATH A items are eligible for the deferral
@@ -2241,7 +2243,10 @@ finding that is minor but genuinely _in scope_ is not Low under that
 definition, so it lands in Medium's "judge by context" branch, and in
 practice the agent accepts it because it is correct and relevant.
 Every Accepted PATH A fix is a push, and E14 requests a fresh Copilot
-review after every push, so each such item typically buys one more
+review after every push, unless the head is settled by the low-risk tier: the
+convergence verdict's lowRiskTier.tier is "low-risk", AND the helper outcome
+is SATISFIED, AND copilotPending is false, AND sameHeadMarkerPresent is false,
+so each such item typically buys one more
 Copilot review wave, and that wave's own diff can surface new
 findings.
 
