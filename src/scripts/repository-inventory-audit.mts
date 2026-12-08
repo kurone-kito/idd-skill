@@ -93,6 +93,7 @@ export const COVERED_HELPERS = [
   'provisional-decision-command',
   'publish-authoring-hold',
   'release-tag',
+  'repository-instructions-check',
   'rerun-advisory-convergence',
   'resolve-review-thread',
   'resume-claim-routing',
