@@ -934,10 +934,11 @@ already be there: on the maintainer's host, a host-provided wrapper was at
   it is not kept (preventive; no observed incident yet).
 - Otherwise the step renames it aside to a name that does not exist yet, and
   never deletes it. This follows operator decision Q3 of issue `#5552` ("Move
-  aside by renaming, never delete"). On POSIX the name also carries the shell's
-  process ID, because `mv` replaces an existing file and two runs started in the
-  same second would otherwise pick the same name; PowerShell's `Move-Item`
-  refuses an existing name (preventive; no observed incident yet).
+  aside by renaming, never delete"). On POSIX the name also carries the process
+  ID of the shell the step is pasted into, because `mv` replaces an existing
+  file and two runs started in the same second from different shells would
+  otherwise pick the same name; PowerShell's `Move-Item` refuses an existing
+  name (preventive; no observed incident yet).
 - A kept link or shim that a package manager made finds `node` through `PATH`.
   npm's link on POSIX starts the entry file through its `#!/usr/bin/env node`
   line, and a pnpm shim, or an npm shim on Windows, runs a bare `node`, which
@@ -1009,8 +1010,8 @@ what `node` and `npm` print with the console's code page, which garbles a path
 outside ASCII unless that code page is UTF-8, so the step switches the console
 to UTF-8 while it reads them and then restores it (reproduced 2026-12-08 with
 code pages 932 and 437 in the review of issue `#5582`). The `.cmd` file turns
-off delayed expansion on its first line, so a `!` in a path or an argument
-survives a Command Prompt that turns it on, such as `cmd /V:ON` (reproduced
+off delayed expansion on its first line, so a `!` in a path survives a Command
+Prompt that turns it on, such as `cmd /V:ON` (reproduced
 2026-12-08 in the review of PR `#5590`). The part of a path under
 `%USERPROFILE%` is written as `%USERPROFILE%`, so a user name outside ASCII
 still works. Any other character outside ASCII, a `%`, or a `"` stops the
