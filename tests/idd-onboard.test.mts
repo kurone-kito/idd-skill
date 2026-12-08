@@ -13921,3 +13921,28 @@ test('restoreExistingCommandsTable never copies a placeholder Windows value (#54
   );
   assert.equal(readFileSync(path, 'utf8'), text);
 });
+
+test('distribution inspect prints the selection cause', () => {
+  // The inspect service owns the cause (#5550); the CLI must pass it through.
+  const cause = { code: 'receipt-absent' } as const;
+  const outcome = executeDistributionCli(
+    {
+      operation: 'inspect',
+      targetRoot: '/target/repository',
+      sessionId: 'cause-inspect-session',
+    },
+    distributionServices({
+      inspect: ({ sessionId }) => ({
+        ...distributionReportFor(sessionId),
+        verdict: 'migration-required',
+        recovery: 'migrate',
+        cause,
+      }),
+    }),
+  );
+  assert.equal(outcome.exitCode, 0);
+  assert.deepEqual(
+    (outcome.output as DistributionSelectionReport).cause,
+    cause,
+  );
+});

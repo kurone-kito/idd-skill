@@ -68,6 +68,44 @@ export interface DistributionSelectionOptions {
   runtimeRoot?: string;
 }
 
+/**
+ * The closed set of causes that name the check behind a refused verdict
+ * (#5550). `CAUSE_VERDICTS` pairs each code with the verdicts it may
+ * accompany, and `schemas/distribution-selection.schema.json` lists the same
+ * codes.
+ */
+export const DISTRIBUTION_CAUSE_CODES = [
+  'receipt-conflict',
+  'policy-diagnostic',
+  'receipt-unsupported-legacy',
+  'binding-conflict',
+  'binding-stale',
+  'repository-identity-unavailable',
+  'pin-not-commit',
+  'receipt-absent',
+  'pinned-commit-not-prepared',
+  'current-not-receipt-owned',
+  'unowned-skill-copy',
+  'no-matching-prepared-set',
+  'ambiguous-match',
+  'candidate-error',
+  'local-instructions-differ',
+  'prepared-files-missing',
+] as const;
+
+export type DistributionCauseCode = (typeof DISTRIBUTION_CAUSE_CODES)[number];
+
+/**
+ * Names the check behind a refused verdict. `paths` appears only with
+ * `current-not-receipt-owned` and `unowned-skill-copy` (operator decision Q3):
+ * data-root-relative paths for the former, HOME-relative paths for the latter,
+ * always with `/` separators.
+ */
+export interface DistributionSelectionCause {
+  code: DistributionCauseCode;
+  paths?: string[];
+}
+
 export interface DistributionSelectionReport {
   schemaVersion: 1;
   repository: string | null;
@@ -96,6 +134,7 @@ export interface DistributionSelectionReport {
   receipt: {
     status: 'verified' | 'absent' | 'unsupported-legacy' | 'conflict';
   };
+  cause?: DistributionSelectionCause;
   mutation: 'none';
 }
 
@@ -1431,6 +1470,39 @@ function readBinding(
   }
 }
 
+/** Verdicts that refuse a route, so each must carry a `cause` (#5550). */
+const REFUSED_VERDICTS: ReadonlySet<DistributionSelectionReport['verdict']> =
+  new Set(['migration-required', 'not-verified-usable', 'preparation-missing']);
+
+/** The verdicts each cause code may accompany (#5550). */
+const CAUSE_VERDICTS: Record<
+  DistributionCauseCode,
+  readonly DistributionSelectionReport['verdict'][]
+> = {
+  'receipt-conflict': ['not-verified-usable'],
+  'policy-diagnostic': ['not-verified-usable'],
+  'receipt-unsupported-legacy': ['migration-required'],
+  'binding-conflict': ['not-verified-usable'],
+  'binding-stale': ['migration-required'],
+  'repository-identity-unavailable': ['not-verified-usable'],
+  'pin-not-commit': ['not-verified-usable'],
+  'receipt-absent': ['not-verified-usable', 'migration-required'],
+  'pinned-commit-not-prepared': ['not-verified-usable', 'migration-required'],
+  'current-not-receipt-owned': ['migration-required'],
+  'unowned-skill-copy': ['migration-required'],
+  'no-matching-prepared-set': ['migration-required'],
+  'ambiguous-match': ['not-verified-usable'],
+  'candidate-error': ['not-verified-usable'],
+  'local-instructions-differ': ['migration-required'],
+  'prepared-files-missing': ['preparation-missing'],
+};
+
+/** The causes that may carry `paths` (#5550). */
+const PATH_CAUSES: ReadonlySet<DistributionCauseCode> = new Set([
+  'current-not-receipt-owned',
+  'unowned-skill-copy',
+]);
+
 function report(
   value: DistributionSelectionReport,
 ): DistributionSelectionReport {
@@ -1439,6 +1511,19 @@ function report(
     throw new Error(
       `selection report violates its schema: ${errors.join('; ')}`,
     );
+  const refused = REFUSED_VERDICTS.has(value.verdict);
+  if (refused !== (value.cause !== undefined))
+    throw new Error(
+      `selection verdict ${value.verdict} must ${refused ? '' : 'not '}carry a cause`,
+    );
+  if (value.cause !== undefined) {
+    if (!CAUSE_VERDICTS[value.cause.code].includes(value.verdict))
+      throw new Error(
+        `cause ${value.cause.code} does not accompany verdict ${value.verdict}`,
+      );
+    if (value.cause.paths !== undefined && !PATH_CAUSES.has(value.cause.code))
+      throw new Error(`cause ${value.cause.code} does not carry paths`);
+  }
   return value;
 }
 
@@ -1465,6 +1550,102 @@ function baseReport(
   });
 }
 
+/** A path relative to `base` with `/` separators on every platform. */
+function posixRelative(base: string, path: string): string {
+  return relative(base, path).split(sep).join('/');
+}
+
+/**
+ * The data-root-relative paths that keep `current` from being receipt-owned
+ * (#5550): `current` whenever it exists, and the version directory it points
+ * to only when that directory lies directly under the data root, its name
+ * passes `VERSION_RE`, it exists, and the receipt does not list it. A target
+ * outside the data root is never listed. Empty when `current` does not exist.
+ */
+function currentCausePaths(
+  ctx: SelectionContext,
+  entries: readonly ReceiptEntry[],
+): string[] {
+  let stat: nodeFs.Stats;
+  try {
+    stat = ctx.fs.lstatSync(ctx.currentPath);
+  } catch {
+    return [];
+  }
+  const paths = [posixRelative(ctx.dataRoot, ctx.currentPath)];
+  if (!stat.isSymbolicLink()) return paths;
+  let target: string;
+  try {
+    target = resolve(ctx.dataRoot, ctx.fs.readlinkSync(ctx.currentPath));
+  } catch {
+    return paths;
+  }
+  if (dirname(target) !== ctx.dataRoot || !VERSION_RE.test(basename(target)))
+    return paths;
+  if (receiptEntry(entries, target) !== undefined) return paths;
+  try {
+    if (!ctx.fs.lstatSync(target).isDirectory()) return paths;
+  } catch {
+    return paths;
+  }
+  paths.push(posixRelative(ctx.dataRoot, target));
+  return paths;
+}
+
+/**
+ * The HOME-relative `SKILL.md` paths of the skill copies that block selection
+ * (#5550, #4243 Case 1): regular files with no receipt entry. A link is not a
+ * regular file and is not listed. Empty when HOME is unknown.
+ */
+function unownedSkillCausePaths(
+  ctx: SelectionContext,
+  entries: readonly ReceiptEntry[],
+): string[] {
+  const home = ctx.home;
+  if (home === null) return [];
+  const paths: string[] = [];
+  for (const name of ['issue-authoring', 'idd-spec-audit']) {
+    for (const base of ['.claude', '.agents']) {
+      const file = join(home, base, 'skills', name, 'SKILL.md');
+      let stat: nodeFs.Stats;
+      try {
+        stat = ctx.fs.lstatSync(file);
+      } catch {
+        continue;
+      }
+      if (!stat.isFile() || receiptEntry(entries, file) !== undefined) continue;
+      paths.push(`${base}/skills/${name}/SKILL.md`);
+    }
+  }
+  return paths;
+}
+
+/**
+ * The cause for a route that found no prepared candidate (#5550). Receipt
+ * absence comes first, then a pinned route, then `current` not receipt-owned,
+ * then an unowned skill copy, and otherwise no prepared set matches the owned
+ * install.
+ */
+function missingCandidateCause(
+  ctx: SelectionContext,
+  receipt: ReceiptSnapshot,
+  current: CurrentLink | null,
+  pinned: boolean,
+): DistributionSelectionCause {
+  if (receipt.status === 'absent') return { code: 'receipt-absent' };
+  if (pinned) return { code: 'pinned-commit-not-prepared' };
+  if (current === null) {
+    const paths = currentCausePaths(ctx, receipt.entries);
+    return paths.length > 0
+      ? { code: 'current-not-receipt-owned', paths }
+      : { code: 'current-not-receipt-owned' };
+  }
+  const skillPaths = unownedSkillCausePaths(ctx, receipt.entries);
+  if (skillPaths.length > 0)
+    return { code: 'unowned-skill-copy', paths: skillPaths };
+  return { code: 'no-matching-prepared-set' };
+}
+
 function identityFromBinding(
   record: BindingRecord,
   sets: readonly PreparedSet[],
@@ -1480,6 +1661,7 @@ function inspectWithContext(
   const receipt = readReceiptSnapshot(ctx);
   if (receipt.status === 'conflict') {
     return baseReport(ctx, 'conflict', {
+      cause: { code: 'receipt-conflict' },
       verdict: 'not-verified-usable',
       compatibility: 'incompatible',
       recovery: 'reselect',
@@ -1487,6 +1669,7 @@ function inspectWithContext(
   }
   if (ctx.policyDiagnostic !== null) {
     const refusal = {
+      cause: { code: 'policy-diagnostic' },
       source: 'repository-local',
       verdict: 'not-verified-usable',
       compatibility: 'incompatible',
@@ -1513,7 +1696,10 @@ function inspectWithContext(
     return baseReport(ctx, receipt.status, refusal);
   }
   if (receipt.status === 'unsupported-legacy') {
-    return baseReport(ctx, receipt.status, { source: 'legacy-receipt' });
+    return baseReport(ctx, receipt.status, {
+      cause: { code: 'receipt-unsupported-legacy' },
+      source: 'legacy-receipt',
+    });
   }
   const current = readCurrentLink(ctx, receipt.entries);
   const version = packageVersion(ctx.packageSpec, current);
@@ -1521,6 +1707,7 @@ function inspectWithContext(
   const binding = readBinding(ctx, receipt.entries);
   if (binding.conflict !== null) {
     return baseReport(ctx, 'conflict', {
+      cause: { code: 'binding-conflict' },
       verdict: 'not-verified-usable',
       compatibility: 'incompatible',
       recovery: 'reselect',
@@ -1545,6 +1732,7 @@ function inspectWithContext(
           loaded.invalidCommits.has(selectedCommit)
         ) {
           return baseReport(ctx, 'conflict', {
+            cause: { code: 'candidate-error' },
             source: 'repository-local',
             verdict: 'not-verified-usable',
             compatibility: 'incompatible',
@@ -1556,6 +1744,7 @@ function inspectWithContext(
         }
         if (bound.packageSpec !== ctx.packageSpec) {
           return baseReport(ctx, receipt.status, {
+            cause: { code: 'binding-stale' },
             source: 'repository-local',
             verdict: 'migration-required',
             packageVersion: version,
@@ -1564,8 +1753,19 @@ function inspectWithContext(
           });
         }
         const set = identityFromBinding(bound, loaded.sets);
-        if (set === null || !localInstructionsMatchSet(ctx, set)) {
+        if (set === null) {
           return baseReport(ctx, receipt.status, {
+            cause: { code: 'binding-stale' },
+            source: 'repository-local',
+            verdict: 'migration-required',
+            packageVersion: version,
+            session: { id: ctx.sessionId, binding: 'bound' },
+            previousVerifiedSet: cloneJson(bound.selected),
+          });
+        }
+        if (!localInstructionsMatchSet(ctx, set)) {
+          return baseReport(ctx, receipt.status, {
+            cause: { code: 'local-instructions-differ' },
             source: 'repository-local',
             verdict: 'migration-required',
             packageVersion: version,
@@ -1575,6 +1775,7 @@ function inspectWithContext(
         }
         if (set.preparationMissing) {
           return baseReport(ctx, receipt.status, {
+            cause: { code: 'prepared-files-missing' },
             source: 'repository-local',
             verdict: 'preparation-missing',
             selected: cloneJson(bound.selected),
@@ -1606,6 +1807,7 @@ function inspectWithContext(
         const pinnedCommit = pinCommit(ctx.packageSpec);
         if (pinnedCommit === null) {
           return baseReport(ctx, receipt.status, {
+            cause: { code: 'pin-not-commit' },
             source: 'repository-local',
             verdict: 'not-verified-usable',
             packageVersion: version,
@@ -1622,12 +1824,19 @@ function inspectWithContext(
         );
         if (matches.length > 1) {
           const commits = new Set(matches.map((set) => set.commit));
+          if (version !== null && commits.size > 1) {
+            return baseReport(ctx, receipt.status, {
+              source: 'repository-local',
+              verdict: 'distinct-builds',
+              packageVersion: version,
+              compatibility: 'unknown',
+              recovery: 'reselect',
+            });
+          }
           return baseReport(ctx, receipt.status, {
+            cause: { code: 'ambiguous-match' },
             source: 'repository-local',
-            verdict:
-              version !== null && commits.size > 1
-                ? 'distinct-builds'
-                : 'not-verified-usable',
+            verdict: 'not-verified-usable',
             packageVersion: version,
             compatibility: 'unknown',
             recovery: 'reselect',
@@ -1638,6 +1847,7 @@ function inspectWithContext(
 
       if (candidate === null && loaded.errors.length > 0) {
         return baseReport(ctx, 'conflict', {
+          cause: { code: 'candidate-error' },
           source: ctx.packageSpec === null ? 'unknown' : 'repository-pin',
           verdict: 'not-verified-usable',
           compatibility: 'incompatible',
@@ -1647,6 +1857,7 @@ function inspectWithContext(
       }
       if (candidate !== null && loaded.invalidCommits.has(candidate.commit)) {
         return baseReport(ctx, 'conflict', {
+          cause: { code: 'candidate-error' },
           source: 'repository-local',
           verdict: 'not-verified-usable',
           compatibility: 'incompatible',
@@ -1656,6 +1867,12 @@ function inspectWithContext(
       }
       if (candidate === null) {
         return baseReport(ctx, receipt.status, {
+          cause: missingCandidateCause(
+            ctx,
+            receipt,
+            current,
+            ctx.packageSpec !== null,
+          ),
           source: 'repository-local',
           verdict: 'migration-required',
           packageVersion: version,
@@ -1663,6 +1880,7 @@ function inspectWithContext(
       }
       if (candidate.preparationMissing) {
         return baseReport(ctx, receipt.status, {
+          cause: { code: 'prepared-files-missing' },
           source: 'repository-local',
           verdict: 'preparation-missing',
           selected: cloneJson(candidate.identity),
@@ -1674,6 +1892,7 @@ function inspectWithContext(
       }
       if (!localInstructionsMatchSet(ctx, candidate)) {
         return baseReport(ctx, receipt.status, {
+          cause: { code: 'local-instructions-differ' },
           source: 'repository-local',
           verdict: 'migration-required',
           packageVersion: version,
@@ -1695,6 +1914,7 @@ function inspectWithContext(
   // still requires a complete prepared-set inventory.
   if (bound === null && loaded.errors.length > 0) {
     return baseReport(ctx, 'conflict', {
+      cause: { code: 'candidate-error' },
       source: ctx.packageSpec === null ? 'unknown' : 'repository-pin',
       verdict: 'not-verified-usable',
       compatibility: 'incompatible',
@@ -1706,6 +1926,7 @@ function inspectWithContext(
     const pinned = ctx.packageSpec;
     if (pinned !== null && pinCommit(pinned) === null) {
       return baseReport(ctx, receipt.status, {
+        cause: { code: 'pin-not-commit' },
         session: { id: ctx.sessionId, binding: 'bound' },
         source: 'repository-pin',
         verdict: 'not-verified-usable',
@@ -1723,6 +1944,7 @@ function inspectWithContext(
       loaded.invalidCommits.has(selectedCommit)
     ) {
       return baseReport(ctx, 'conflict', {
+        cause: { code: 'candidate-error' },
         session: { id: ctx.sessionId, binding: 'bound' },
         source: bound.source,
         verdict: 'not-verified-usable',
@@ -1734,6 +1956,7 @@ function inspectWithContext(
     }
     if (bound.packageSpec !== pinned) {
       return baseReport(ctx, receipt.status, {
+        cause: { code: 'binding-stale' },
         session: { id: ctx.sessionId, binding: 'bound' },
         source: bound.source,
         verdict: 'migration-required',
@@ -1744,6 +1967,7 @@ function inspectWithContext(
     const set = identityFromBinding(bound, loaded.sets);
     if (set === null) {
       return baseReport(ctx, receipt.status, {
+        cause: { code: 'binding-stale' },
         session: { id: ctx.sessionId, binding: 'bound' },
         source: bound.source,
         verdict: 'migration-required',
@@ -1753,6 +1977,7 @@ function inspectWithContext(
     }
     if (set.preparationMissing) {
       return baseReport(ctx, receipt.status, {
+        cause: { code: 'prepared-files-missing' },
         session: { id: ctx.sessionId, binding: 'bound' },
         source: bound.source,
         verdict: 'preparation-missing',
@@ -1781,6 +2006,7 @@ function inspectWithContext(
     ctx.packageSpec !== null
   ) {
     return baseReport(ctx, receipt.status, {
+      cause: { code: 'repository-identity-unavailable' },
       source: ctx.repository === null ? 'unknown' : 'repository-pin',
       verdict: 'not-verified-usable',
       compatibility: 'unknown',
@@ -1791,6 +2017,7 @@ function inspectWithContext(
   if (ctx.repository === null || ctx.mainWorktreeRoot === null) {
     if (loaded.errors.length > 0) {
       return baseReport(ctx, 'conflict', {
+        cause: { code: 'candidate-error' },
         source: 'installed-bundle',
         verdict: 'not-verified-usable',
         compatibility: 'incompatible',
@@ -1807,6 +2034,7 @@ function inspectWithContext(
     if (matches.length === 1) {
       if (matches[0].preparationMissing) {
         return baseReport(ctx, receipt.status, {
+          cause: { code: 'prepared-files-missing' },
           source: 'installed-bundle',
           verdict: 'preparation-missing',
           selected: cloneJson(matches[0].identity),
@@ -1828,6 +2056,7 @@ function inspectWithContext(
     }
     if (matches.length > 1) {
       return baseReport(ctx, receipt.status, {
+        cause: { code: 'ambiguous-match' },
         source: 'installed-bundle',
         verdict: 'not-verified-usable',
         compatibility: 'unknown',
@@ -1836,6 +2065,12 @@ function inspectWithContext(
       });
     }
     return baseReport(ctx, receipt.status, {
+      cause: missingCandidateCause(
+        ctx,
+        receipt,
+        current,
+        ctx.packageSpec !== null,
+      ),
       source: 'installed-bundle',
       verdict: 'migration-required',
       packageVersion: version,
@@ -1845,6 +2080,7 @@ function inspectWithContext(
   if (ctx.packageSpec !== null) {
     if (explicitCommit === null) {
       return baseReport(ctx, receipt.status, {
+        cause: { code: 'pin-not-commit' },
         source: 'repository-pin',
         verdict: 'not-verified-usable',
         compatibility: 'unknown',
@@ -1858,6 +2094,7 @@ function inspectWithContext(
     if (set !== null) {
       if (set.preparationMissing) {
         return baseReport(ctx, receipt.status, {
+          cause: { code: 'prepared-files-missing' },
           source: 'repository-pin',
           verdict: 'preparation-missing',
           selected: cloneJson(set.identity),
@@ -1878,6 +2115,12 @@ function inspectWithContext(
       });
     }
     return baseReport(ctx, receipt.status, {
+      cause: missingCandidateCause(
+        ctx,
+        receipt,
+        current,
+        ctx.packageSpec !== null,
+      ),
       source: 'repository-pin',
       verdict: 'not-verified-usable',
       compatibility: 'unknown',
@@ -1887,6 +2130,12 @@ function inspectWithContext(
   }
   if (current === null) {
     return baseReport(ctx, receipt.status, {
+      cause: missingCandidateCause(
+        ctx,
+        receipt,
+        current,
+        ctx.packageSpec !== null,
+      ),
       source: ctx.packageSpec === null ? 'unknown' : 'repository-pin',
       packageVersion: version,
     });
@@ -1897,6 +2146,7 @@ function inspectWithContext(
   if (matches.length === 1) {
     if (matches[0].preparationMissing) {
       return baseReport(ctx, receipt.status, {
+        cause: { code: 'prepared-files-missing' },
         source: 'global-current',
         verdict: 'preparation-missing',
         selected: cloneJson(matches[0].identity),
@@ -1928,6 +2178,7 @@ function inspectWithContext(
       });
     }
     return baseReport(ctx, receipt.status, {
+      cause: { code: 'ambiguous-match' },
       source: ctx.packageSpec === null ? 'global-current' : 'repository-pin',
       verdict: 'not-verified-usable',
       compatibility: 'unknown',
@@ -1936,6 +2187,12 @@ function inspectWithContext(
     });
   }
   return baseReport(ctx, receipt.status, {
+    cause: missingCandidateCause(
+      ctx,
+      receipt,
+      current,
+      ctx.packageSpec !== null,
+    ),
     source: ctx.packageSpec === null ? 'unknown' : 'repository-pin',
     packageVersion: version,
   });

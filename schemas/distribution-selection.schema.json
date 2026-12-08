@@ -864,6 +864,47 @@
         }
       }
     },
+    "cause": {
+      "type": "object",
+      "required": [
+        "code"
+      ],
+      "additionalProperties": false,
+      "description": "Names the check behind a refused verdict: `migration-required`, `not-verified-usable`, or `preparation-missing`. It is absent for every other verdict. Each code accompanies only the verdicts that its row in the #5550 table assigns it, and `report()` in `src/scripts/distribution-selection.mts` enforces that pairing, the presence rule, and the rule that only `current-not-receipt-owned` and `unowned-skill-copy` carry `paths`.",
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "receipt-conflict",
+            "policy-diagnostic",
+            "receipt-unsupported-legacy",
+            "binding-conflict",
+            "binding-stale",
+            "repository-identity-unavailable",
+            "pin-not-commit",
+            "receipt-absent",
+            "pinned-commit-not-prepared",
+            "current-not-receipt-owned",
+            "unowned-skill-copy",
+            "no-matching-prepared-set",
+            "ambiguous-match",
+            "candidate-error",
+            "local-instructions-differ",
+            "prepared-files-missing"
+          ],
+          "description": "Names the refusal check. `receipt-conflict` is an unreadable or corrupt receipt. `policy-diagnostic` is a policy or helper runtime diagnostic. `binding-conflict` is a session binding that conflicts with the receipt. `binding-stale` is a bound session whose pin changed or whose set is gone. `pin-not-commit` is a pin that is not a commit. `receipt-absent` is a missing receipt with no candidate. `pinned-commit-not-prepared` is a pinned commit with no prepared set. `current-not-receipt-owned` is a `current` link the receipt does not own. `unowned-skill-copy` is a skill copy the receipt does not own. `no-matching-prepared-set` is an owned install that matches no prepared set. `ambiguous-match` is several matching prepared sets. `candidate-error` is a prepared set that fails its manifest checks. `local-instructions-differ` is a local instruction tree that differs from the selected set. `prepared-files-missing` is a selected set that lost prepared files."
+        },
+        "paths": {
+          "type": "array",
+          "description": "Lists the blocking paths for `current-not-receipt-owned` (relative to the data root) and `unowned-skill-copy` (relative to HOME). Each value uses `/` separators and is never absolute, never contains a backslash, and never has a `..` segment.",
+          "items": {
+            "type": "string",
+            "pattern": "^(?!/)(?![A-Za-z]:)(?![\\s\\S]*\\\\)(?!([\\s\\S]*/)?\\.\\.(/|$))[\\s\\S]+$(?![\\s\\S])",
+            "description": "Names one blocking path, relative and with `/` separators."
+          }
+        }
+      }
+    },
     "mutation": {
       "type": "string",
       "enum": [
