@@ -231,10 +231,12 @@ with a `hint` names this step; the hint never changes the verdict.
   (`idd-advisory-wait.instructions.md`):
 
   1. Run **AW1**. If **SATISFIED** → this check is **satisfied**;
-     continue to the **CI** check. (This short circuit is always the
-     proven-coverage case — `LAST_COPILOT_COMMIT == PR_HEAD_SHA` —
-     since AW1 alone has no marker data to evaluate the settled-window
-     sub-case below; it never consults **AW3-S**.)
+     continue to the **CI** check. (This short circuit is the
+     proven-coverage case — `LAST_COPILOT_COMMIT == PR_HEAD_SHA` — or a
+     head settled by the low-risk tier (the definition under
+     **Primary advisory bot** in `idd-review-fix.instructions.md`); since
+     AW1 alone has no marker data to evaluate the settled-window
+     sub-case below, it never consults **AW3-S**.)
   2. Run **AW2** to fetch markers.
   3. Apply the **AW3** decision table:
      - **SATISFIED**, `COPILOT_PENDING` `"false"`, `COPILOT_PENDING_COVERS_HEAD`
