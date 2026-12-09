@@ -7,7 +7,7 @@ test('passes when template command rows avoid pnpm', () => {
   const overview = `
 | Name | Commands |
 | ---- | -------- |
-| **fix-validate** | \`npx dprint fmt "**/*.md"\` |
+| **fix-validate** | \`npx biome check --write\` |
 | **pre-push-validate** | \`npx markdownlint-cli2 "**/*.md"\` |
 | **post-fix-validate** | \`node --test tests/*.mjs\` |
 | **install-deps** | \`true\` |

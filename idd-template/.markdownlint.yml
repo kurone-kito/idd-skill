@@ -26,4 +26,4 @@ no-inline-html:
 # conforming OKF page. See
 # docs/customization.md#docs-bundle-frontmatter-convention-okf.
 single-title:
-  front_matter_title: ""
+  front_matter_title: ''
