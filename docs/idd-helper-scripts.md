@@ -8769,6 +8769,9 @@ to post it is the consuming track's job.
   The not-found message names whichever check-run name was actually
   searched, so a mismatch names its own cause instead of only its
   symptom
+- Companion refresh timing (batching dispositions, the E2 `review-baseline`
+  marker, and the residual triggers) is described in
+  [Companion refresh timing](#companion-refresh-timing).
 
 ### Manual recovery: budget-held instance after a waiver rebind
 
@@ -9017,6 +9020,44 @@ reflexively as any other CLI option.
   has been read, and it names a stopped read that left a record behind.
   Omit it for the ordinary single-issue case, where the claimed issue alone
   is the deliberate set (the empty set for a bound source).
+
+#### Companion refresh timing
+
+- Batching dispositions. A comment-family run waits the 45-second quiet
+  window and skips its `--apply` when a newer IDD-originated comment was
+  posted or edited meanwhile (`advisory-comment-debounce.mjs`). To let
+  that collapse the runs, post all replies and disposition comments of
+  one review pass (E6 or E13) back to back, each within 45 seconds of the
+  previous one. If an ack is outstanding (see the `review-ack` rule
+  above), post it first. A manual `--apply` is normally unnecessary after
+  the batch. If the companion run's debounce step failed, its rerun step
+  is skipped, so use the recovery path in
+  [Rerun-plan diagnosis](#rerun-plan-diagnosis-stuck-advisory-convergence).
+- Residual triggers. The debounce does not cover every trigger. A
+  `pull_request_review` run skips the debounce step (its `if:` in
+  `idd-advisory-convergence-comment.yml`), and the rerun step still runs
+  with `--refresh-latest`. A queued run can also be replaced by a later
+  trigger in the same concurrency group, because the group has
+  `cancel-in-progress: false` and no `queue:` key. If a queued review run
+  is replaced by a comment-family run, its `--refresh-latest` is lost;
+  the replacement carries a plain, budget-gated `--apply`.
+- The E2 baseline marker. The `review-baseline` marker posted before
+  triage is an IDD-originated comment, so it can start a plain refresh
+  that spends the one-rerun budget while dispositions are still owed.
+  Under `ciWait.rerunPolicy: rerun-once`, later plain `--apply` runs for
+  that run are then withheld (`rerunBudgetHeld`), except the
+  `liveCoverageRecoveryPlan` and `passedSiblingRecoveryPlan` entries
+  described in
+  [Rerun-plan diagnosis](#rerun-plan-diagnosis-stuck-advisory-convergence).
+
+Observed 2026-12-08 on kurone-kito/idd-skill#5604 (head `675b19b23`,
+issue 5536). Run 48137539753 attempts 1 and 2 failed on the job
+`idd-advisory-convergence` because a Copilot review thread had no valid
+disposition. The `review-baseline` comment started companion
+run 48138760782, which executed one rerun (attempt 2). The Codex companion
+run 48139816488 then withheld 2 rerun-eligible instances under
+`rerun-once`. Attempt 3 passed. See the
+[design rationale](idd-design-rationale.md#cite-the-observed-incident).
 
 #### Readiness branch fixture (#4697)
 
