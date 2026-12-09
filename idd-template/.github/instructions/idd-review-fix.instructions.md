@@ -544,8 +544,9 @@ the digest: the marker/hold as `Authoritative by`, the advisory
 wait/hold reason as `Open blockers`, and polling/E15/maintainer action
 as `Next action`.
 
-**Active polling loop** (when `COPILOT_PENDING` is `"true"`, or right
-after posting a **REQUEST_NEEDED**/**RECOVERY_NEEDED** marker above):
+**Active polling loop** (when `COPILOT_PENDING` is `"true"`, when
+`COPILOT_PENDING_GRAPHQL_ONLY` is `"true"` with a same-head marker, or
+right after posting a **REQUEST_NEEDED**/**RECOVERY_NEEDED** marker above):
 
 Do not post a new marker if a same-head one already exists — reuse the
 **earliest** `createdAt` among same-head markers (the clock starts at
@@ -571,7 +572,8 @@ Poll every `POLL_INTERVAL_MINUTES` minutes:
    markers only — untrusted marker-shaped comments remain activity). Any
    `updatedAt` newer than the polling watermark → return to E1
    immediately.
-3. Run **AW1**/**AW2** (refresh `COPILOT_PENDING`, `LAST_COPILOT_COMMIT`,
+3. Run **AW1**/**AW2** (refresh `COPILOT_PENDING`,
+   `COPILOT_PENDING_GRAPHQL_ONLY`, `LAST_COPILOT_COMMIT`,
    `EARLIEST_SAME_HEAD_AT`; apply **AW5** if the latter is empty), then
    **AW3**: **SATISFIED** → apply step 4's same non-pending
    `staleRequestRecovery` consultation before exiting, then apply step
