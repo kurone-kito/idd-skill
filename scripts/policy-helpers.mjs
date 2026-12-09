@@ -2432,11 +2432,11 @@ export function relaxStepForReviewCount(
       counted += 1;
     }
   }
-  const countStep = counted >= 2 ? 2 : counted;
+  const countStep = Math.min(counted, 2);
   const extra =
     advisoryConverged === true && valid.length > 0 && countStep < 2 ? 1 : 0;
   const sum = countStep + extra;
-  const step = sum >= 2 ? 2 : sum;
+  const step = Math.min(sum, 2);
   return {
     step,
     raisedByConvergence: step > countStep,

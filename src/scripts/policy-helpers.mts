@@ -3313,11 +3313,11 @@ export function relaxStepForReviewCount(
       counted += 1;
     }
   }
-  const countStep: RelaxStep = counted >= 2 ? 2 : (counted as RelaxStep);
+  const countStep: RelaxStep = Math.min(counted, 2) as RelaxStep;
   const extra =
     advisoryConverged === true && valid.length > 0 && countStep < 2 ? 1 : 0;
   const sum = countStep + extra;
-  const step: RelaxStep = sum >= 2 ? 2 : (sum as RelaxStep);
+  const step: RelaxStep = Math.min(sum, 2) as RelaxStep;
   return {
     step,
     raisedByConvergence: step > countStep,
