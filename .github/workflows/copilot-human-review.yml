@@ -21,9 +21,9 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       PR_NUMBER: ${{ github.event.pull_request.number || github.event.inputs.pr_number }}
-      BOT_REST_LOGIN: "copilot-pull-request-reviewer[bot]"
-      BOT_REST_LOGIN_BARE: "copilot-pull-request-reviewer"
-      BOT_ALIAS_LOGIN: "copilot"
+      BOT_REST_LOGIN: 'copilot-pull-request-reviewer[bot]'
+      BOT_REST_LOGIN_BARE: 'copilot-pull-request-reviewer'
+      BOT_ALIAS_LOGIN: 'copilot'
     steps:
       - id: decide
         name: Decide whether a request is needed
