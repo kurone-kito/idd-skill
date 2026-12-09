@@ -1606,20 +1606,30 @@ test('AW1 stops when the GraphQL reviewRequests nodes are not a list (#5536)', {
   }
 });
 
-test('AW1 stops when the GraphQL reviewRequests answer has no usable pageInfo (#5536)', {
+test('AW1 reports a pageInfo without a boolean hasNextPage as malformed, not truncated (#5536, #5606)', {
   skip: SKIP_REASON ?? false,
 }, () => {
-  for (const pageInfo of [null, {}, { hasNextPage: null }]) {
+  for (const pageInfo of [
+    null,
+    {},
+    { hasNextPage: null },
+    { hasNextPage: 'false' },
+    { hasNextPage: 'true' },
+    { hasNextPage: 0 },
+  ]) {
     const run = runAw1({
       aw1Rest: REST_NO_COPILOT,
       aw1Requests: copilotRequests([], pageInfo),
       reviews: [],
     });
-    assert.equal(run.status, 2, run.stderr);
+    const label = JSON.stringify(pageInfo);
+    assert.equal(run.status, 2, `${label}: ${run.stderr}`);
     assert.match(
       run.stderr,
-      /reviewRequests read (malformed|truncated); not trusted/,
+      /reviewRequests read malformed; not trusted/,
+      label,
     );
+    assert.doesNotMatch(run.stderr, /reviewRequests read truncated/, label);
   }
 });
 

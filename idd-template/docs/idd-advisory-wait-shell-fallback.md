@@ -140,7 +140,7 @@ if [ "$COPILOT_PENDING" != "true" ] &&
   }
   printf '%s' "$COPILOT_REQUESTS_RAW" | jq -e '
     .data.repository.pullRequest.copilotRequests
-    | (.nodes | type == "array") and (.pageInfo | has("hasNextPage"))
+    | (.nodes | type == "array") and (.pageInfo.hasNextPage | type == "boolean")
   ' > /dev/null || {
     echo "reviewRequests read malformed; not trusted" >&2
     exit 2
