@@ -45,6 +45,41 @@ the reasoning behind this layout.
   authority, approvals, ownership, CI, or review. The fixed audience
   reflects the operator report observed 2026-10-26 in issue `#4743`.
 
+### Decision questions
+
+Every question that asks the operator to decide or act must follow this
+checklist, in this order:
+
+1. Put the exact reply needed in the first line.
+2. Include only the context the decision needs, do not repeat context
+   already present in the same message, and still explain enough to
+   understand the request.
+3. Explain each idd-skill-specific term needed for the decision in one
+   plain line; the glossary below covers only the six terms it lists.
+4. If you offer options, list each with its main cost and place the one
+   recommendation first.
+5. Cite rules by heading, never by line number.
+
+Item 5 exists because, observed 2026-12-08, sessions cited the question
+rule by line number and the number pointed at the wrong text (issue
+`#5602`).
+
+### idd-skill terms
+
+The glossary for checklist item 3 has exactly these six terms; each
+links to the heading that defines it.
+
+<!-- dprint-ignore-start -->
+<!-- markdownlint-disable MD013 -->
+- **Candidate files**: the `## Candidate files` list of repository paths an issue expects to edit; the effort limit counts these paths ([definition](skills/issue-authoring/references/contract.md#candidate-files-format)).
+- **Authoring hold**: the authoring label (default `status:authoring`) that keeps a published draft out of Discover and claim until a release is approved ([definition](skills/issue-authoring/references/contract.md#authoring-hold-and-release)).
+- **Needs-decision bucket**: the readiness bucket for work that depends on a product, policy, or design choice ([definition](skills/issue-authoring/references/contract.md#readiness-buckets)).
+- **Primary advisory bot**: the bot named by `advisoryWait.primaryBotLogin` (Copilot by default); the advisory-wait gate tracks its review ([definition](docs/policy-constants.md#advisory-review-defaults)).
+- **Non-primary advisory bot**: a bot listed in `advisoryBotLogins` or `secondaryBotLogin`, other than the primary; the advisory-wait gate tracks only the primary bot ([definition](docs/policy-constants.md#advisory-review-defaults)).
+- **Advisory-convergence waiver**: a `maintainer-authorized` exception that lets the merge gate pass when the advisory-convergence loop cannot converge, available only after the convergence deadline; it applies only to `kurone-kito/idd-skill` ([definition](docs/repository-policy-evidence.md#advisory-convergence-waiver-backstop)).
+<!-- markdownlint-enable MD013 -->
+<!-- dprint-ignore-end -->
+
 ## Minimum requirements
 
 - Match the conversational language to the user's language.

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -13,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { extractHeadingSlugs } from '../src/scripts/markdown-link-audit.mts';
 import { fixtureEnv } from './test-utils.mts';
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -1099,4 +1101,170 @@ test('A0-T step 1 stops without claiming on the four configured hold labels (#42
     step,
     /also stop without claiming: report the label name and the issue number/,
   );
+});
+
+// The question rule in AGENTS.md `## Conversation` gains a checklist and a
+// glossary (issue #5602). These checks read the real root file, not a fixture.
+function readAgentsLines(): string[] {
+  return readFileSync(join(REPO_ROOT, 'AGENTS.md'), 'utf8').split(/\r?\n/);
+}
+
+// Returns the lines of one `###` subsection that sits under `## Conversation`,
+// from the line after its heading up to the next heading of any level 1-3.
+function readConversationSubsection(heading: string): string[] {
+  const lines = readAgentsLines();
+  const conversation = lines.indexOf('## Conversation');
+  assert.ok(conversation >= 0, 'AGENTS.md has a ## Conversation section');
+  const sectionEnd = lines.findIndex(
+    (line, index) => index > conversation && line.startsWith('## '),
+  );
+  const start = lines.indexOf(heading);
+  assert.ok(
+    start > conversation && start < sectionEnd,
+    `${heading} sits under ## Conversation`,
+  );
+  const end = lines.findIndex(
+    (line, index) => index > start && /^#{1,3} /.test(line),
+  );
+  return lines.slice(start + 1, end === -1 ? lines.length : end);
+}
+
+test('AGENTS.md Conversation has a mandatory five-item decision-question checklist (#5602)', () => {
+  const body = readConversationSubsection('### Decision questions');
+  const flat = body.join(' ').replace(/\s+/g, ' ').trim();
+  const firstSentence = flat.slice(0, flat.search(/[:.]/) + 1);
+  for (const phrase of ['Every question', 'decide or act', 'must follow']) {
+    assert.ok(
+      firstSentence.includes(phrase),
+      `the first sentence makes the checklist mandatory (${phrase})`,
+    );
+  }
+  // Group each numbered item with its indented continuation lines.
+  const items: string[] = [];
+  for (const line of body) {
+    if (/^\d+\. /.test(line)) {
+      items.push(line);
+    } else if (items.length > 0 && /^ {3}\S/.test(line)) {
+      items[items.length - 1] += ` ${line.trim()}`;
+    }
+  }
+  assert.deepEqual(
+    items.map((item) => item.slice(0, item.indexOf('.'))),
+    ['1', '2', '3', '4', '5'],
+    'the checklist has five items numbered in order',
+  );
+  const itemPhrases = [
+    ['exact reply needed in the first line'],
+    [
+      'only the context the decision needs',
+      'do not repeat context already present in the same message',
+    ],
+    ['idd-skill-specific term', 'covers only the six terms it lists'],
+    ['main cost', 'one recommendation first'],
+    ['Cite rules by heading, never by line number'],
+  ];
+  for (const [index, phrases] of itemPhrases.entries()) {
+    for (const phrase of phrases) {
+      assert.ok(
+        items[index]?.includes(phrase),
+        `checklist item ${index + 1} says: ${phrase}`,
+      );
+    }
+  }
+});
+
+test('AGENTS.md idd-skill terms glossary has six one-line terms with resolving links (#5602)', () => {
+  const contract = 'skills/issue-authoring/references/contract.md';
+  const policyConstants = 'docs/policy-constants.md';
+  const policyEvidence = 'docs/repository-policy-evidence.md';
+  const glossary = [
+    {
+      term: 'Candidate files',
+      path: contract,
+      anchor: 'candidate-files-format',
+      literals: [],
+    },
+    {
+      term: 'Authoring hold',
+      path: contract,
+      anchor: 'authoring-hold-and-release',
+      literals: ['status:authoring'],
+    },
+    {
+      term: 'Needs-decision bucket',
+      path: contract,
+      anchor: 'readiness-buckets',
+      literals: [],
+    },
+    {
+      term: 'Primary advisory bot',
+      path: policyConstants,
+      anchor: 'advisory-review-defaults',
+      literals: ['advisoryWait.primaryBotLogin', 'Copilot'],
+    },
+    {
+      term: 'Non-primary advisory bot',
+      path: policyConstants,
+      anchor: 'advisory-review-defaults',
+      literals: ['advisoryBotLogins', 'secondaryBotLogin'],
+    },
+    {
+      term: 'Advisory-convergence waiver',
+      path: policyEvidence,
+      anchor: 'advisory-convergence-waiver-backstop',
+      literals: ['maintainer-authorized', 'kurone-kito/idd-skill'],
+    },
+  ];
+  const body = readConversationSubsection('### idd-skill terms');
+  const bullets = body.filter((line) => line.startsWith('- '));
+  assert.equal(bullets.length, glossary.length, 'exactly six glossary bullets');
+  // A wrapped bullet leaves an indented continuation line after the first
+  // bullet; only bullets, blank lines, and HTML comments may follow it.
+  const afterFirstBullet = body
+    .slice(body.findIndex((line) => line.startsWith('- ')))
+    .filter((line) => {
+      const text = line.trim();
+      return (
+        text !== '' &&
+        !line.startsWith('- ') &&
+        !(text.startsWith('<!--') && text.endsWith('-->'))
+      );
+    });
+  assert.deepEqual(afterFirstBullet, [], 'each definition is one line');
+  for (const [index, entry] of glossary.entries()) {
+    const bullet = bullets[index] ?? '';
+    assert.ok(
+      bullet.startsWith(`- **${entry.term}**: `),
+      `bullet ${index + 1} defines ${entry.term}`,
+    );
+    const links = [...bullet.matchAll(/\]\(([^)\s]+)\)/g)].map(
+      (match) => match[1],
+    );
+    assert.deepEqual(
+      links,
+      [`${entry.path}#${entry.anchor}`],
+      `${entry.term} links to its defining heading`,
+    );
+    assert.ok(existsSync(join(REPO_ROOT, entry.path)), `${entry.path} exists`);
+    const linked = readFileSync(join(REPO_ROOT, entry.path), 'utf8');
+    assert.ok(
+      extractHeadingSlugs(linked).includes(entry.anchor),
+      `${entry.path} has a heading that slugs to #${entry.anchor}`,
+    );
+    for (const literal of entry.literals) {
+      assert.ok(linked.includes(literal), `${entry.path} contains ${literal}`);
+      assert.ok(bullet.includes(literal), `${entry.term} uses ${literal}`);
+    }
+    // Every code span in the definition is a literal its linked file carries.
+    for (const span of bullet.matchAll(/`([^`]+)`/g)) {
+      assert.ok(
+        linked.includes(span[1] ?? ''),
+        `${entry.term}: \`${span[1]}\` occurs in ${entry.path}`,
+      );
+    }
+  }
+});
+
+test('AGENTS.md cites no rule by line number (#5602)', () => {
+  assert.doesNotMatch(readAgentsLines().join('\n'), /#L\d/);
 });
