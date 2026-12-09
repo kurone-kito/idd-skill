@@ -9029,7 +9029,10 @@ reflexively as any other CLI option.
   that collapse the runs, post all replies and disposition comments of
   one review pass (E6 or E13) back to back, each within 45 seconds of the
   previous one. If an ack is outstanding (see the `review-ack` rule
-  above), post it first; add no manual `--apply` after the batch.
+  above), post it first. A manual `--apply` is normally unnecessary after
+  the batch. If the companion run's debounce step failed, its rerun step
+  is skipped, so use the recovery path in
+  [Rerun-plan diagnosis](#rerun-plan-diagnosis-stuck-advisory-convergence).
 - Residual triggers. The debounce does not cover every trigger. A
   `pull_request_review` run skips the debounce step (its `if:` in
   `idd-advisory-convergence-comment.yml`), and the rerun step still runs
