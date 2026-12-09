@@ -13,7 +13,7 @@ name: Linting workflow
 # tests. Each static audit command also runs via `pnpm run check` in
 # pnpm-boundary.yml — that overlap is intentional redundancy proving
 # both the installed and the bare-node runtimes. The formatting and
-# spelling tools (dprint, cspell, markdownlint) run exactly once, in
+# spelling tools (Biome, cspell, markdownlint) run exactly once, in
 # pnpm-boundary.yml. The full test suite runs only in the installed
 # pnpm-boundary test shards.
 on:

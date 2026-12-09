@@ -127,7 +127,6 @@ export function defaultCheckGroups(npmExecPath) {
       prerequisite: needsPnpm,
       commands: [
         exec('biome', ['biome', 'check', '--error-on-warnings']),
-        exec('dprint', ['dprint', 'check', '**/*.md']),
         exec('cspell', ['cspell', 'lint', '**', '--no-progress']),
         exec('markdownlint', ['markdownlint-cli2', '**/*.md']),
         node('code-span-wrap', 'scripts/audit-code-span-wrap.mjs'),
