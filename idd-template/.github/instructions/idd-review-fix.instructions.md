@@ -572,9 +572,9 @@ Poll every `POLL_INTERVAL_MINUTES` minutes:
    markers only — untrusted marker-shaped comments remain activity). Any
    `updatedAt` newer than the polling watermark → return to E1
    immediately.
-3. Run **AW1**/**AW2** (refresh `COPILOT_PENDING`,
-   `COPILOT_PENDING_GRAPHQL_ONLY`, `LAST_COPILOT_COMMIT`,
-   `EARLIEST_SAME_HEAD_AT`; apply **AW5** if the latter is empty), then
+3. Run **AW1**/**AW2** (refresh `COPILOT_PENDING`, `LAST_COPILOT_COMMIT`,
+   `EARLIEST_SAME_HEAD_AT`; shell fallback adds
+   `COPILOT_PENDING_GRAPHQL_ONLY`; apply **AW5** if the latter is empty), then
    **AW3**: **SATISFIED** → apply step 4's same non-pending
    `staleRequestRecovery` consultation before exiting, then apply step
    5, proceed to E15; **HOLD** → post **AW4**/**AW5** hold and stop;
