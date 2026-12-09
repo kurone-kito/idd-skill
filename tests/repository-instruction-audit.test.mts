@@ -1222,12 +1222,14 @@ test('AGENTS.md idd-skill terms glossary has six one-line terms with resolving l
   // bullet; only bullets, blank lines, and HTML comments may follow it.
   const afterFirstBullet = body
     .slice(body.findIndex((line) => line.startsWith('- ')))
-    .filter(
-      (line) =>
-        line.trim() !== '' &&
+    .filter((line) => {
+      const text = line.trim();
+      return (
+        text !== '' &&
         !line.startsWith('- ') &&
-        !/^<!--.*-->$/.test(line.trim()),
-    );
+        !(text.startsWith('<!--') && text.endsWith('-->'))
+      );
+    });
   assert.deepEqual(afterFirstBullet, [], 'each definition is one line');
   for (const [index, entry] of glossary.entries()) {
     const bullet = bullets[index] ?? '';
