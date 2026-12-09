@@ -3554,9 +3554,9 @@ test('decodeGithubReadmeBase64 rejects literal jq-null and non-multiple-of-4 len
 const PROJECT_COMMANDS_TABLE = [
   '| Name | Commands |',
   '| --- | --- |',
-  '| **fix-validate** | `npx dprint fmt` |',
-  '| **pre-push-validate** | `npx dprint check` |',
-  '| **post-fix-validate** | `npx dprint fmt` |',
+  '| **fix-validate** | `npx biome check --write` |',
+  '| **pre-push-validate** | `npx biome check` |',
+  '| **post-fix-validate** | `npx biome check --write` |',
   '| **install-deps** | `true` |',
   '',
 ].join('\n');
@@ -3667,7 +3667,7 @@ test('checkProjectCommands reads the table from idd-overview-core', () => {
     const report = emptyReport(dir);
     const commands = checkProjectCommands(dir, report);
     assert.ok(commands instanceof Map);
-    assert.equal(commands?.get('fix-validate'), 'npx dprint fmt');
+    assert.equal(commands?.get('fix-validate'), 'npx biome check --write');
     assert.deepEqual(report.errors, []);
   } finally {
     rmSync(dir, { recursive: true, force: true });
