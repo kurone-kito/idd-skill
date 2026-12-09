@@ -11,9 +11,9 @@
   "trustedMarkerActors": ["copilot-cli"],
   "commands": {
     "install-deps": "true",
-    "fix-validate": "npx dprint fmt",
-    "pre-push-validate": "npx dprint check",
-    "post-fix-validate": "npx dprint fmt && npx markdownlint-cli2"
+    "fix-validate": "npx biome check --write",
+    "pre-push-validate": "npx biome check",
+    "post-fix-validate": "npx biome check --write && npx markdownlint-cli2"
   },
   "issueAuthoring": {
     "maxClarificationRounds": 3,

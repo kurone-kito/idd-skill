@@ -913,9 +913,9 @@ test('pre-merge-readiness.mjs CLI: a configured providerHealth policy changes no
       trustedMarkerActors: [],
       commands: {
         'install-deps': 'true',
-        'fix-validate': 'npx dprint fmt',
-        'pre-push-validate': 'npx dprint check',
-        'post-fix-validate': 'npx dprint fmt && npx markdownlint-cli2',
+        'fix-validate': 'npx biome check --write',
+        'pre-push-validate': 'npx biome check',
+        'post-fix-validate': 'npx biome check --write && npx markdownlint-cli2',
       },
       providerHealth: { minCorroboratingPrs: 5, samplingWindow: 'PT6H' },
     }),
