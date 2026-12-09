@@ -55,6 +55,16 @@ self-contained and concise, without repeating context already present in
 the same ask. This changes question wording only, not when
 the workflow asks, who may approve, required evidence, or policy fields.
 
+1. Put the exact reply needed in the first line.
+2. Include only the context the decision needs, do not repeat context
+   already present in the same message, and still explain enough to
+   understand the request.
+3. Explain each idd-skill-specific term needed for the decision in one
+   plain line; the glossary in `AGENTS.md` covers only the six terms it lists.
+4. If you offer options, list each with its main cost and place the one
+   recommendation first.
+5. Cite rules by heading, never by line number.
+
 ## Trigger policy
 
 Invoke the skill when one or more of the following are true:

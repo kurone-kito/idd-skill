@@ -93,6 +93,16 @@ Examples of how to explain a term, consequence, and requested action:
   the evidence before continuing.” An observed forced-handoff case is
   documented for [issue #3597](idd-resume-detail.md), observed 2026-09-30.
 
+1. Put the exact reply needed in the first line.
+2. Include only the context the decision needs, do not repeat context
+   already present in the same message, and still explain enough to
+   understand the request.
+3. Explain each idd-skill-specific term needed for the decision in one
+   plain line; the glossary in `AGENTS.md` covers only the six terms it lists.
+4. If you offer options, list each with its main cost and place the one
+   recommendation first.
+5. Cite rules by heading, never by line number.
+
 ## Entry points and auto-load expectations
 
 | Agent / surface         | Read first                        | Automatically available IDD context                                                                                                                                                                                                                                                                                                                            | Open manually                                                                                                                                                                                                                                                                                      |
