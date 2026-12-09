@@ -277,6 +277,10 @@ with a `hint` names this step; the hint never changes the verdict.
        `SETTLED_WINDOW_MINUTES` min) → wait the remainder of the settled
        window (same polling rules), then **go back to the first
        condition in F2**.
+     - **WAIT** (`COPILOT_PENDING_GRAPHQL_ONLY` is `"true"`, elapsed >=
+       `SETTLED_WINDOW_MINUTES` min) → poll every `POLL_INTERVAL_MINUTES`
+       min (same polling rules), then **go back to the first
+       condition in F2**.
 
   GitHub removes a reviewer from `requested_reviewers` on review
   submission or manual cancellation — either counts as no longer

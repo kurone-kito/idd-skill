@@ -159,12 +159,11 @@ AW3 inputs:
   unless any same-head review is not a v2 overview, has suppressed
   items, or holds a cited item: hold (AW4).
 - `COPILOT_PENDING` — `true` if Copilot is in `requested_reviewers`.
-  Observed once: `false` can lag a re-request or empty on submit —
-  not idle proof. `LAST_COPILOT_COMMIT == PR_HEAD_SHA` is **SATISFIED**
-  unless AW1 holds. A same-head `false` uses the
-  shorter settled window.
+  `LAST_COPILOT_COMMIT == PR_HEAD_SHA` is **SATISFIED** unless AW1 holds.
 - `COPILOT_PENDING_COVERS_HEAD` — `true` if the latest Copilot
   `review_requested` event follows current HEAD's `committed` event.
+- `COPILOT_PENDING_GRAPHQL_ONLY` — `true` if only the GraphQL list names
+  Copilot, unless the timeline covers HEAD without a Copilot review of it.
 
 See [shell fallback AW1](../../docs/idd-advisory-wait-shell-fallback.md#aw1)
 for commands.
@@ -210,6 +209,7 @@ Evaluate top-to-bottom; first match wins.
 | `!= PR_HEAD_SHA` | `"true"` | no same-head marker | not proven; `REQUEST_MARKER_COUNT` >= `REQUEST_CAP` | — | `CAP_EXHAUSTED` |
 | `!= PR_HEAD_SHA` | `"true"` | marker exists | any | >= `PENDING_WINDOW_MINUTES` min | `SATISFIED` |
 | `!= PR_HEAD_SHA` | `"true"` | marker exists | any | < `PENDING_WINDOW_MINUTES` min | `WAIT` |
+| `!= PR_HEAD_SHA` | `"false"` | marker exists | GraphQL-only | any | `WAIT` |
 | `!= PR_HEAD_SHA` | `"false"` | marker exists | any | >= `SETTLED_WINDOW_MINUTES` min | `SATISFIED` |
 | `!= PR_HEAD_SHA` | `"false"` | marker exists | any | < `SETTLED_WINDOW_MINUTES` min | `WAIT` |
 | `!= PR_HEAD_SHA` | `"false"` | no same-head marker | `REQUEST_MARKER_COUNT` >= `REQUEST_CAP` | — | `CAP_EXHAUSTED` |
@@ -444,6 +444,8 @@ still needs a valid waiver), and F2/F3's `advisoryWait.copilotUnavailable`/
 `copilotUnavailableWaived` (`f3Outcome` unchanged; unwaived adds
 `copilot-terminal-unavailable` to `blockers[]`, additive to
 `advisory-wait` — do not merge on `f3Outcome: SATISFIED` alone here).
+On the advisory-wait route, a GraphQL-only `WAIT` posts no marker; a
+waiver does not clear it.
 
 **Unwaived**: post this hold and stop (no E14 loop, no merge bypass):
 
