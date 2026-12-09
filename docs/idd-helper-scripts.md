@@ -8906,10 +8906,15 @@ resolvable `pull_request`-family instance for the head, including one that
 already passes and one whose `rerun-once` budget is spent. It skips an
 instance whose run id could not be resolved, defers one that is still
 running instead of cancelling it, and returns nothing under a `"hold"`
-`ciWait.rerunPolicy`. It raises `run_attempt` the same way. This section
-changes nobody's permission to run either route: `gh run rerun` stays the
-maintainer's decision, and `--refresh-latest --apply` stays as
-`idd-ci.instructions.md` §Rerun mechanics documents it.
+`ciWait.rerunPolicy`. The implementation also leaves out an instance whose
+conclusion is `action_required`, a gated bot run that
+`idd-ci.instructions.md` §Rerun mechanics says never to rerun itself; the
+`--help` text does not list that exclusion. A separate non-bot instance
+for the same head, if one exists, is still rerun. It raises `run_attempt`
+the same way. This section changes nobody's permission to run either
+route: `gh run rerun` stays the maintainer's decision, and
+`--refresh-latest --apply` stays as `idd-ci.instructions.md` §Rerun
+mechanics documents it.
 
 **Stale workflow definition.** Either route reuses the original event's
 commit and workflow definition, so a rerun cannot pick up a workflow-file
