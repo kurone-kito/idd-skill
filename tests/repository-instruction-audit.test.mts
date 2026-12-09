@@ -1268,3 +1268,108 @@ test('AGENTS.md idd-skill terms glossary has six one-line terms with resolving l
 test('AGENTS.md cites no rule by line number (#5602)', () => {
   assert.doesNotMatch(readAgentsLines().join('\n'), /#L\d/);
 });
+
+// Issue #5603: the four authoring-side copies of the operator-question rule
+// end with the AGENTS.md checklist. These checks compare raw lines, wrapping
+// included, because the flattened #5602 check above cannot prove byte
+// identity. The expected text comes from the real AGENTS.md at test time.
+const OPERATOR_QUESTION_SOURCE =
+  'skills/issue-authoring/references/contract.md';
+const OPERATOR_QUESTION_MIRROR =
+  '.claude/skills/issue-authoring/references/contract.md';
+const OPERATOR_QUESTION_COPIES = [
+  OPERATOR_QUESTION_SOURCE,
+  OPERATOR_QUESTION_MIRROR,
+  'docs/issue-authoring-skill.md',
+  'docs/idd-workflow.md',
+];
+// The one allowed wording difference: a copy names the glossary instead of
+// pointing at "below", since the glossary lives in AGENTS.md only.
+const GLOSSARY_BELOW = 'the glossary below covers only the six terms it lists';
+const GLOSSARY_IN_AGENTS =
+  'the glossary in `AGENTS.md` covers only the six terms it lists';
+
+// Raw lines of each numbered item under `### Decision questions`, with the
+// indented continuation lines kept in place.
+function readChecklistItemLines(): string[][] {
+  const items: string[][] = [];
+  for (const line of readConversationSubsection('### Decision questions')) {
+    if (/^\d+\. /.test(line)) {
+      items.push([line]);
+    } else if (items.length > 0 && /^ {3}\S/.test(line)) {
+      items[items.length - 1]?.push(line);
+    }
+  }
+  return items;
+}
+
+// The lines of `## Questions for operators` after its heading, with trailing
+// blank lines removed, so the last entry is the section's last content line.
+function readOperatorQuestionsSection(path: string): string[] {
+  const lines = readFileSync(join(REPO_ROOT, path), 'utf8').split('\n');
+  const start = lines.indexOf('## Questions for operators');
+  assert.ok(start >= 0, `${path} has a ## Questions for operators section`);
+  const next = lines.findIndex(
+    (line, index) => index > start && line.startsWith('## '),
+  );
+  const section = lines.slice(start + 1, next === -1 ? lines.length : next);
+  while (section.length > 0 && section.at(-1)?.trim() === '') {
+    section.pop();
+  }
+  return section;
+}
+
+test('authoring-side operator-question copies end with the AGENTS.md checklist (#5603)', () => {
+  const items = readChecklistItemLines();
+  assert.equal(items.length, 5, 'AGENTS.md has five checklist items');
+  const item3 = (items[2] ?? []).join('\n');
+  assert.equal(
+    item3.split(GLOSSARY_BELOW).length,
+    2,
+    'AGENTS.md item 3 carries the glossary phrase exactly once',
+  );
+  const expectedItems = items.map((item, index) =>
+    index === 2
+      ? item3.replace(GLOSSARY_BELOW, GLOSSARY_IN_AGENTS).split('\n')
+      : item,
+  );
+  const expected = expectedItems.flat();
+  for (const path of OPERATOR_QUESTION_COPIES) {
+    const section = readOperatorQuestionsSection(path);
+    const blockStart = section.length - expected.length;
+    assert.ok(
+      blockStart > 1,
+      `${path}: the section holds text before the block`,
+    );
+    assert.equal(
+      section[blockStart - 1],
+      '',
+      `${path}: a blank line precedes the checklist block`,
+    );
+    assert.notEqual(
+      section[blockStart - 2]?.trim(),
+      '',
+      `${path}: only one blank line precedes the checklist block`,
+    );
+    // Each item on its own, so a failure names the item that drifted.
+    let offset = blockStart;
+    for (const [index, item] of expectedItems.entries()) {
+      assert.deepEqual(
+        section.slice(offset, offset + item.length),
+        item,
+        `${path}: checklist item ${index + 1} matches AGENTS.md`,
+      );
+      offset += item.length;
+    }
+    assert.equal(
+      section.filter((line) => line === (items[0] ?? [])[0]).length,
+      1,
+      `${path}: the checklist block appears once`,
+    );
+  }
+  assert.equal(
+    readFileSync(join(REPO_ROOT, OPERATOR_QUESTION_MIRROR), 'utf8'),
+    readFileSync(join(REPO_ROOT, OPERATOR_QUESTION_SOURCE), 'utf8'),
+    'the generated mirror equals its canonical contract.md',
+  );
+});
