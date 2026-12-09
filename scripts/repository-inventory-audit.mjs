@@ -1504,7 +1504,7 @@ function splitIntoBlocks(content) {
       blocks.push({
         isFence: false,
         text,
-        startLine: blockStartLine + (leadingEmpty >= 0 ? leadingEmpty : 0),
+        startLine: blockStartLine + Math.max(leadingEmpty, 0),
       });
     }
     currentLines = [];

@@ -7547,10 +7547,7 @@ export function checkVerifiability(context: Context): CheckOutcome {
       } else {
         const straddleLineStart =
           fenceMaskedBody.lastIndexOf('\n', rawCutoff) + 1;
-        acContentEnd =
-          straddleLineStart <= acContentStart
-            ? acContentStart
-            : straddleLineStart;
+        acContentEnd = Math.max(straddleLineStart, acContentStart);
       }
       alternativeScanExclusions.push({
         start: acHeadingStart,

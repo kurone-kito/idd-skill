@@ -1894,7 +1894,7 @@ function parseOkfFrontmatterFields(inner) {
         cursor += 1;
       }
       fields[key] = items.length > 0 ? items : '';
-      index = cursor > index + 1 ? cursor : index + 1;
+      index = Math.max(cursor, index + 1);
       continue;
     }
     if (rest.startsWith('[') && rest.endsWith(']')) {
