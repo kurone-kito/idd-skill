@@ -4041,14 +4041,13 @@ a `command` string is a shell command run against the branch's current
 diff, and `mode` selects **when the per-agent mechanism above also
 runs**:
 
-<!-- dprint-ignore-start -->
+<!-- biome-ignore format: compact -->
 | `mode` | delegate succeeded | delegate failed |
 | --- | --- | --- |
 | `combined` | per-agent pass runs | per-agent pass runs |
 | `fallback` (default) | no per-agent pass | per-agent pass runs |
 | `on-success` | per-agent pass runs | no per-agent pass |
 | `never` | no per-agent pass | no per-agent pass |
-<!-- dprint-ignore-end -->
 
 `combined` is the one value that does not consult the delegate's
 outcome — it runs both mechanisms on every pass. The other three

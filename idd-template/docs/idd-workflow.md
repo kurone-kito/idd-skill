@@ -283,7 +283,7 @@ When a lightweight-tier model runs any part of this loop:
   `mergePolicyAck` stays diagnostic. The older sentence, "do not run the
   autonomous merge phases (F3 onward) on this tier," described the hold that
   ends only when the F2.5 handoff resolves this route. See [Onboarding Reference
-  — Policy Decisions](onboarding/policy-decisions.md#merge-policy).
+— Policy Decisions](onboarding/policy-decisions.md#merge-policy).
 - This is additional to, not a replacement for, the uniform C-phase
   objective diff validation floor in
   [Critique pass invocation](#critique-pass-invocation): that floor
@@ -4014,14 +4014,13 @@ a `command` string is a shell command run against the branch's current
 diff, and `mode` selects **when the per-agent mechanism above also
 runs**:
 
-<!-- dprint-ignore-start -->
+<!-- biome-ignore format: compact -->
 | `mode` | delegate succeeded | delegate failed |
 | --- | --- | --- |
 | `combined` | per-agent pass runs | per-agent pass runs |
 | `fallback` (default) | no per-agent pass | per-agent pass runs |
 | `on-success` | per-agent pass runs | no per-agent pass |
 | `never` | no per-agent pass | no per-agent pass |
-<!-- dprint-ignore-end -->
 
 `combined` is the one value that does not consult the delegate's
 outcome — it runs both mechanisms on every pass. The other three
