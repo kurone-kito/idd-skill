@@ -223,7 +223,7 @@ below instead.
 
    **Check `bootstrap-execution-mode`.** For `issue-mediated`, stop and use
    [Onboarding Reference — Issue-Mediated
-   Bootstrap](docs/onboarding/issue-mediated-bootstrap.md) instead of steps
+Bootstrap](docs/onboarding/issue-mediated-bootstrap.md) instead of steps
    3-5; those steps write the template directly (`direct-import` default).
 
    Unborn:
