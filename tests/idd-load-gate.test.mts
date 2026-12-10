@@ -312,7 +312,7 @@ test('the validation chains begin with the load gate and keep their other steps'
   );
   assert.equal(
     config.commands['post-fix-validate'],
-    `${gate}npx biome check --write --error-on-warnings && npx dprint fmt "**/*.md" && npx markdownlint-cli2 --fix "**/*.md" && npx markdownlint-cli2 "**/*.md" && npx cspell lint "**" --no-progress && node scripts/audit-docs.mjs --check && node scripts/audit-code-span-wrap.mjs && pnpm typecheck`,
+    `${gate}npx biome check --write --error-on-warnings && npx markdownlint-cli2 --fix "**/*.md" && npx markdownlint-cli2 "**/*.md" && npx cspell lint "**" --no-progress && node scripts/audit-docs.mjs --check && node scripts/audit-code-span-wrap.mjs && pnpm typecheck`,
   );
 });
 

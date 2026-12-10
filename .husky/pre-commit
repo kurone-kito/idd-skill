@@ -2,7 +2,7 @@
 # -*- mode: sh -*-
 # vim: set ft=sh :
 
-# Fast, commit-safe checks only (biome + dprint + markdownlint). CI runs
+# Fast, commit-safe checks only (biome + markdownlint). CI runs
 # the full suite (typecheck, tests, workshop integrity);
 # pre-push-validate adds cspell, mirror-drift, code-span-wrap,
 # build:check, typecheck, and idd-doctor on top of this hook's checks at

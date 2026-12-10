@@ -9,7 +9,8 @@
       "scripts/**/*.mjs",
       "bin/**/*.mjs",
       "tests/**/*.mts",
-      "idd-template/scripts/**/*.mjs"
+      "idd-template/scripts/**/*.mjs",
+      "!.github/CONTRIBUTING*"
     ]
   },
   "linter": {
@@ -51,7 +52,173 @@
   },
   "markdown": {
     "formatter": {
-      "enabled": false
+      "enabled": true
     }
-  }
+  },
+  "overrides": [
+    {
+      "includes": [
+        "**/*.md"
+      ],
+      "yaml": {
+        "formatter": {
+          "quoteStyle": "double"
+        }
+      }
+    },
+    {
+      "includes": [
+        "idd-template/.github/instructions/idd-advisory-wait.instructions.md",
+        ".github/instructions/idd-advisory-wait.instructions.md",
+        "idd-template/.github/instructions/lite/idd-advisory-wait-lite.instructions.md",
+        ".github/instructions/lite/idd-advisory-wait-lite.instructions.md"
+      ],
+      "markdown": {
+        "formatter": {
+          "enabled": false
+        }
+      }
+    },
+    {
+      "includes": [
+        "idd-template/.github/instructions/idd-ci.instructions.md",
+        ".github/instructions/idd-ci.instructions.md",
+        "idd-template/.github/instructions/idd-claim.instructions.md",
+        ".github/instructions/idd-claim.instructions.md",
+        "idd-template/.github/instructions/lite/idd-claim-lite.instructions.md",
+        ".github/instructions/lite/idd-claim-lite.instructions.md"
+      ],
+      "markdown": {
+        "formatter": {
+          "enabled": false
+        }
+      }
+    },
+    {
+      "includes": [
+        "idd-template/.github/instructions/idd-discover.instructions.md",
+        ".github/instructions/idd-discover.instructions.md",
+        "idd-template/.github/instructions/idd-merge.instructions.md",
+        ".github/instructions/idd-merge.instructions.md",
+        "idd-template/.github/instructions/idd-pre-merge.instructions.md",
+        ".github/instructions/idd-pre-merge.instructions.md"
+      ],
+      "markdown": {
+        "formatter": {
+          "enabled": false
+        }
+      }
+    },
+    {
+      "includes": [
+        "idd-template/.github/instructions/idd-overview-core.instructions.md",
+        ".github/instructions/idd-overview-core.instructions.md",
+        "idd-template/.github/instructions/idd-pr-submit.instructions.md",
+        ".github/instructions/idd-pr-submit.instructions.md",
+        "idd-template/.github/instructions/idd-suitability.instructions.md",
+        ".github/instructions/idd-suitability.instructions.md"
+      ],
+      "markdown": {
+        "formatter": {
+          "enabled": false
+        }
+      }
+    },
+    {
+      "includes": [
+        "idd-template/.github/instructions/idd-work.instructions.md",
+        ".github/instructions/idd-work.instructions.md",
+        "idd-template/.github/instructions/lite/idd-review-snapshot-lite.instructions.md",
+        ".github/instructions/lite/idd-review-snapshot-lite.instructions.md"
+      ],
+      "markdown": {
+        "formatter": {
+          "enabled": false
+        }
+      }
+    },
+    {
+      "includes": [
+        "idd-template/docs/customization.md",
+        "docs/customization.md",
+        "idd-template/docs/idd-comment-minimization.md",
+        "docs/idd-comment-minimization.md",
+        "idd-template/docs/idd-concept-ownership.md",
+        "docs/idd-concept-ownership.md"
+      ],
+      "markdown": {
+        "formatter": {
+          "enabled": false
+        }
+      }
+    },
+    {
+      "includes": [
+        "idd-template/docs/idd-design-rationale.md",
+        "docs/idd-design-rationale.md",
+        "idd-template/docs/idd-helper-scripts.md",
+        "docs/idd-helper-scripts.md",
+        "idd-template/docs/idd-resume-detail.md",
+        "docs/idd-resume-detail.md"
+      ],
+      "markdown": {
+        "formatter": {
+          "enabled": false
+        }
+      }
+    },
+    {
+      "includes": [
+        "idd-template/docs/idd-review-policy-profiles.md",
+        "docs/idd-review-policy-profiles.md",
+        "idd-template/docs/idd-workflow.md",
+        "docs/idd-workflow.md",
+        "idd-template/ONBOARDING.md",
+        "idd-template/docs/onboarding/policy-decisions.md"
+      ],
+      "markdown": {
+        "formatter": {
+          "enabled": false
+        }
+      }
+    },
+    {
+      "includes": [
+        "idd-template/docs/index.md",
+        "docs/index.md"
+      ],
+      "markdown": {
+        "formatter": {
+          "enabled": false
+        }
+      }
+    },
+    {
+      "includes": [
+        "docs/apm-distribution-strategy.md",
+        "docs/harness-orchestrated-execution-investigation.md",
+        "docs/okf-frontmatter.md",
+        "docs/skills-delivery-investigation.md",
+        "docs/weak-model-lite-profile-design.md"
+      ],
+      "markdown": {
+        "formatter": {
+          "enabled": false
+        }
+      }
+    },
+    {
+      "includes": [
+        "skills/issue-authoring/references/contract.md",
+        ".claude/skills/issue-authoring/references/contract.md",
+        "docs/workshop/log-segments/03-data-layer.md",
+        "docs/workshop/workshop-log.md"
+      ],
+      "markdown": {
+        "formatter": {
+          "enabled": false
+        }
+      }
+    }
+  ]
 }
