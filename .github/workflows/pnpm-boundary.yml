@@ -416,14 +416,14 @@ jobs:
           run_install: false
       - name: Setup Node.js from version file
         if: ${{ matrix.node-version == 'file' || (matrix.node-version == '22.x' && (contains(github.workflow_ref, 'kurone-kito/idd-skill/.github/workflows/pnpm-boundary.yml@') || inputs.node-version-file == '.node-version')) }}
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           check-latest: true
           cache: pnpm
           node-version-file: ${{ inputs.node-version-file || '.node-version' }}
       - name: Setup Node.js
         if: ${{ matrix.node-version != 'file' && (matrix.node-version != '22.x' || (!contains(github.workflow_ref, 'kurone-kito/idd-skill/.github/workflows/pnpm-boundary.yml@') && inputs.node-version-file != '.node-version')) }}
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           check-latest: true
           cache: pnpm
@@ -473,14 +473,14 @@ jobs:
           run_install: false
       - name: Setup Node.js
         if: ${{ inputs.node-version-file == '' }}
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           check-latest: true
           cache: pnpm
           node-version: ${{ inputs.node-version || '24.x' }}
       - name: Setup Node.js from version file
         if: ${{ inputs.node-version-file != '' }}
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           check-latest: true
           cache: pnpm
