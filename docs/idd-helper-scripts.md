@@ -9886,11 +9886,12 @@ dispositioned.
   `nextActions: []`. `ready` does not depend on this field, and
   `reasons[]` stays diagnostic state -- do not overload it.
 - **Review-policy applicability (`#2137`)**: this helper reads
-  `reviewPolicy` from `.github/idd/config.json`. Exact
-  `human-required` or `no-advisory` classifies the PR `not_applicable`
+  `reviewPolicy` from `.github/idd/config.json`. Exact `human-required`,
+  `no-advisory`, or `quiet-window` classifies the PR `not_applicable`
   (reasons `review-policy-human-required` /
-  `review-policy-no-advisory`) so `--assert` exits 0 through the
-  existing `scopeNotApplicable` path, not by faking `converged`.
+  `review-policy-no-advisory` / `review-policy-quiet-window`) so
+  `--assert` exits 0 through the existing `scopeNotApplicable` path, not
+  by faking `converged`.
   Copilot review/thread clauses do not apply; human approval and
   conversation resolution stay on branch protection and the phase
   files. `copilot-advisory`, absent, or an invalid value keep today's
@@ -10000,7 +10001,8 @@ dispositioned.
   decision-rule approval above); the terminal state alone never sets
   `ready: true`. A
   `not_applicable` applicability (including `reviewPolicy`
-  `human-required` / `no-advisory`) is an independent ready path and
+  `human-required` / `no-advisory` / `quiet-window`) is an independent
+  ready path and
   does not change this waiver rule. Observed incident:
   kurone-kito/idd-skill#1562. See `idd-advisory-wait.instructions.md`'s
   Terminal routing section for the full hold/rerun sequence.
