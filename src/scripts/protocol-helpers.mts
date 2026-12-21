@@ -64,6 +64,7 @@ import {
   advisoryWaitFamilyMarkerStart,
   detectMalformedOperationalMarker,
   findActivationNonceWinner,
+  hasReviewReplyStamp,
   IDD_AGENT_DERIVED_MARKERS,
   isIddOriginatedReply,
   isValidIsoTimestamp,
@@ -80,6 +81,7 @@ import {
   parseOutOfLoopMarker,
   parseReleaseComment,
   parseReviewWatermarkComment,
+  toSecondPrecisionIso,
 } from './marker-helpers.mts';
 import {
   normalizePolicyConfig,
@@ -17548,4 +17550,218 @@ function normalizeComparableTimestamp(value: unknown): number | 'none' | null {
     return null;
   }
   return Date.parse(normalized);
+}
+
+// ---------------------------------------------------------------------------
+// Quiet-window review wait (#5658): pure functions over resolved values, with
+// no I/O. Roadmap #5654 decisions 3, 4, 5, and 7 define review activity, the
+// quiet-window anchor, the early exit, and the outcomes. A provider-port
+// caller (#5663) feeds them and F2 (#5664) reads the result.
+// ---------------------------------------------------------------------------
+
+/**
+ * The identity a reviewer is compared by in the quiet-window review wait: the
+ * login lowercased with one trailing `[bot]` dropped, except that every
+ * Copilot reviewer login becomes `copilot`.
+ */
+export function normalizeReviewerLogin(login: string): string {
+  return isCopilotReviewerLogin(login)
+    ? 'copilot'
+    : advisoryBotIdentityToken(login);
+}
+
+function carriesQuietWindowMarker(body: string, markerPrefix: string): boolean {
+  return (
+    hasReviewReplyStamp(body, markerPrefix) ||
+    body.includes(`<!-- ${markerPrefix}-`)
+  );
+}
+
+/**
+ * True when a review counts as review activity: it is not `PENDING`, its body
+ * carries neither the review-reply stamp nor an operational marker of
+ * `markerPrefix`, and it is an approval, a change request, or has a
+ * non-empty body.
+ */
+export function isCountedReview(
+  review: { state: string; body: string },
+  markerPrefix: string,
+): boolean {
+  if (review.state === 'PENDING') {
+    return false;
+  }
+  const body = review.body ?? '';
+  if (carriesQuietWindowMarker(body, markerPrefix)) {
+    return false;
+  }
+  return (
+    review.state === 'APPROVED' ||
+    review.state === 'CHANGES_REQUESTED' ||
+    body.trim() !== ''
+  );
+}
+
+/**
+ * True when a thread or issue comment counts as review activity: its body
+ * carries neither the review-reply stamp nor an operational marker of
+ * `markerPrefix`. The caller removes trusted operational markers first.
+ */
+export function isCountedComment(
+  comment: { body: string },
+  markerPrefix: string,
+): boolean {
+  return !carriesQuietWindowMarker(comment.body ?? '', markerPrefix);
+}
+
+/** 9999-12-31T23:59:59Z, the latest time a second-precision ISO string can carry. */
+const LATEST_PLACEABLE_MS = Date.UTC(9999, 11, 31, 23, 59, 59);
+
+/** What the quiet-window review wait decided for one head. */
+export type ReviewQuietWindowOutcome =
+  | 'SKIPPED'
+  | 'EARLY_EXIT'
+  | 'QUIET_ELAPSED'
+  | 'WAIT';
+
+/** The result of {@link evaluateReviewQuietWindow}. */
+export interface ReviewQuietWindowResult {
+  outcome: ReviewQuietWindowOutcome;
+  /** Latest known activity or head time, second-precision UTC; `null` when none is known. */
+  anchorAt: string | null;
+  /** `anchorAt` plus the window, second-precision UTC; `null` when it cannot be placed. */
+  quietUntil: string | null;
+  reviewersOnHead: string[];
+  missingReviewers: string[];
+  pendingRequestCount: number | null;
+  unresolvedThreadCount: number;
+}
+
+/** The resolved values {@link evaluateReviewQuietWindow} reads. */
+export interface ReviewQuietWindowInput {
+  headSha: string;
+  /** ISO 8601 UTC; `''` when unknown. */
+  headObservedAt: string;
+  /** ISO 8601 UTC; `''` when unknown. */
+  headCommittedAt: string;
+  reviews: {
+    authorLogin: string;
+    commitId: string;
+    submittedAt: string;
+    state: string;
+    body: string;
+  }[];
+  threadComments: { body: string; createdAt: string; updatedAt: string }[];
+  issueComments: { body: string; createdAt: string; updatedAt: string }[];
+  /** `null` when the pending review requests could not be read. */
+  pendingRequestCount: number | null;
+  unresolvedThreadCount: number;
+  expectedReviewers: string[];
+  quietWindowMinutes: number;
+  skipHeadSha: string | null;
+  now: string;
+  markerPrefix: string;
+}
+
+/**
+ * Latest known review-activity or head time in milliseconds, or `null` when
+ * none is known. A time counts only when it is a valid ISO 8601 timestamp.
+ * The head time is `headObservedAt`, or `headCommittedAt` when that is `''`.
+ */
+function quietWindowAnchorMs(
+  input: ReviewQuietWindowInput,
+  countedReviews: ReviewQuietWindowInput['reviews'],
+): number | null {
+  const commentTimes = [...input.threadComments, ...input.issueComments]
+    .filter((comment) => isCountedComment(comment, input.markerPrefix))
+    .flatMap((comment) => [comment.createdAt, comment.updatedAt]);
+  const times = [
+    ...countedReviews.map((review) => review.submittedAt),
+    ...commentTimes,
+    input.headObservedAt !== '' ? input.headObservedAt : input.headCommittedAt,
+  ];
+  let anchorMs: number | null = null;
+  for (const time of times) {
+    if (isValidIsoTimestamp(time)) {
+      anchorMs = Math.max(
+        anchorMs ?? Number.NEGATIVE_INFINITY,
+        Date.parse(time),
+      );
+    }
+  }
+  return anchorMs;
+}
+
+/**
+ * Decide the quiet-window review wait for one head. The outcome, in order:
+ * `SKIPPED` when `skipHeadSha` names this head; `EARLY_EXIT` when every
+ * expected reviewer has a counted review on the head and nothing is pending
+ * or unresolved; `QUIET_ELAPSED` when `now` is at or after the anchor plus
+ * `quietWindowMinutes`; otherwise `WAIT`. With no known anchor, or a window
+ * that cannot be placed (not a finite non-negative number), `quietUntil` is
+ * `null` and the outcome is never `QUIET_ELAPSED`, so the caller fails closed.
+ */
+// audit:ignore-dead-export: consumed by #5663 (advisory-wait-state)
+export function evaluateReviewQuietWindow(
+  input: ReviewQuietWindowInput,
+): ReviewQuietWindowResult {
+  const counted = input.reviews.filter((review) =>
+    isCountedReview(review, input.markerPrefix),
+  );
+  const onHead = new Set(
+    counted
+      .filter((review) => review.commitId === input.headSha)
+      .map((review) => normalizeReviewerLogin(review.authorLogin)),
+  );
+  const reviewersOnHead = [...onHead].sort();
+  const missingReviewers = [
+    ...new Set(
+      [
+        ...input.expectedReviewers.map(normalizeReviewerLogin),
+        ...counted
+          .filter((review) => review.commitId !== input.headSha)
+          .map((review) => normalizeReviewerLogin(review.authorLogin)),
+      ].filter((login) => !onHead.has(login)),
+    ),
+  ].sort();
+
+  const anchorMs = quietWindowAnchorMs(input, counted);
+  const windowMs = input.quietWindowMinutes * 60_000;
+  const rawQuietUntilMs =
+    anchorMs !== null && Number.isFinite(windowMs) && windowMs >= 0
+      ? anchorMs + windowMs
+      : null;
+  // A window that pushes the time past year 9999 cannot be placed either: its
+  // ISO form would carry an expanded year that no reader parses back.
+  const quietUntilMs =
+    rawQuietUntilMs !== null && rawQuietUntilMs <= LATEST_PLACEABLE_MS
+      ? rawQuietUntilMs
+      : null;
+
+  let outcome: ReviewQuietWindowOutcome = 'WAIT';
+  if (input.skipHeadSha === input.headSha) {
+    outcome = 'SKIPPED';
+  } else if (
+    reviewersOnHead.length > 0 &&
+    missingReviewers.length === 0 &&
+    input.pendingRequestCount === 0 &&
+    input.unresolvedThreadCount === 0
+  ) {
+    outcome = 'EARLY_EXIT';
+  } else if (quietUntilMs !== null && Date.parse(input.now) >= quietUntilMs) {
+    outcome = 'QUIET_ELAPSED';
+  }
+
+  return {
+    outcome,
+    anchorAt:
+      anchorMs === null ? null : toSecondPrecisionIso(new Date(anchorMs)),
+    quietUntil:
+      quietUntilMs === null
+        ? null
+        : toSecondPrecisionIso(new Date(quietUntilMs)),
+    reviewersOnHead,
+    missingReviewers,
+    pendingRequestCount: input.pendingRequestCount,
+    unresolvedThreadCount: input.unresolvedThreadCount,
+  };
 }
