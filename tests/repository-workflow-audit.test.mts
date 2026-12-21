@@ -6124,7 +6124,9 @@ test('ci:act uses workflow_dispatch for the Node 22 floor workflow', () => {
 });
 
 // #5649: ci:act runs each pnpm-boundary shard alone, so its SHARDS list must
-// follow the workflow's own shard list or a new shard would never run locally.
+// follow the workflow's own shard list or a new shard would never run locally,
+// and the --matrix shard filter must reach each pnpm-boundary act call or every
+// call would run the whole matrix at once.
 test('ci:act runs every pnpm-boundary shard, in the workflow order, in both pnpm-boundary workflows', () => {
   const manifest = JSON.parse(realText('package.json')) as {
     scripts?: Record<string, string>;
@@ -6154,6 +6156,8 @@ test('ci:act runs every pnpm-boundary shard, in the workflow order, in both pnpm
     'pnpm-boundary:pnpm-boundary.yml',
     'pnpm-boundary-node22-floor:pnpm-boundary-node22-floor.yml',
     '[ "$WF" = lint.yml ] || MATRIX=$SHARDS',
+    'MX="--matrix shard:$SHARD"',
+    '-j "$JOB" $MX -P ubuntu-latest="$IMAGE"',
   ]) {
     assert.ok(command.includes(needle), `ci:act lacks ${needle}`);
   }
