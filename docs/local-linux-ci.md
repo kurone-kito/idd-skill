@@ -43,7 +43,7 @@ Prerequisites:
 Each job runs in the image `idd-act-runner:local`, which the script builds
 from `.github/act/Dockerfile` before the jobs; later builds reuse the Docker
 cache. It is `node:24.21.0-trixie`, selected by tag rather than by digest,
-plus `jq` and git from trixie-backports, the tools that GitHub's
+plus `jq` and, from trixie-backports, git, the tools that GitHub's
 `ubuntu-latest` runner ships and these jobs need. Without them, observed
 2026-12-20 (issue `#5649`), 25 tests in
 `tests/copilot-human-review-workflow.test.mts` failed because `jq` was
@@ -85,8 +85,7 @@ and it runs the shards of both `pnpm-boundary` workflows one at a time:
   show which mode ran. Before the first push of PR `#5018`, the shard path
   (`pnpm-boundary.yml` with `-j pnpm-boundary`) was replayed locally with
   act 0.2.94. That replay exposed lint and test content failures, both
-  fixed before the push. The `pnpm-boundary-full` fallback path has not
-  been replayed under act.
+  fixed before the push.
 - `pnpm-boundary-node22-floor`: the same reusable workflow on the Node
   version that its `node-version-file: .node-version` input selects, which
   is Node 22. Under act the `pnpm-boundary` job takes the `node-version`
