@@ -6155,7 +6155,7 @@ test('ci:act runs every pnpm-boundary shard, in the workflow order, in both pnpm
   for (const needle of [
     'pnpm-boundary:pnpm-boundary.yml',
     'pnpm-boundary-node22-floor:pnpm-boundary-node22-floor.yml',
-    '[ "$WF" = lint.yml ] || MATRIX=$SHARDS',
+    'MATRIX=-; [ "$WF" = lint.yml ] || MATRIX=$SHARDS',
     '[ "$SHARD" = - ] || MX="--matrix shard:$SHARD"',
     '-j "$JOB" $MX -P ubuntu-latest="$IMAGE"',
   ]) {
