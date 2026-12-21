@@ -3644,16 +3644,12 @@ test('commented or unreachable JavaScript cannot satisfy the Node floor guard', 
 test('lint.yml selects Node 22 from .node-version after the floor check', () => {
   const workflow = readWorkflow('lint.yml');
   const lintJob = extractJobBody(workflow, 'lint');
+  const sharedPin = readSharedSetupNodePin();
   assertFloorImmediatelyFollowsCheckout(workflow, 'lint');
   assert.equal(
     unpinnedPreFloorCommand(lintJob, REPO_ROOT),
     undefined,
     'lint.yml: a reviewed pre-floor run must execute the pinned closure',
-  );
-  assert.equal(
-    readSharedSetupNodePin(),
-    '949feb2413d6458794dcd2491c4babbbce0c15c1',
-    'lint.yml: the Node 22 setup must use the repository shared setup-node pin',
   );
   // The three steps must be adjacent and in order: floor, setup, assertion.
   const stepNames = lintJob
@@ -3672,7 +3668,11 @@ test('lint.yml selects Node 22 from .node-version after the floor check', () => 
   );
   assert.match(
     setupStep,
-    /^\s*uses: actions\/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7\.1\.0$/mu,
+    new RegExp(
+      `^\\s*uses: actions/setup-node@${sharedPin} # v\\d+\\.\\d+\\.\\d+$`,
+      'mu',
+    ),
+    'lint.yml: the Node 22 setup must use the repository shared setup-node pin',
   );
   const withBlock = setupStep.split(/^ {8}with:\s*$/mu)[1] ?? '';
   const withKeys = [...withBlock.matchAll(/^ {10}([A-Za-z][\w-]*)\s*:/gmu)].map(
