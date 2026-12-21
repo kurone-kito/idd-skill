@@ -741,6 +741,51 @@ test('checkSchemaKeywords reports unsupported keywords', () => {
   );
 });
 
+test('checkSchemaKeywords accepts a boolean deprecated annotation', () => {
+  assert.deepEqual(
+    checkSchemaKeywords({ type: 'string', deprecated: true }),
+    [],
+  );
+  assert.deepEqual(
+    checkSchemaKeywords({ type: 'string', deprecated: false }),
+    [],
+  );
+  assert.deepEqual(
+    checkSchemaKeywords({
+      type: 'object',
+      properties: { old: { type: 'string', deprecated: true } },
+    }),
+    [],
+  );
+  assert.deepEqual(
+    checkSchemaKeywords({
+      type: 'string',
+      oneOf: [{ enum: ['a'], deprecated: true }, { enum: ['b'] }],
+    }),
+    [],
+  );
+});
+
+test('checkSchemaKeywords rejects a deprecated annotation that is not a boolean', () => {
+  const errors = checkSchemaKeywords({ deprecated: 'yes' });
+  assert.equal(errors.length, 1);
+  assert.match(errors[0] ?? '', /must be a boolean/);
+  assert.match(errors[0] ?? '', /deprecated/);
+
+  const nested = checkSchemaKeywords({
+    type: 'string',
+    oneOf: [{ enum: ['a'], deprecated: 'x' }],
+  });
+  assert.equal(nested.length, 1);
+  assert.match(nested[0] ?? '', /oneOf\[0\]/);
+  assert.match(nested[0] ?? '', /must be a boolean/);
+});
+
+test('validate ignores a deprecated annotation (regression guard)', () => {
+  assert.deepEqual(validate('x', { type: 'string', deprecated: true }), []);
+  assert.ok(validate(1, { type: 'string', deprecated: true }).length > 0);
+});
+
 test('checkSchemaKeywords accepts exclusiveMinimum', () => {
   assert.deepEqual(
     checkSchemaKeywords({ type: 'number', exclusiveMinimum: 0 }),
