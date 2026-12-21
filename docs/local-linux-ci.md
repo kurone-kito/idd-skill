@@ -49,11 +49,15 @@ plus `jq` and git from trixie-backports, the tools that GitHub's
 `tests/copilot-human-review-workflow.test.mts` failed because `jq` was
 missing, and a test in `tests/b1-leftover-preserve.test.mts` failed under
 the image's git 2.47.3 and passes with git 2.53.0. `--pull=false` is kept
-because the image exists only locally. The full tag is the base rather than
-the `-slim` variant, because the slim image has no `git`; a local 2026-10-27
-check found `git` missing from the slim image and present in the full tag.
-The script runs these jobs in order and stops at the first failure, and it
-runs the shards of both `pnpm-boundary` workflows one at a time:
+because the image exists only locally. Runs from two checkouts on one Docker
+daemon share the tag `idd-act-runner:local`, so do not overlap them when
+their `.github/act/Dockerfile` files differ: the later build replaces the
+tag that the earlier run still uses for its remaining shards (preventive;
+no observed incident yet). The full `node:24.21.0-trixie` tag is the base
+rather than the `-slim` variant, because the slim image has no `git`; a local
+2026-10-27 check found `git` missing from the slim image and present in the
+full tag. The script runs these jobs in order and stops at the first failure,
+and it runs the shards of both `pnpm-boundary` workflows one at a time:
 
 - `lint`: the bare-Node lane. It runs the static audits with no dependency
   installed and no longer runs the test suite (issue `#5182`).
@@ -71,11 +75,18 @@ runs the shards of both `pnpm-boundary` workflows one at a time:
   files with `pnpm exec node --test`), and the `distribution` shard also
   runs `node scripts/check-pnpm-boundary.mjs`. When act does not resolve the
   repository as `kurone-kito/idd-skill`, the `pnpm-boundary-full` job runs
-  the whole suite instead. Before the first push of PR `#5018`, the shard
-  path (`pnpm-boundary.yml` with `-j pnpm-boundary`) was replayed locally
-  with act 0.2.94. That replay exposed lint and test content failures, both
-  fixed before the push. The `pnpm-boundary-full` fallback path has
-  not been replayed under act.
+  the whole suite instead. Because the script calls act once per shard,
+  each of those calls would then run the whole suite, six times per
+  workflow. By the summary job's accepted result pairs the script should
+  still exit 0 when that suite passes. That path has not been run under
+  act: an act 0.2.99 dry run on 2026-12-21 (issue `#5649`) with
+  `--remote-name` naming no remote only planned `pnpm-boundary-full` for
+  a `--matrix shard:distribution` call. The printed summary lines above
+  show which mode ran. Before the first push of PR `#5018`, the shard path
+  (`pnpm-boundary.yml` with `-j pnpm-boundary`) was replayed locally with
+  act 0.2.94. That replay exposed lint and test content failures, both
+  fixed before the push. The `pnpm-boundary-full` fallback path has not
+  been replayed under act.
 - `pnpm-boundary-node22-floor`: the same reusable workflow on the Node
   version that its `node-version-file: .node-version` input selects, which
   is Node 22. Under act the `pnpm-boundary` job takes the `node-version`
