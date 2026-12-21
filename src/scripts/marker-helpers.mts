@@ -3978,6 +3978,53 @@ export function parseReviewAckComment(
   };
 }
 
+// #5659 (roadmap #5654, decision 6): `review-wait-skip` is a PLAIN-TEXT
+// marker in the same family shape as `review-ack:` above. A trusted actor
+// posts it to end the review wait for one PR head after looking over the
+// pull request; it names that head so a helper or a later session can
+// verify the opt-in for exactly that head.
+export function renderReviewWaitSkipMarker(payload: {
+  agentId?: unknown;
+  headSha?: unknown;
+  timestamp?: unknown;
+}): string {
+  const agentId = normalizeNonWhitespaceToken(payload?.agentId);
+  const headSha = normalizeNonWhitespaceToken(payload?.headSha).toLowerCase();
+  const timestamp = normalizeSecondPrecisionIsoTimestamp(payload?.timestamp);
+  const headShaValid = /^[0-9a-f]{40}$/.test(headSha);
+  if (!agentId || !headShaValid || !timestamp) {
+    throw new Error(
+      'invalid review-wait-skip marker payload' +
+        describeInvalidMarkerFields([
+          { name: 'agentId', raw: payload?.agentId, failed: !agentId },
+          { name: 'headSha', raw: payload?.headSha, failed: !headShaValid },
+          { name: 'timestamp', raw: payload?.timestamp, failed: !timestamp },
+        ]),
+    );
+  }
+  return `review-wait-skip: ${agentId} ${headSha} ${timestamp}`;
+}
+
+/**
+ * Parse a `review-wait-skip:` marker (#5659). Returns `null` on any
+ * structural mismatch, a `review-ack:` body included. Only trailing
+ * whitespace is accepted, and the timestamp may carry fractional seconds,
+ * as in {@link parseReviewAckComment}.
+ */
+// audit:ignore-dead-export: consumed by #5664 (findTrustedReviewWaitSkipHeadSha)
+export function parseReviewWaitSkipMarker(
+  body: string,
+): { agentId: string; headSha: string; timestamp: string } | null {
+  const match = body
+    .trimEnd()
+    .match(
+      /^review-wait-skip:\s+(\S+)\s+([0-9a-f]{40})\s+(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\s*$/,
+    );
+  return match
+    ? { agentId: match[1], headSha: match[2], timestamp: match[3] }
+    : null;
+}
+
 // #1905: the grammar's positional claim-id field
 // (`{agent-id} {claim-id|none} {head-sha} ...`) already accepts an
 // arbitrary non-whitespace token, so the case-insensitive literal `none`

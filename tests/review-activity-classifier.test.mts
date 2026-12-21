@@ -248,6 +248,17 @@ const RENDERER_CASES: Array<{
     expected: 'idd-operational',
   },
   {
+    name: 'renderReviewWaitSkipMarker',
+    render: () =>
+      markerHelpers.renderReviewWaitSkipMarker({
+        agentId: TRUSTED_LOGIN,
+        headSha: SHA,
+        timestamp: TS,
+      }),
+    // #5666 changes this to 'idd-operational'.
+    expected: 'review',
+  },
+  {
     name: 'renderForcedHandoffComment',
     render: () =>
       markerHelpers.renderForcedHandoffComment({
@@ -430,6 +441,11 @@ const FIELDS_BY_MARKER_TYPE: Record<MarkerType, Record<string, string>> = {
     timestamp: TS,
   },
   'review-ack': { 'agent-id': TRUSTED_LOGIN, 'head-sha': SHA, timestamp: TS },
+  'review-wait-skip': {
+    'agent-id': TRUSTED_LOGIN,
+    'head-sha': SHA,
+    timestamp: TS,
+  },
   'copilot-unavailable': {
     'agent-id': TRUSTED_LOGIN,
     'claim-id': CLAIM,
@@ -512,6 +528,8 @@ const EXPECTED_BY_MARKER_TYPE: Record<MarkerType, IddPrCommentClassification> =
     'advisory-recovery': 'idd-operational',
     'advisory-reroll': 'idd-operational',
     'review-ack': 'idd-operational',
+    // #5666 flips this to 'idd-operational'.
+    'review-wait-skip': 'review',
     'copilot-unavailable': 'idd-operational',
     'out-of-loop': 'review',
     // Issue-scoped, like activation-nonce: never posted to a PR.
