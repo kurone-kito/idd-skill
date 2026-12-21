@@ -24,34 +24,48 @@ too, not only the commit.
 
 Prerequisites:
 
-- act (tested with act 0.2.89) and a running Docker daemon.
+- act (tested with act 0.2.99) and a running Docker daemon.
 - A clone whose git common directory is owned by uid and gid 1000:1000.
   The script checks this and stops with a message otherwise. The jobs run
   as the image's `node` user, which has a writable HOME. The script uses
   GNU `stat -c`, so it needs Linux or WSL.
-- Network access when the image is absent locally, to pull it, and when
-  an action is not yet cached, to fetch it. The two `pnpm-boundary` jobs
-  install pnpm and Node at run time, so they need network on every run.
+- Network access for the first build of the runner image, to pull the base
+  image from Docker Hub and to fetch packages from `deb.debian.org`, and
+  when an action is not yet cached, to fetch it. The two `pnpm-boundary`
+  jobs install pnpm and Node at run time, so they need network on every
+  run.
 - A warm pnpm store or network access for the config-dependency install
   that the first `pnpm run` in a fresh clone or worktree performs.
 - A local `origin/main` ref. `node scripts/audit-docs.mjs` diffs against
   it, because act's default event carries no base. Fetch it first with
   `git fetch origin main`.
 
-Each job runs in the image `node:24.21.0-trixie`, selected by tag rather
-than by digest. `--pull=false` pulls only when the tag is absent locally;
-a local copy with the tag is used as it is. The full tag is used rather
-than the `-slim` variant, because the slim image has no `git`; a
-local 2026-10-27 check found `git` missing from the slim image and present
-in the full tag. The script runs these jobs in order and stops at the first
-failure:
+Each job runs in the image `idd-act-runner:local`, which the script builds
+from `.github/act/Dockerfile` before the jobs; later builds reuse the Docker
+cache. It is `node:24.21.0-trixie`, selected by tag rather than by digest,
+plus `jq` and git from trixie-backports, the tools that GitHub's
+`ubuntu-latest` runner ships and these jobs need. Without them, observed
+2026-12-20 (issue `#5649`), 25 tests in
+`tests/copilot-human-review-workflow.test.mts` failed because `jq` was
+missing, and a test in `tests/b1-leftover-preserve.test.mts` failed under
+the image's git 2.47.3 and passes with git 2.53.0. `--pull=false` is kept
+because the image exists only locally. The full tag is the base rather than
+the `-slim` variant, because the slim image has no `git`; a local 2026-10-27
+check found `git` missing from the slim image and present in the full tag.
+The script runs these jobs in order and stops at the first failure, and it
+runs the shards of both `pnpm-boundary` workflows one at a time:
 
 - `lint`: the bare-Node lane. It runs the static audits with no dependency
   installed and no longer runs the test suite (issue `#5182`).
-- `pnpm-boundary`: the aggregate job (issue `#4993`). act runs the jobs it
-  needs first. In this repository they are the `pnpm-boundary-group`
-  shards: `lint` (Node 22 only), `typecheck`, three `test` parts, and
-  `distribution`. Each shard runs
+- `pnpm-boundary`: the aggregate job (issue `#4993`). The script runs each
+  `pnpm-boundary-group` shard alone with `--matrix shard:<name>`, in the
+  order `typecheck`, `test-1`, `test-2`, `test-3`, `distribution`, and then
+  `lint` (Node 22 only), and act runs the aggregate summary job after each
+  shard. That job passes when `pnpm-boundary-group` succeeded and
+  `pnpm-boundary-full` was skipped, and also in the full-suite fallback
+  described below (group skipped, full succeeded), so check that its printed
+  lines read `pnpm-boundary-group: success` and `pnpm-boundary-full: skipped`.
+  Each shard runs
   `pnpm install --frozen-lockfile --prefer-offline` with `HUSKY=0`, then
   its own `pnpm run check` groups (a test part runs its own list of test
   files with `pnpm exec node --test`), and the `distribution` shard also
@@ -69,7 +83,8 @@ failure:
   (an act 0.2.97 dry run of `-j pnpm-boundary` on 2026-11-17 listed no other
   version for those shards), so the floor job is the only one of the three
   jobs that runs those shards on Node 22. The lint shard of the
-  `pnpm-boundary` job always runs on Node 22 (issue `#5263`). On GitHub, the
+  `pnpm-boundary` job always runs on Node 22 (issue `#5263`), and so does
+  the lint shard of the floor workflow. On GitHub, the
   `pull_request` matrix runs every shard but lint on Node 22, 24.x, and
   26.x.
 
@@ -77,6 +92,13 @@ Compared with `commands.pre-push-validate`, the script adds the
 bare-Node run with no installed dependency, the frozen-lockfile install
 with the pnpm boundary check, and the Node 22 floor run. The pre-push
 command set performs none of those.
+
+The shards run one after another because, observed 2026-12-20 (issue
+`#5649`), act ran the matrix entries of one job at the same time even with
+`--concurrent-jobs 1`. On the first run after an action pin changed,
+several shards cloned the same uncached action at once and `Setup pnpm`
+failed with a missing `.gitignore`. With every shard running, the host load
+average reached about 17 on 24 cores and wall-clock tests failed.
 
 The test suite can fail when the host is under heavy load, because some
 tests use wall-clock limits: a 2000 ms limit in
