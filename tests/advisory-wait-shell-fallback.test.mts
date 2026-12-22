@@ -3870,15 +3870,17 @@ test('differential: a lazy list continuation does not make a thread disposition 
   );
 });
 
-test('differential: a trusted-only review-wait-skip marker is not an outstanding comment (#5666)', {
+test('differential: a trusted review-wait-skip marker is not outstanding, and an untrusted one is (#5666)', {
   skip: SKIP_REASON ?? false,
 }, () => {
   const marker = `review-wait-skip: ${AGENT_LOGIN} ${'a'.repeat(40)} 2026-12-21T00:00:00Z`;
   // From a trusted login that is not an IDD agent, the marker is operational
-  // in the canonical classifier (#5666) and in the shell fallback.
+  // in the canonical classifier (#5666) and in the shell fallback. A login
+  // that is an IDD agent would not tell the two lists apart: both sides
+  // exclude agent comments wholesale, whatever their prefix.
   assertF2Parity(
     {
-      regular: [{ id: 8811, login: 'alice', body: marker, at: F2_CASE_TIME_1 }],
+      regular: [{ id: 8841, login: 'alice', body: marker, at: F2_CASE_TIME_1 }],
       env: { IDD_TRUSTED_MARKER_ACTORS: `${AGENT_LOGIN},alice` },
       trustedMarkerLogins: [AGENT_LOGIN, 'alice'],
     },
@@ -3889,7 +3891,7 @@ test('differential: a trusted-only review-wait-skip marker is not an outstanding
   assertF2Parity(
     {
       regular: [
-        { id: 8812, login: 'mallory', body: marker, at: F2_CASE_TIME_1 },
+        { id: 8842, login: 'mallory', body: marker, at: F2_CASE_TIME_1 },
       ],
     },
     1,
