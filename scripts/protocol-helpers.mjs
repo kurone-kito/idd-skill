@@ -72,6 +72,7 @@ import {
   parseLegacyReleaseComment,
   parseOutOfLoopMarker,
   parseReleaseComment,
+  parseReviewWaitSkipMarker,
   parseReviewWatermarkComment,
   toSecondPrecisionIso,
 } from './marker-helpers.mjs';
@@ -512,6 +513,33 @@ export function isTrustEvidenceComment(comment, isTrustedAuthor) {
     isTrustedAuthor(authorLogin) &&
     classifyCommentEditState(comment) === 'unedited'
   );
+}
+/**
+ * #5664 (roadmap #5654, decision 6): the head SHA that a trusted
+ * `review-wait-skip:` comment names, or `null`. Returns `headSha` only when
+ * some comment passes {@link isTrustEvidenceComment} (a trusted author and a
+ * comment never body-edited), its body parses with
+ * `parseReviewWaitSkipMarker`, and the head SHA that marker names equals
+ * `headSha` exactly. A `review-ack:` body, an untrusted author, an edited or
+ * unresolved-edit comment, and a marker for another head each fail to match,
+ * and the function returns `null` when no comment matches. Sibling #5665 is
+ * its first production caller, in `pre-merge-readiness`.
+ */
+// audit:ignore-dead-export: consumed by #5665 (pre-merge-readiness)
+export function findTrustedReviewWaitSkipHeadSha(
+  comments,
+  { headSha, isTrustedAuthor },
+) {
+  for (const comment of comments) {
+    if (!isTrustEvidenceComment(comment, isTrustedAuthor)) {
+      continue;
+    }
+    const marker = parseReviewWaitSkipMarker(String(comment.body ?? ''));
+    if (marker !== null && marker.headSha === headSha) {
+      return headSha;
+    }
+  }
+  return null;
 }
 /**
  * kurone-kito/idd-skill#3328: the single shared definition of "does this PR
@@ -10753,6 +10781,12 @@ function isWellFormedDeferFollowUpItem(entry) {
  */
 export function computePreMergeReadinessBlockers(report) {
   const blockers = [];
+  // #5664 (roadmap #5654, decisions 6 and 7): under the `quiet-window`
+  // review policy the caller supplies one `reviewWait` section, and that
+  // section replaces the four advisory-bot gates below (`advisory-wait`,
+  // `secondary-quiet-window`, `copilot-terminal-unavailable`, and
+  // `stale-request-recovery`). An absent section keeps today's behavior.
+  const reviewWaitActive = report.reviewWait !== undefined;
   // #5342: a repository file above the raw-read limit blocks the merge gate. F3
   // re-runs this reducer from the collected report, so the blocker must come
   // from the report too; an omitted field is a report from before this gate.
@@ -10841,7 +10875,7 @@ export function computePreMergeReadinessBlockers(report) {
   // window is off (`0`/absent) or has no activity to anchor on, so this
   // never fires for an adopter that has not configured
   // `advisoryWait.secondaryQuietWindow`.
-  if (report.secondaryQuietWindow !== undefined) {
+  if (report.secondaryQuietWindow !== undefined && !reviewWaitActive) {
     const secondaryQuietWindow = preMergeAsRecord(report.secondaryQuietWindow);
     if (secondaryQuietWindow.elapsed !== true) {
       const appliedMinutes = secondaryQuietWindow.minutes ?? 0;
@@ -10864,7 +10898,7 @@ export function computePreMergeReadinessBlockers(report) {
   }
   const advisoryWait = preMergeAsRecord(report.advisoryWait);
   const f3Outcome = String(advisoryWait.f3Outcome ?? '');
-  if (f3Outcome !== 'SATISFIED') {
+  if (f3Outcome !== 'SATISFIED' && !reviewWaitActive) {
     // #5535: WAIT with a same-head marker at or past the pending window and a
     // pending request is reachable only through the GraphQL-only rule, so the
     // detail can name that cause. Any missing or non-numeric field keeps the
@@ -10888,9 +10922,11 @@ export function computePreMergeReadinessBlockers(report) {
   // kurone-kito/idd-skill#4879: the claim-bound stale-request recovery
   // object. The shared rollup serves both readiness and
   // idd-merge-execute, so `ready` and the merge call stay consistent.
-  const staleRequestRecoveryBlocker = staleRequestRecoveryGateBlocker(report);
-  if (staleRequestRecoveryBlocker !== null) {
-    blockers.push(staleRequestRecoveryBlocker);
+  if (!reviewWaitActive) {
+    const staleRequestRecoveryBlocker = staleRequestRecoveryGateBlocker(report);
+    if (staleRequestRecoveryBlocker !== null) {
+      blockers.push(staleRequestRecoveryBlocker);
+    }
   }
   // #1570: a settled-but-unreviewed Copilot request (`f3Outcome:
   // "SATISFIED"` once `copilotPending` goes `false`, per
@@ -10906,6 +10942,7 @@ export function computePreMergeReadinessBlockers(report) {
   // maintainer waiver for the `idd-advisory-convergence` selector (the same
   // evidence the CI gate consumes, see advisory-convergence.mts) clears it.
   if (
+    !reviewWaitActive &&
     advisoryWait.copilotUnavailable === true &&
     advisoryWait.copilotUnavailableWaived !== true
   ) {
@@ -10915,6 +10952,23 @@ export function computePreMergeReadinessBlockers(report) {
         'Copilot is terminally unavailable on current HEAD (recovery cap exhausted and terminal window elapsed with no current-HEAD review) with no valid maintainer external-check waiver and no active provider-outage declaration relief for selector ' +
         `"${DEFAULT_ADVISORY_CONVERGENCE_CHECK_SELECTOR}"`,
     });
+  }
+  // #5664: the quiet-window gate. Only `SKIPPED`, `EARLY_EXIT`, and
+  // `QUIET_ELAPSED` pass; `WAIT`, a missing outcome, and any other value
+  // block, so a malformed section fails closed. The detail names what the
+  // reader needs to see why the wait is still open.
+  if (reviewWaitActive) {
+    const reviewWait = preMergeAsRecord(report.reviewWait);
+    const outcome = reviewWait.outcome;
+    if (
+      typeof outcome !== 'string' ||
+      !['SKIPPED', 'EARLY_EXIT', 'QUIET_ELAPSED'].includes(outcome)
+    ) {
+      blockers.push({
+        gate: 'review-quiet-window',
+        detail: `outcome=${String(outcome ?? 'missing')} quietUntil=${String(reviewWait.quietUntil ?? 'unknown')} missingReviewers=${JSON.stringify(reviewWait.missingReviewers ?? [])} pendingRequestCount=${String(reviewWait.pendingRequestCount ?? 'unknown')} unresolvedThreadCount=${String(reviewWait.unresolvedThreadCount ?? 'unknown')}`,
+      });
+    }
   }
   // #4097: the CI blocker's merge-conflict hint reads the head's merge state,
   // so these reads load before the CI blocker below. The BEHIND gate further
@@ -12623,6 +12677,13 @@ export function buildPreMergeReadinessSummary(
   // the malformed evidence closed instead of it vanishing here.
   if (options.deferFollowUps !== undefined) {
     summary.deferFollowUps = options.deferFollowUps;
+  }
+  // #5664: copied only when defined, so a report without the section has no
+  // `reviewWait` key at all. An unconditional assignment would add an own
+  // `reviewWait: undefined` key to every such report and change its key set;
+  // the gate would stay off, because it tests for `!== undefined`.
+  if (options.reviewWait !== undefined) {
+    summary.reviewWait = options.reviewWait;
   }
   // kurone-kito/idd-skill#4717: the claim-bound recovery object is set before
   // the rollup below, so the embedded `ready` already reflects it. Omitted when
