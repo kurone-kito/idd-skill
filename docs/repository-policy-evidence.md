@@ -624,6 +624,8 @@ at the four places above. These still block:
   `RECOVERY_NEEDED`, hold for the operator;
 - `DISPOSITION_NEEDED` still needs dispositions;
 - an unreadable or failed advisory-wait read still stops the step;
+- the UNSTABLE branch that the failing Actions check runs leave still holds F1
+  and the E-phase branch sync until a maintainer acts (see the CI paragraph);
 - every F2 readiness blocker that `computePreMergeReadinessBlockers` reports,
   including `advisory-wait` from `f3Outcome`, still blocks;
 - a Claude routine thread that E1 would take, as defined above, still blocks
