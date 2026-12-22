@@ -553,7 +553,8 @@ export async function runLocalCiStatus(options, deps) {
     const staleAfterLock = stopIfInterrupted() ?? (await verifyUnchanged());
     if (staleAfterLock !== null) return staleAfterLock;
     const ci = await runStreamed(['pnpm', 'run', 'ci:act'], false);
-    const ciRefusal = refusalOf('pnpm run ci:act', ci);
+    // A command that this helper stopped on a signal gave no result.
+    const ciRefusal = refusalOf('pnpm run ci:act', ci) ?? stopIfInterrupted();
     if (ciRefusal !== null) return ciRefusal;
     // A result is kept in the report even when a check below then refuses
     // the run, so the operator sees what the command said; it is never posted.
@@ -563,10 +564,11 @@ export async function runLocalCiStatus(options, deps) {
       exitCode: ci.exit.code,
       description: buildStatusDescription(actVersion, ci.durationMs),
     });
-    const ciStop = stopIfInterrupted() ?? (await verifyUnchanged());
+    const ciStop = await verifyUnchanged();
     if (ciStop !== null) return ciStop;
     const doctor = await runStreamed(['pnpm', 'run', 'doctor:github'], true);
-    const doctorRefusal = refusalOf('pnpm run doctor:github', doctor);
+    const doctorRefusal =
+      refusalOf('pnpm run doctor:github', doctor) ?? stopIfInterrupted();
     if (doctorRefusal !== null) return doctorRefusal;
     report.statuses.push({
       context: LOCAL_DOCTOR_CONTEXT,
@@ -575,7 +577,7 @@ export async function runLocalCiStatus(options, deps) {
       exitCode: doctor.exit.code,
       description: buildStatusDescription(actVersion, doctor.durationMs),
     });
-    const doctorStop = stopIfInterrupted() ?? (await verifyUnchanged());
+    const doctorStop = await verifyUnchanged();
     if (doctorStop !== null) return doctorStop;
     if (options.apply) {
       for (const status of report.statuses) {

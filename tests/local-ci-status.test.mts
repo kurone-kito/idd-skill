@@ -702,6 +702,7 @@ test('a signal stops the command with SIGTERM, posts nothing, and releases the l
   assert.match(report.detail ?? '', /SIGTERM/u);
   assert.deepEqual(world.killed, ['SIGTERM']);
   assert.deepEqual(world.posts, []);
+  assert.deepEqual(report.statuses, [], 'a stopped command gave no result');
   assert.equal(world.released, 1);
   assert.equal(deps.signals.listenerCount('SIGTERM'), 0);
   assert.equal(deps.signals.listenerCount('SIGINT'), 0);
@@ -738,39 +739,41 @@ test('a signal makes the helper wait for the command to exit before it releases 
   const deps = makeDeps(world);
   const run = deps.run;
   let finish: (exit: CommandExit) => void = () => {};
-  let releasedWhenKilled = -1;
+  let started: () => void = () => {};
+  const ciStarted = new Promise<void>((resolve) => {
+    started = resolve;
+  });
   deps.run = (command, args, options) => {
     if (command === '/usr/bin/node' && args.includes('ci:act')) {
       world.calls.push([command, ...args].join(' '));
+      started();
       return {
         done: new Promise<CommandExit>((resolve) => {
           finish = resolve;
         }),
         kill: (signal) => {
           world.killed.push(signal);
-          releasedWhenKilled = world.released;
-          setImmediate(() => finish({ code: 143, signal: null, error: null }));
         },
       };
     }
     return run(command, args, options);
   };
   const pending = runLocalCiStatus({ ...OPTIONS, apply: true }, deps);
-  while (!world.calls.some((call) => call.includes('ci:act'))) {
+  await ciStarted;
+  deps.signals.emit('SIGTERM');
+  for (let tick = 0; tick < 5; tick += 1) {
     await new Promise((resolve) => setImmediate(resolve));
   }
-  deps.signals.emit('SIGTERM');
+
+  assert.deepEqual(world.killed, ['SIGTERM']);
+  assert.equal(world.released, 0, 'the lock is held until the command exits');
+  finish({ code: 143, signal: null, error: null });
   const { exitCode, report } = await pending;
 
   assert.equal(exitCode, 2);
   assert.match(report.detail ?? '', /SIGTERM/u);
-  assert.deepEqual(world.killed, ['SIGTERM']);
-  assert.equal(
-    releasedWhenKilled,
-    0,
-    'the lock is held while the command stops',
-  );
   assert.equal(world.released, 1);
+  assert.deepEqual(report.statuses, []);
   assert.deepEqual(world.posts, []);
   assert.equal(commandsRun(world).length, 1, 'doctor must not start');
 });
@@ -801,7 +804,7 @@ test('without an injected lock the flow holds the real lock while its commands r
   const deps = makeDeps(world);
   delete deps.acquireLock;
   deps.env = lockDeps.env;
-  let during: ReturnType<typeof acquireHostLock> | null = null;
+  let during = null as ReturnType<typeof acquireHostLock> | null;
   world.ci = {
     code: 0,
     during: () => {
@@ -893,13 +896,29 @@ test('the command line exits 2 on a bad argument and prints nothing to stdout', 
   for (const argv of [['--pr', 'abc'], [], ['--pr', '7', '--lock-wait', '0']]) {
     const result = spawnSync(process.execPath, [script, ...argv], {
       encoding: 'utf8',
-      env: { ...process.env, PATH: '' },
+      env: { ...process.env, PATH: '', IDD_HELPER_ERROR_ENVELOPE: '' },
     });
 
     assert.equal(result.status, 2, argv.join(' '));
     assert.equal(result.stdout, '');
     assert.match(result.stderr, /^local-ci-status: /u);
   }
+});
+
+test('with the error envelope on, a bad argument is a usage error with exit 2', () => {
+  const script = fileURLToPath(
+    new URL('../scripts/local-ci-status.mjs', import.meta.url),
+  );
+  const result = spawnSync(process.execPath, [script, '--pr', 'abc'], {
+    encoding: 'utf8',
+    env: { ...process.env, PATH: '', IDD_HELPER_ERROR_ENVELOPE: '1' },
+  });
+  const lines = result.stderr.split(/\r?\n/u).filter((line) => line !== '');
+  const envelope = JSON.parse(lines[lines.length - 1] ?? '{}');
+
+  assert.equal(result.status, 2);
+  assert.equal(envelope.iddHelperError.kind, 'usage');
+  assert.equal(envelope.iddHelperError.exitCode, 2);
 });
 
 test('parseLocalCiOptions reads the flags and rejects bad ones as usage errors', () => {
