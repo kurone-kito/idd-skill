@@ -18,6 +18,7 @@ import {
   checkCanonicalConfigPresence,
   checkClaimTimingConsistency,
   checkDependencyVersionDrift,
+  checkDeprecatedConfigUses,
   checkLiveConfigSchema,
   checkMergePolicyAcknowledgement,
   checkPlaceholders,
@@ -35,6 +36,7 @@ import {
   classifyThreadResolutionPolicy,
   classifyWorktreeGuardActivation,
   classifyWorktreeHeadFinding,
+  collectDeprecatedConfigUses,
   computeWindowStartIso,
   containsExampleRepoBackLink,
   containsWorkshopReference,
@@ -3615,6 +3617,159 @@ const emptyReport = (root: string) => ({
   errors: [] as string[],
   warnings: [] as string[],
   passes: [] as string[],
+});
+
+test('collectDeprecatedConfigUses names a deprecated key with the first description sentence', () => {
+  const schema = {
+    type: 'object',
+    properties: {
+      old: {
+        type: 'object',
+        deprecated: true,
+        description: 'Old key. Use new.',
+      },
+      fresh: { type: 'string' },
+    },
+  };
+  assert.deepEqual(collectDeprecatedConfigUses({ old: {} }, schema), [
+    '"old" is deprecated: Old key.',
+  ]);
+  assert.deepEqual(collectDeprecatedConfigUses({ fresh: 'x' }, schema), []);
+});
+
+test('collectDeprecatedConfigUses names a deprecated oneOf value only when it is used', () => {
+  const schema = {
+    type: 'object',
+    properties: {
+      mode: {
+        oneOf: [
+          { enum: ['b'] },
+          { enum: ['a'], deprecated: true, description: 'Use b.' },
+        ],
+      },
+    },
+  };
+  const used = collectDeprecatedConfigUses({ mode: 'a' }, schema);
+  assert.equal(used.length, 1);
+  assert.match(used[0] ?? '', /^"mode" value "a" is deprecated/);
+  assert.deepEqual(collectDeprecatedConfigUses({ mode: 'b' }, schema), []);
+});
+
+test('collectDeprecatedConfigUses builds a dotted path and does not descend into a deprecated key', () => {
+  const schema = {
+    properties: {
+      outer: {
+        properties: {
+          inner: { deprecated: true, description: 'Gone' },
+          kept: { properties: { leaf: { deprecated: true } } },
+        },
+      },
+      whole: {
+        deprecated: true,
+        description: 'Whole block.',
+        properties: { child: { deprecated: true, description: 'Child.' } },
+      },
+    },
+  };
+  assert.deepEqual(
+    collectDeprecatedConfigUses(
+      { outer: { inner: 1, kept: { leaf: 2 } }, whole: { child: 3 } },
+      schema,
+    ),
+    [
+      '"outer.inner" is deprecated: Gone',
+      '"outer.kept.leaf" is deprecated: ',
+      '"whole" is deprecated: Whole block.',
+    ],
+  );
+  assert.deepEqual(collectDeprecatedConfigUses(null, schema), []);
+  assert.deepEqual(collectDeprecatedConfigUses([1], schema), []);
+});
+
+test('checkDeprecatedConfigUses warns for each live config file and never errors', () => {
+  const schema = {
+    properties: { old: { deprecated: true, description: 'Old key. Use new.' } },
+  };
+  const dir = mkdtempSync(join(tmpdir(), 'idd-doctor-deprecated-'));
+  try {
+    mkdirSync(join(dir, '.github/idd'), { recursive: true });
+    writeFileSync(join(dir, '.github/idd/config.json'), '{"old":1}');
+    writeFileSync(join(dir, 'idd-policy.json'), '{"old":2}');
+    const report = emptyReport(dir);
+    checkDeprecatedConfigUses(dir, report, schema);
+    assert.deepEqual(report.warnings, [
+      '.github/idd/config.json: "old" is deprecated: Old key.',
+      'idd-policy.json: "old" is deprecated: Old key.',
+    ]);
+    assert.deepEqual(report.errors, []);
+    assert.deepEqual(report.passes, []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('checkDeprecatedConfigUses skips an absent or malformed config file', () => {
+  const schema = { properties: { old: { deprecated: true } } };
+  const dir = mkdtempSync(join(tmpdir(), 'idd-doctor-deprecated-skip-'));
+  try {
+    const absent = emptyReport(dir);
+    checkDeprecatedConfigUses(dir, absent, schema);
+    assert.deepEqual(absent, emptyReport(dir));
+
+    mkdirSync(join(dir, '.github/idd'), { recursive: true });
+    writeFileSync(join(dir, '.github/idd/config.json'), '{not json');
+    const malformed = emptyReport(dir);
+    checkDeprecatedConfigUses(dir, malformed, schema);
+    assert.deepEqual(malformed, emptyReport(dir));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('checkDeprecatedConfigUses adds nothing for the live policy schema, which marks nothing deprecated yet', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'idd-doctor-deprecated-live-'));
+  try {
+    mkdirSync(join(dir, '.github/idd'), { recursive: true });
+    writeFileSync(
+      join(dir, '.github/idd/config.json'),
+      JSON.stringify({
+        reviewPolicy: 'copilot-advisory',
+        advisoryWait: { primaryBotLogin: 'copilot-pull-request-reviewer' },
+      }),
+    );
+    const report = emptyReport(dir);
+    checkDeprecatedConfigUses(dir, report);
+    assert.deepEqual(report.warnings, []);
+    assert.deepEqual(report.errors, []);
+    assert.deepEqual(report.passes, []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('checkPolicySignals recognizes the quiet-window review policy value', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'idd-policy-signals-quiet-window-'));
+  try {
+    mkdirSync(join(dir, '.github/idd'), { recursive: true });
+    writeFileSync(
+      join(dir, '.github/idd/config.json'),
+      JSON.stringify({ reviewPolicy: 'quiet-window' }),
+    );
+    // A merge-policy signal must also be present so only the review-policy
+    // branch is under test here.
+    writeFileSync(
+      join(dir, 'AGENTS.md'),
+      'mergePolicy: fully_autonomous_merge\n',
+    );
+
+    const report = emptyReport(dir);
+    checkPolicySignals(dir, report);
+    assert.deepEqual(report.errors, []);
+    assert.deepEqual(report.warnings, []);
+    assert.ok(report.passes.includes('review policy signal found'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('checkCanonicalConfigPresence reports a missing config.json as an error', () => {

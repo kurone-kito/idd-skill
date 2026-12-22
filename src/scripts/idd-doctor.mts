@@ -188,6 +188,7 @@ export function runDoctor({
   checkUserGlobalHelperBins(root, report, pathValue ?? process.env.PATH ?? '');
   checkCanonicalConfigPresence(root, report);
   checkLiveConfigSchema(root, report);
+  checkDeprecatedConfigUses(root, report);
   checkClaimTimingConsistency(root, report);
   checkMergePolicyAcknowledgement(root, report);
   checkThreadResolutionPolicy(root, report);
@@ -1219,6 +1220,7 @@ export function checkPolicySignals(root: string, report: DoctorReport) {
     'human-required',
     'external-bot',
     'strict-reviewer-resolve',
+    'quiet-window',
   ];
   if (
     !reviewPolicySignals.some((signal) => corpus.toLowerCase().includes(signal))
@@ -1728,6 +1730,116 @@ export function checkLiveConfigSchema(root: string, report: DoctorReport) {
       continue;
     }
     report.errors.push(finding.message);
+  }
+}
+
+/** The text up to and including the first `.` that ends a sentence. */
+function firstSentence(text: unknown): string {
+  const s = typeof text === 'string' ? text : '';
+  const m = /^[\s\S]*?\.(?=\s|$)/.exec(s);
+  return m ? m[0] : s;
+}
+
+type DeprecatedNode = {
+  deprecated?: unknown;
+  description?: unknown;
+  oneOf?: unknown[];
+  enum?: unknown[];
+};
+
+function walkDeprecated(
+  config: unknown,
+  schema: unknown,
+  path: string,
+  out: string[],
+): void {
+  if (typeof config !== 'object' || config === null || Array.isArray(config)) {
+    return;
+  }
+  const props =
+    (schema as { properties?: Record<string, unknown> } | null)?.properties ??
+    {};
+  for (const [key, value] of Object.entries(config)) {
+    const node = props[key] as DeprecatedNode | undefined;
+    if (typeof node !== 'object' || node === null) continue;
+    const dotted = path ? `${path}.${key}` : key;
+    if (node.deprecated === true) {
+      out.push(`"${dotted}" is deprecated: ${firstSentence(node.description)}`);
+      continue;
+    }
+    for (const branch of Array.isArray(node.oneOf)
+      ? (node.oneOf as DeprecatedNode[])
+      : []) {
+      if (
+        branch?.deprecated === true &&
+        Array.isArray(branch.enum) &&
+        branch.enum.includes(value)
+      ) {
+        out.push(
+          `"${dotted}" value "${String(value)}" is deprecated: ${firstSentence(branch.description)}`,
+        );
+      }
+    }
+    walkDeprecated(value, node, dotted, out);
+  }
+}
+
+/**
+ * List the deprecated parts of a live config, walking the config alongside
+ * the schema through `properties`. A config key whose property schema has
+ * `deprecated: true` is reported once and not descended into. A scalar value
+ * that matches the `enum` of a `oneOf` branch with `deprecated: true` is
+ * reported with that branch's first description sentence. `deprecated` is an
+ * annotation only: nothing here changes whether the config validates.
+ */
+export function collectDeprecatedConfigUses(
+  config: unknown,
+  schema: unknown,
+): string[] {
+  const out: string[] = [];
+  walkDeprecated(config, schema, '', out);
+  return out;
+}
+
+/**
+ * Warn, never error, about each deprecated key or value in the live config
+ * files. Reads the same candidates as `checkLiveConfigSchema` and skips a
+ * file that is absent or not valid JSON. The bundled policy schema is loaded
+ * unless a schema is passed (a seam for tests, because the loader resolves
+ * the bundled path from the helper's own root); when the bundled schema
+ * cannot be loaded this returns silently, since `checkLiveConfigSchema`
+ * already warned about that.
+ */
+export function checkDeprecatedConfigUses(
+  root: string,
+  report: DoctorReport,
+  schema?: unknown,
+) {
+  let policySchema = schema;
+  if (policySchema === undefined) {
+    try {
+      policySchema = loadJson('schemas/policy.schema.json');
+    } catch {
+      return;
+    }
+  }
+
+  for (const file of LIVE_CONFIG_CANDIDATE_FILES) {
+    const configPath = join(root, file);
+    if (!exists(configPath)) {
+      continue;
+    }
+
+    let config: unknown;
+    try {
+      config = JSON.parse(readFileSync(configPath, 'utf8'));
+    } catch {
+      continue;
+    }
+
+    for (const message of collectDeprecatedConfigUses(config, policySchema)) {
+      report.warnings.push(`${file}: ${message}`);
+    }
   }
 }
 

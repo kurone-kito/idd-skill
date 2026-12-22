@@ -184,7 +184,13 @@ export interface SchemaValidationContext {
 }
 
 /** Keywords accepted as pure annotations (no validation effect). */
-const ANNOTATION_KEYWORDS = new Set(['$schema', '$id', 'title', 'description']);
+const ANNOTATION_KEYWORDS = new Set([
+  '$schema',
+  '$id',
+  'title',
+  'description',
+  'deprecated',
+]);
 
 /** Keywords this validator actively enforces. */
 const ENFORCED_KEYWORDS = new Set([
@@ -375,6 +381,9 @@ function checkSchemaKeywordsWithRefs(
     if (!ALLOWED_KEYWORDS.has(key)) {
       errors.push(`${path}: unsupported keyword "${key}"`);
     }
+  }
+  if (s.deprecated !== undefined && typeof s.deprecated !== 'boolean') {
+    errors.push(`${path}: "deprecated" must be a boolean`);
   }
   if (s.format !== undefined && !SUPPORTED_FORMATS.has(s.format)) {
     errors.push(`${path}: unsupported format value "${s.format}"`);
