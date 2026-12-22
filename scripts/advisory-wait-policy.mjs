@@ -146,8 +146,9 @@ export function resolveAdvisoryWaitPolicy(config = {}) {
  * Parses a `reviewWait.quietWindow` value into whole minutes. Unlike
  * `parseConfiguredDurationToMs`, it accepts zero (`PT0M` means no wait), and
  * it returns `null` for anything the schema pattern would not accept, and for
- * a value too large to be a safe integer (the pattern allows any digit count,
- * and `Infinity` would make a wait never end).
+ * a value whose milliseconds would not be a safe integer (the pattern allows
+ * any digit count, and `Infinity` or an out-of-range date would break a wait
+ * loop).
  */
 function parseQuietWindowMinutes(value) {
   if (typeof value !== 'string') return null;
@@ -158,7 +159,7 @@ function parseQuietWindowMinutes(value) {
     return null;
   const minutes =
     (Number(m[1] ?? 0) * 24 + Number(m[2] ?? 0)) * 60 + Number(m[3] ?? 0);
-  return Number.isSafeInteger(minutes) ? minutes : null;
+  return Number.isSafeInteger(minutes * 60_000) ? minutes : null;
 }
 /**
  * True only when `config` is an object whose `reviewPolicy` is

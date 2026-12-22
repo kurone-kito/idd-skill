@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { reviewPolicyNotApplicableReason } from '../src/scripts/advisory-convergence.mts';
 import {
   DEFAULT_REVIEW_WAIT_QUIET_WINDOW_MINUTES,
   isQuietWindowPolicy,
@@ -5186,28 +5187,26 @@ test('policy schema reports reviewWait errors under their own paths (#5657)', ()
   const schema = loadJson('schemas/policy.schema.json');
   const section = (reviewWait: unknown): string[] =>
     validateConfigSection(reviewWaitConfig(reviewWait), schema, 'reviewWait');
-  assert.ok(
-    section({ quietWindow: '30m' }).some((e) =>
-      e.startsWith('$.reviewWait.quietWindow'),
-    ),
+  const expectPath = (
+    reviewWait: unknown,
+    start: string,
+    includes?: string,
+  ): void => {
+    const errors = section(reviewWait);
+    assert.ok(
+      errors.some(
+        (e) => e.startsWith(start) && (includes ? e.includes(includes) : true),
+      ),
+      `expected an error starting with ${start}${includes ? ` and containing ${includes}` : ''}, got ${JSON.stringify(errors)}`,
+    );
+  };
+  expectPath({ quietWindow: '30m' }, '$.reviewWait.quietWindow');
+  expectPath({ other: 1 }, '$.reviewWait:', 'additional property "other"');
+  expectPath(
+    { requestReviewers: ['my-org/reviewers'] },
+    '$.reviewWait.requestReviewers[0]',
   );
-  assert.ok(
-    section({ other: 1 }).some(
-      (e) =>
-        e.startsWith('$.reviewWait:') &&
-        e.includes('additional property "other"'),
-    ),
-  );
-  assert.ok(
-    section({ requestReviewers: ['my-org/reviewers'] }).some((e) =>
-      e.startsWith('$.reviewWait.requestReviewers[0]'),
-    ),
-  );
-  assert.ok(
-    section({ expectedReviewers: [''] }).some((e) =>
-      e.startsWith('$.reviewWait.expectedReviewers[0]'),
-    ),
-  );
+  expectPath({ expectedReviewers: [''] }, '$.reviewWait.expectedReviewers[0]');
 });
 
 test('reviewWait.quietWindow: the schema pattern and the resolver parser agree on every shape (#5657)', () => {
@@ -5258,7 +5257,11 @@ test('reviewWait.quietWindow: the schema pattern and the resolver parser agree o
 
 test('reviewWait.quietWindow: a digit string too large for a safe integer falls back to the default (#5657)', () => {
   const schema = loadJson('schemas/policy.schema.json');
-  for (const value of [`PT${'9'.repeat(400)}M`, `PT${'9'.repeat(20)}M`]) {
+  for (const value of [
+    `PT${'9'.repeat(400)}M`,
+    `PT${'9'.repeat(20)}M`,
+    'P999999999999D',
+  ]) {
     const config = reviewWaitConfig({ quietWindow: value });
     // The schema pattern accepts any digit count; the resolver must not turn it
     // into Infinity or an unsafe integer.
@@ -5296,6 +5299,14 @@ test('resolveReviewWaitPolicy fills defaults, keeps zero, and falls back on an i
       expectedReviewers: ['coderabbitai[bot]'],
     },
   );
+  // A reviewWait that is not an object is a schema error, so it falls back too.
+  for (const reviewWait of [null, [], 'x', 5]) {
+    assert.deepEqual(
+      resolveReviewWaitPolicy({ reviewWait }),
+      REVIEW_WAIT_DEFAULTS,
+      `a ${JSON.stringify(reviewWait)} reviewWait falls back to all defaults`,
+    );
+  }
   // A key that is left out keeps its own default.
   assert.deepEqual(
     resolveReviewWaitPolicy({ reviewWait: { requestReviewers: ['a'] } }),
@@ -5336,6 +5347,29 @@ test('resolveReviewWaitPolicy ignores an invalid reviewWait section as a whole: 
     REVIEW_WAIT_DEFAULTS,
     'a team entry makes the whole section invalid, so all defaults apply',
   );
+});
+
+test('the reviewPolicy description names exactly the values that make advisory-convergence not applicable (#5657)', () => {
+  const schema = loadJson('schemas/policy.schema.json') as {
+    properties: { reviewPolicy: { enum: string[]; description: string } };
+  };
+  const { enum: values, description } = schema.properties.reviewPolicy;
+  const marker = '`advisory-convergence` also reads this field:';
+  const start = description.indexOf(marker);
+  assert.ok(
+    start >= 0,
+    'the description must keep its advisory-convergence clause',
+  );
+  const end = description.indexOf('`not_applicable`', start);
+  assert.ok(end > start, 'the clause must name the not_applicable outcome');
+  const clause = description.slice(start, end);
+  for (const value of values) {
+    assert.equal(
+      clause.includes(`\`${value}\``),
+      reviewPolicyNotApplicableReason(value) !== null,
+      `the reviewPolicy description must list ${value} before not_applicable exactly when advisory-convergence maps it to not applicable`,
+    );
+  }
 });
 
 test('isQuietWindowPolicy is true only for reviewPolicy quiet-window (#5657)', () => {
