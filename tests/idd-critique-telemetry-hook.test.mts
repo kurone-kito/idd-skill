@@ -1876,7 +1876,13 @@ type WatchdogCall =
 type WatchdogRun = {
   status: number | null;
   stderr: string;
+  /** The time `assertWatchdogRunClean` compares with its bound: from the start
+   * of the harness preload (after its requires) to the end of `spawnSync`. It
+   * leaves out the Node start-up before the preload, which the script does not
+   * control (kurone-kito/idd-skill#5697). */
   elapsedMs: number;
+  /** The wall time around the whole `spawnSync`, Node start-up included. */
+  wallMs: number;
   calls: WatchdogCall[];
 };
 
@@ -1949,14 +1955,19 @@ async function captureWin32WatchdogScript(): Promise<string> {
  * Source of the preload that the script child loads with `--require`. It
  * records every `process.kill` and `spawn` call to `recordPath`, one JSON line
  * per call, and answers them from `plan`. The fake children emit their events
- * on the next turn, after the script has attached its listeners.
+ * on the next turn, after the script has attached its listeners. Right after
+ * its requires it writes the current time to `startedAtPath`, so that the test
+ * can leave the Node start-up before it out of the bound
+ * (kurone-kito/idd-skill#5697).
  */
 function watchdogHarnessPreload(
   recordPath: string,
   plan: WatchdogHarnessPlan,
+  startedAtPath: string,
 ): string {
   const config = {
     recordPath,
+    startedAtPath,
     probes: plan.probes ?? [],
     killThrows: plan.killThrows ?? [],
     taskkill: plan.taskkill,
@@ -1968,6 +1979,7 @@ function watchdogHarnessPreload(
     "const childProcess = require('node:child_process');",
     "const { EventEmitter } = require('node:events');",
     `const config = ${JSON.stringify(config)};`,
+    'fs.writeFileSync(config.startedAtPath, String(Date.now()));',
     'function record(entry) {',
     "  fs.appendFileSync(config.recordPath, JSON.stringify(entry) + '\\n');",
     '}',
@@ -2046,26 +2058,61 @@ function watchdogHarnessPreload(
 }
 
 /**
+ * Source of a preload that blocks the Node start for `delayMs` without using
+ * the CPU. A run loads it ahead of the harness preload, to stand in for a slow
+ * Node start-up (kurone-kito/idd-skill#5697).
+ */
+function startupDelayPreload(delayMs: number): string {
+  return [
+    "'use strict';",
+    `Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${delayMs});`,
+    '',
+  ].join('\n');
+}
+
+/**
  * Runs the watchdog script text as the real watchdog runs it, with the delay
  * `0`: `node --require <preload> -e <script> <relayPid> 0`, with the environment
  * from `watchdogEnvironment()`. Returns the recorded calls, the exit status, and
- * the elapsed time, which includes the Node start with the preload.
+ * two times: `elapsedMs` runs from the start of the harness preload to the end
+ * of the run, and `wallMs` covers the whole run, including the Node start
+ * before the preload. With `startupDelayMs`, a preload that blocks for that
+ * long is loaded ahead of the harness preload.
  */
 function runWatchdogScript(
   script: string,
   relayPid: number,
   plan: WatchdogHarnessPlan,
+  options: { startupDelayMs?: number } = {},
 ): WatchdogRun {
   const dir = makeTempDir(
     join(tmpdir(), 'idd-critique-telemetry-hook-watchdog-script-'),
   );
   const recordPath = join(dir, 'calls.jsonl');
+  const startedAtPath = join(dir, 'preload-started-at.txt');
   const preloadPath = join(dir, 'preload.cjs');
-  writeFileSync(preloadPath, watchdogHarnessPreload(recordPath, plan));
+  writeFileSync(
+    preloadPath,
+    watchdogHarnessPreload(recordPath, plan, startedAtPath),
+  );
+  const delayRequire: string[] = [];
+  if (options.startupDelayMs !== undefined) {
+    const delayPath = join(dir, 'startup-delay.cjs');
+    writeFileSync(delayPath, startupDelayPreload(options.startupDelayMs));
+    delayRequire.push('--require', delayPath);
+  }
   const startedAt = Date.now();
   const result = spawnSync(
     process.execPath,
-    ['--require', preloadPath, '-e', script, String(relayPid), '0'],
+    [
+      ...delayRequire,
+      '--require',
+      preloadPath,
+      '-e',
+      script,
+      String(relayPid),
+      '0',
+    ],
     {
       env: watchdogEnvironment(),
       encoding: 'utf8',
@@ -2074,14 +2121,31 @@ function runWatchdogScript(
       timeout: 20_000,
     },
   );
-  const elapsedMs = Date.now() - startedAt;
+  const endedAt = Date.now();
+  const wallMs = endedAt - startedAt;
+  const preloadStartedAt = existsSync(startedAtPath)
+    ? Number(readFileSync(startedAtPath, 'utf8'))
+    : Number.NaN;
+  // A start time that is missing, not a number, or outside the run (a preload
+  // that never started, a short write, a clock step) is not usable: the
+  // elapsed time is then the whole wall time.
+  const elapsedMs =
+    preloadStartedAt >= startedAt && preloadStartedAt <= endedAt
+      ? endedAt - preloadStartedAt
+      : wallMs;
   const calls = existsSync(recordPath)
     ? readFileSync(recordPath, 'utf8')
         .split('\n')
         .filter((line) => line !== '')
         .map((line) => JSON.parse(line) as WatchdogCall)
     : [];
-  return { status: result.status, stderr: result.stderr, elapsedMs, calls };
+  return {
+    status: result.status,
+    stderr: result.stderr,
+    elapsedMs,
+    wallMs,
+    calls,
+  };
 }
 
 /** The recorded calls of one kind, in order. */
@@ -2096,8 +2160,10 @@ function callsOf<K extends WatchdogCall['kind']>(
 
 /**
  * Asserts what every script run must hold: exit code 0, empty stderr, an exit
- * by itself within `boundMs`, and no spawn other than the tree kill and at most
- * one listing (kurone-kito/idd-skill#5382).
+ * by itself within `boundMs` of the harness preload's start, and no spawn other
+ * than the tree kill and at most one listing (kurone-kito/idd-skill#5382). The
+ * bound leaves out the Node start-up before the preload, and a failure names
+ * both times (kurone-kito/idd-skill#5697).
  */
 function assertWatchdogRunClean(run: WatchdogRun, boundMs: number): void {
   assert.equal(
@@ -2108,7 +2174,7 @@ function assertWatchdogRunClean(run: WatchdogRun, boundMs: number): void {
   assert.equal(run.stderr, '', 'expected empty stderr');
   assert.ok(
     run.elapsedMs < boundMs,
-    `expected the script to exit by itself within ${boundMs} ms, took ${run.elapsedMs} ms`,
+    `expected the script to exit by itself within ${boundMs} ms, took ${run.elapsedMs} ms from the start of the harness preload to the end of the run (${run.wallMs} ms in total, Node start-up included)`,
   );
   const commands = callsOf(run, 'spawn').map((call) => call.command);
   for (const command of commands) {
@@ -2122,6 +2188,32 @@ function assertWatchdogRunClean(run: WatchdogRun, boundMs: number): void {
     'expected at most one process listing',
   );
 }
+
+test('the win32 watchdog bound leaves out the Node start-up before the harness preload (kurone-kito/idd-skill#5697)', async () => {
+  const script = await captureWin32WatchdogScript();
+  const run = runWatchdogScript(
+    script,
+    FAKE_RELAY_PID,
+    { taskkill: 'started' },
+    { startupDelayMs: 5_000 },
+  );
+  assert.ok(
+    run.wallMs >= 5_000,
+    `expected the start-up delay to count in the wall time, got ${run.wallMs} ms`,
+  );
+  assertWatchdogRunClean(run, 4_000);
+});
+
+test('a win32 watchdog run that is too slow fails with both measured times (kurone-kito/idd-skill#5697)', () => {
+  assert.throws(
+    () =>
+      assertWatchdogRunClean(
+        { status: 0, stderr: '', elapsedMs: 4_500, wallMs: 9_000, calls: [] },
+        4_000,
+      ),
+    /within 4000 ms, took 4500 ms from the start of the harness preload.*\(9000 ms in total/,
+  );
+});
 
 test('the win32 watchdog script ends nothing when its taskkill starts, and exits by itself (kurone-kito/idd-skill#5382)', async () => {
   const script = await captureWin32WatchdogScript();
