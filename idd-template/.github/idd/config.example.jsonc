@@ -97,6 +97,8 @@
   //   merge. The advisory-convergence check reports not applicable.
   // - "external-bot": another advisory bot, named by
   //   advisoryWait.primaryBotLogin, takes Copilot's place.
+  // - "quiet-window": any bot or person may review, and the review wait
+  //   follows the reviewWait settings below.
   "reviewPolicy": "copilot-advisory",
 
   // Required. Who resolves review threads. No helper enforces this value: a
@@ -426,6 +428,23 @@
   //     // longer than terminalWindow has no effect.
   //     "terminalWindow": "PT6H"
   //   }
+  // },
+
+  // The review wait for the "quiet-window" review policy. It is read only when
+  // reviewPolicy is "quiet-window". A key you leave out keeps its default.
+  // "reviewWait": {
+  //   // How long a pull request must see no new review activity before the
+  //   // wait ends. A whole-minute ISO 8601 duration; PT0M means no wait.
+  //   // Default: 30 minutes (PT30M).
+  //   "quietWindow": "PT30M",
+  //   // User or bot logins whose review is requested through GitHub after the
+  //   // pull request opens and after each push. Team entries are not
+  //   // supported. Default: an empty list.
+  //   "requestReviewers": [],
+  //   // Logins that review without being requested, such as review apps. The
+  //   // early exit waits for each of them to review the current head.
+  //   // Default: an empty list.
+  //   "expectedReviewers": []
   // },
 
   // The advisory-convergence check's own short poll for a primary-bot review
