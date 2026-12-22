@@ -82,6 +82,7 @@ import {
   renderOutOfLoopMarker,
   renderReviewAckMarker,
   renderReviewBaselineMarker,
+  renderReviewWaitSkipMarker,
   renderReviewWatermarkMarker,
   renderUnclaimedByMarker,
 } from './protocol-helpers.mts';
@@ -126,6 +127,7 @@ export const MARKER_TYPES = [
   'advisory-recovery',
   'advisory-reroll',
   'review-ack',
+  'review-wait-skip',
   'copilot-unavailable',
   'out-of-loop',
   'idd-hold',
@@ -162,9 +164,10 @@ export type MarkerType = (typeof MARKER_TYPES)[number];
  * The marker `type`s that accept `--from-pr <n>`. `watermark` derives all
  * four snapshot fields from one in-process review-activity capture;
  * the advisory-family types (`advisory` / `advisory-recovery` /
- * `advisory-reroll`, added in #1889; `review-ack`, added in #2050) derive
- * only `--head-sha` via the lighter {@link headShaFromPr} single `gh pr
- * view` call, since those renderers accept no other snapshot-shaped field.
+ * `advisory-reroll`, added in #1889; `review-ack`, added in #2050;
+ * `review-wait-skip`, added in #5659) derive only `--head-sha` via the
+ * lighter {@link headShaFromPr} single `gh pr view` call, since those
+ * renderers accept no other snapshot-shaped field.
  */
 export const FROM_PR_MARKER_TYPES = [
   'watermark',
@@ -172,6 +175,7 @@ export const FROM_PR_MARKER_TYPES = [
   'advisory-recovery',
   'advisory-reroll',
   'review-ack',
+  'review-wait-skip',
 ] as const;
 
 export type FromPrMarkerType = (typeof FROM_PR_MARKER_TYPES)[number];
@@ -249,6 +253,7 @@ const REQUIRED_FIELDS_BY_TYPE: Record<MarkerType, readonly string[]> = {
   'advisory-recovery': ['agent-id', 'head-sha', 'timestamp'],
   'advisory-reroll': ['agent-id', 'head-sha', 'timestamp'],
   'review-ack': ['agent-id', 'head-sha', 'timestamp'],
+  'review-wait-skip': ['agent-id', 'head-sha', 'timestamp'],
   'copilot-unavailable': [
     'agent-id',
     'claim-id',
@@ -500,6 +505,12 @@ export function buildMarkerBody(
       });
     case 'review-ack':
       return renderReviewAckMarker({
+        agentId: fields['agent-id'],
+        headSha: fields['head-sha'],
+        timestamp: fields.timestamp,
+      });
+    case 'review-wait-skip':
+      return renderReviewWaitSkipMarker({
         agentId: fields['agent-id'],
         headSha: fields['head-sha'],
         timestamp: fields.timestamp,
@@ -1136,7 +1147,8 @@ interface CliArgs {
    * `--from-pr <n>`: derive `--head-sha` from PR <n>'s live current HEAD.
    * For `--type watermark`, also derives the three other snapshot fields
    * via the full `review-activity-snapshot` composition; for the
-   * advisory-family types (#1889 / #2050), only `--head-sha` is derived. See
+   * advisory-family types (#1889 / #2050 / #5659), only `--head-sha` is
+   * derived. See
    * {@link FROM_PR_MARKER_TYPES}.
    */
   fromPr: number | null;
@@ -2048,8 +2060,9 @@ below).
                        --total-item-count / --ci-completed-at from one live
                        review-activity capture of PR <n>. The advisory-family
                        types (advisory / advisory-recovery / advisory-reroll,
-                       #1889; review-ack, #2050): derive only --head-sha from
-                       PR <n>'s live current head commit (a single
+                       #1889; review-ack, #2050; review-wait-skip, #5659):
+                       derive only --head-sha from PR <n>'s live current
+                       head commit (a single
                        lightweight gh pr view call, not the full snapshot).
                        Either way the marker posts to PR <n>, so
                        --head-sha never needs hand-typing (always targets the
@@ -2119,6 +2132,8 @@ listed is required for that type):
   advisory-reroll    --agent-id --head-sha --timestamp
                      (or --agent-id --from-pr <n> --timestamp)
   review-ack         --agent-id --head-sha --timestamp
+                     (or --agent-id --from-pr <n> --timestamp)
+  review-wait-skip   --agent-id --head-sha --timestamp
                      (or --agent-id --from-pr <n> --timestamp)
   copilot-unavailable --agent-id --claim-id --head-sha --attempt --timestamp
   out-of-loop        --agent-id --timestamp --target pr <n> (reason is always
@@ -3970,7 +3985,8 @@ function checkAuthoringOwnerPostIdentity(input: {
  * Fetch PR `<n>`'s current head commit SHA via a single lightweight `gh pr
  * view` call -- the `--from-pr` derivation path for the advisory-family
  * marker types (#1889: `advisory` / `advisory-recovery` / `advisory-reroll`;
- * #2050: `review-ack`), which need only `--head-sha`, unlike `watermark`'s
+ * #2050: `review-ack`; #5659: `review-wait-skip`), which need only
+ * `--head-sha`, unlike `watermark`'s
  * `--from-pr`, which collects one in-process review-activity snapshot.
  * This is deliberately network-lighter
  * than that snapshot: no CI checks, review threads, or comment pagination,
@@ -4510,7 +4526,7 @@ function main(): HelperCliResult {
   // --expected-head-sha only guards the --from-pr --type watermark
   // derivation below; in manual mode the caller already supplies --head-sha
   // directly, so there is nothing to compare it against. It has no meaning
-  // for the advisory-family --from-pr types (#1889 / #2050): they have no
+  // for the advisory-family --from-pr types (#1889 / #2050 / #5659): they have no
   // E1 Step 1/Step 2 pinning concept, so reject the combination the same way
   // rather than silently ignoring it.
   if (args.expectedHeadSha && args.fromPr === null) {
@@ -4596,7 +4612,8 @@ function main(): HelperCliResult {
   // `--type watermark` derives all four snapshot fields via the full
   // review-activity-snapshot composition (unchanged since #1134). The
   // advisory-family types (#1889: `advisory` / `advisory-recovery` /
-  // `advisory-reroll`; #2050: `review-ack`) derive only `--head-sha`, via
+  // `advisory-reroll`; #2050: `review-ack`; #5659: `review-wait-skip`)
+  // derive only `--head-sha`, via
   // the lighter single-`gh pr view`-call `headShaFromPr` -- those renderers
   // accept no other snapshot-shaped field, so composing the full snapshot
   // for them would be needless extra network work.

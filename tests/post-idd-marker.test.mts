@@ -61,6 +61,7 @@ import {
   parseOutOfLoopMarker,
   parseReleaseComment,
   parseReviewAckComment,
+  parseReviewWaitSkipMarker,
   parseReviewWatermarkComment,
 } from '../src/scripts/protocol-helpers.mts';
 import { createFakeProviderAdapter } from '../src/scripts/provider-adapter-fake.mts';
@@ -226,6 +227,20 @@ test('buildMarkerBody renders advisory markers as plain text with no visible not
   assert.equal(reviewAck, `review-ack: claude-417b737f ${SHA} ${TS}`);
   assert.doesNotMatch(reviewAck, /<!--/);
   assert.doesNotMatch(reviewAck, /\n/);
+
+  // #5659: the operator's opt-in to end the review wait for one head -- same
+  // plain-text shape as review-ack above.
+  const reviewWaitSkip = buildMarkerBody('review-wait-skip', {
+    'agent-id': 'claude-417b737f',
+    'head-sha': SHA,
+    timestamp: TS,
+  });
+  assert.equal(
+    reviewWaitSkip,
+    `review-wait-skip: claude-417b737f ${SHA} ${TS}`,
+  );
+  assert.doesNotMatch(reviewWaitSkip, /<!--/);
+  assert.doesNotMatch(reviewWaitSkip, /\n/);
 });
 
 test('buildMarkerBody normalizes an upper-case head SHA for advisory markers', () => {
@@ -1153,7 +1168,7 @@ test('buildMarkerBody throws on an invalid field set (renderer validation)', () 
   );
 });
 
-test('MARKER_TYPES lists exactly the seventeen supported types', () => {
+test('MARKER_TYPES lists exactly the eighteen supported types', () => {
   assert.deepEqual(
     [...MARKER_TYPES],
     [
@@ -1166,6 +1181,7 @@ test('MARKER_TYPES lists exactly the seventeen supported types', () => {
       'advisory-recovery',
       'advisory-reroll',
       'review-ack',
+      'review-wait-skip',
       'copilot-unavailable',
       'out-of-loop',
       'idd-hold',
@@ -2557,13 +2573,14 @@ test('--from-pr is rejected for a type outside FROM_PR_MARKER_TYPES', () => {
   );
 });
 
-test('FROM_PR_MARKER_TYPES lists exactly the five --from-pr-supported types', () => {
+test('FROM_PR_MARKER_TYPES lists exactly the six --from-pr-supported types', () => {
   assert.deepEqual(FROM_PR_MARKER_TYPES, [
     'watermark',
     'advisory',
     'advisory-recovery',
     'advisory-reroll',
     'review-ack',
+    'review-wait-skip',
   ]);
 });
 
@@ -2777,6 +2794,40 @@ test('--from-pr CLI derives only --head-sha for --type review-ack (dry-run, #205
       target: 'pr',
       number: 1200,
       body: buildMarkerBody('review-ack', {
+        'agent-id': 'claude-02f8159e',
+        'head-sha': SHA,
+        timestamp: TS,
+      }),
+    });
+  } finally {
+    restore();
+  }
+});
+
+test('--from-pr CLI derives only --head-sha for --type review-wait-skip (dry-run, #5659)', () => {
+  const restore = withHeadShaOnlyGhStub(SHA);
+  try {
+    const result = runFromPrCliDryRun([
+      '--type',
+      'review-wait-skip',
+      '--from-pr',
+      '1200',
+      '--owner',
+      'o',
+      '--repo',
+      'r',
+      '--agent-id',
+      'claude-02f8159e',
+      '--timestamp',
+      TS,
+    ]);
+
+    assert.deepEqual(result, {
+      mode: 'dry-run',
+      type: 'review-wait-skip',
+      target: 'pr',
+      number: 1200,
+      body: buildMarkerBody('review-wait-skip', {
         'agent-id': 'claude-02f8159e',
         'head-sha': SHA,
         timestamp: TS,
@@ -3003,6 +3054,7 @@ const FULL_FIELDS_BY_TYPE: Record<string, Record<string, string>> = {
   'advisory-recovery': { 'agent-id': 'a', 'head-sha': SHA, timestamp: TS },
   'advisory-reroll': { 'agent-id': 'a', 'head-sha': SHA, timestamp: TS },
   'review-ack': { 'agent-id': 'a', 'head-sha': SHA, timestamp: TS },
+  'review-wait-skip': { 'agent-id': 'a', 'head-sha': SHA, timestamp: TS },
   'copilot-unavailable': {
     'agent-id': 'a',
     'claim-id': 'c',
@@ -3362,6 +3414,55 @@ test('parseReviewAckComment returns null for a non-review-ack / malformed body',
       TS,
     ),
     null,
+  );
+});
+
+test('parseReviewWaitSkipMarker round-trips renderReviewWaitSkipMarker output (#5659)', () => {
+  const body = buildMarkerBody('review-wait-skip', {
+    'agent-id': 'a',
+    'head-sha': SHA,
+    timestamp: TS,
+  });
+  assert.deepEqual(parseReviewWaitSkipMarker(body), {
+    agentId: 'a',
+    headSha: SHA,
+    timestamp: TS,
+  });
+  assert.deepEqual(parseReviewWaitSkipMarker(`${body}\n`), {
+    agentId: 'a',
+    headSha: SHA,
+    timestamp: TS,
+  });
+  assert.deepEqual(
+    parseReviewWaitSkipMarker(
+      `review-wait-skip: a ${SHA} 2026-12-21T00:00:00.5Z`,
+    ),
+    { agentId: 'a', headSha: SHA, timestamp: '2026-12-21T00:00:00.5Z' },
+  );
+});
+
+test('parseReviewWaitSkipMarker returns null for a review-ack / malformed body (#5659)', () => {
+  assert.equal(parseReviewWaitSkipMarker('not a marker'), null);
+  assert.equal(parseReviewWaitSkipMarker(`review-ack: a ${SHA} ${TS}`), null);
+  assert.equal(
+    parseReviewWaitSkipMarker(`review-wait-skip: a ${SHA.slice(0, 39)} ${TS}`),
+    null,
+  );
+  assert.equal(
+    parseReviewWaitSkipMarker(` review-wait-skip: a ${SHA} ${TS}`),
+    null,
+  );
+});
+
+test('buildMarkerBody rejects a review-wait-skip payload with a malformed head SHA (#5659)', () => {
+  assert.throws(
+    () =>
+      buildMarkerBody('review-wait-skip', {
+        'agent-id': 'a',
+        'head-sha': 'xyz',
+        timestamp: TS,
+      }),
+    /invalid review-wait-skip marker payload.*invalid "headSha"/,
   );
 });
 
