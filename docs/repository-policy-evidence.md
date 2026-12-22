@@ -554,8 +554,9 @@ node scripts/local-ci-status.mjs --pr <number> --apply
 ```
 
 Act on the `reason` in its JSON output: hold and report on `precondition` or
-`infrastructure`; run it again later on `lock-timeout`; run it again without
-touching the worktree on `tree-changed`; run it again on the new head on
+`infrastructure`; run it again later on `lock-timeout`; on `tree-changed`, make
+the worktree clean at the pushed head again and run it again (while it is not
+clean, the helper stops with `precondition`); run it again on the new head on
 `head-moved`; run it again on the same head on `post-failed`. Exit 1 without a
 `reason` is a CI failure: fix it as you would a failing required check. The
 required checks are the `local/ci` and `local/idd-doctor` statuses it posts.
