@@ -708,6 +708,31 @@ test('a signal stops the command with SIGTERM, posts nothing, and releases the l
   assert.equal(deps.signals.listenerCount('SIGINT'), 0);
 });
 
+test('a signal during the doctor command keeps the ci result and posts nothing', async () => {
+  const world = makeWorld();
+  const deps = makeDeps(world);
+  world.doctor = {
+    code: 143,
+    during: () => {
+      deps.signals.emit('SIGTERM');
+    },
+  };
+  const { exitCode, report } = await runLocalCiStatus(
+    { ...OPTIONS, apply: true },
+    deps,
+  );
+
+  assert.equal(exitCode, 2);
+  assert.equal(report.reason, 'infrastructure');
+  assert.match(report.detail ?? '', /SIGTERM/u);
+  assert.deepEqual(
+    report.statuses.map((s) => [s.context, s.state]),
+    [[LOCAL_CI_CONTEXT, 'success']],
+  );
+  assert.deepEqual(world.posts, []);
+  assert.equal(world.released, 1);
+});
+
 test('a signal that arrives during the final check posts nothing', async () => {
   const world = makeWorld();
   const deps = makeDeps(world);
@@ -759,7 +784,9 @@ test('a signal makes the helper wait for the command to exit before it releases 
     return run(command, args, options);
   };
   const pending = runLocalCiStatus({ ...OPTIONS, apply: true }, deps);
-  await ciStarted;
+  // A flow that refuses before the command starts fails here, not by hanging.
+  await Promise.race([ciStarted, pending]);
+  assert.ok(world.calls.some((call) => call.includes('ci:act')));
   deps.signals.emit('SIGTERM');
   for (let tick = 0; tick < 5; tick += 1) {
     await new Promise((resolve) => setImmediate(resolve));
