@@ -224,12 +224,14 @@ or after the admission helper reports that a command may have started
 run takes the lock. The operator accepts that risk; look at the validation
 queue first when a run ends that way. On SIGINT or SIGTERM the helper
 stops the running command, waits for it to exit, and exits without posting;
-a signal that arrives while the statuses are being posted lets the posting
-finish. The output of both commands goes to stderr; stdout is one JSON
-object with `pr`, `tested`, `mode`, `reason`, `detail`, `statuses`,
-`posted`, and `notPosted`. `statuses` lists the result of each command that
-finished, and a refusal that comes after one of them still lists it; only
-`posted` names what reached GitHub.
+a signal sent to the helper alone while the statuses are being posted
+lets the posting finish, but a Ctrl-C from the terminal also stops the
+running `gh`, and the run then ends as `post-failed`. The output of both
+commands goes to stderr; stdout is one JSON object with `pr`, `tested`,
+`mode`, `reason`, `detail`, `statuses`, `posted`, and `notPosted`.
+`statuses` lists the result of each command that finished, and a refusal
+that comes after one of them still lists it; only `posted` names what
+reached GitHub.
 
 The exit code is 0 when both commands passed and, with `--apply`, both
 statuses were posted. It is 1 when a command failed, or when a status
