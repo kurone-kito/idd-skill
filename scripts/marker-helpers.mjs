@@ -636,10 +636,10 @@ const OPERATIONAL_MARKER_ENTRIES = [
     // (`{agentId} {headSha} {timestamp}`); #5659 owns the render/parse
     // contract (`parseReviewWaitSkipMarker`) and the `post-idd-marker` type,
     // so this regex must stay the same shape as that parser's. This entry only
-    // makes the shared registry recognize the marker's first bytes; sibling
-    // #5666 then adds the prefix to PR_OPERATIONAL_COMMENT_PREFIXES so E1's
-    // review activity excludes it. Whether the opt-in is valid for a head is
-    // decided by the review-wait callers, not here.
+    // makes the shared registry recognize the marker's first bytes; #5666 added
+    // the prefix to PR_OPERATIONAL_COMMENT_PREFIXES so E1's review activity
+    // excludes it. Whether the opt-in is valid for a head is decided by the
+    // review-wait callers, not here.
     label: 'review-wait-skip:',
     pattern:
       /^review-wait-skip:\s+\S+\s+[0-9a-f]{40}\s+\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s*$/,
@@ -827,7 +827,7 @@ const MARKER_HIDE_POLICY_ENTRIES = [
     label: 'review-wait-skip:',
     policy: 'f4-only',
     reason:
-      'Per-head operator opt-in to skip the review wait (roadmap #5654, #5662): it records the opt-in, is never hidden at post time, and so stays visible until merge. The post-merge F4 sweep minimizes it once sibling #5666 adds its prefix to PR_OPERATIONAL_COMMENT_PREFIXES; until then classifyIddPrComment still classifies it as review and F4 reaches nothing.',
+      'Per-head operator opt-in to skip the review wait (roadmap #5654, #5662): it records the opt-in, is never hidden at post time, and so stays visible until merge. The post-merge F4 sweep minimizes it because #5666 added its prefix to PR_OPERATIONAL_COMMENT_PREFIXES, so classifyIddPrComment classifies a trusted marker as idd-operational.',
   },
   {
     label: 'copilot-unavailable:',

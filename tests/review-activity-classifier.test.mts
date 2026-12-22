@@ -255,8 +255,7 @@ const RENDERER_CASES: Array<{
         headSha: SHA,
         timestamp: TS,
       }),
-    // #5666 changes this to 'idd-operational'.
-    expected: 'review',
+    expected: 'idd-operational',
   },
   {
     name: 'renderForcedHandoffComment',
@@ -528,8 +527,7 @@ const EXPECTED_BY_MARKER_TYPE: Record<MarkerType, IddPrCommentClassification> =
     'advisory-recovery': 'idd-operational',
     'advisory-reroll': 'idd-operational',
     'review-ack': 'idd-operational',
-    // #5666 flips this to 'idd-operational'.
-    'review-wait-skip': 'review',
+    'review-wait-skip': 'idd-operational',
     'copilot-unavailable': 'idd-operational',
     'out-of-loop': 'review',
     // Issue-scoped, like activation-nonce: never posted to a PR.
@@ -944,4 +942,37 @@ test('sanity: PR_OPERATIONAL_COMMENT_PREFIXES itself omits the digest, forced-ha
     true,
     'zero-accepted-path-a-gate is genuinely PR-scoped and must stay included',
   );
+});
+
+// #5666 (roadmap #5654): the E1 exclusion list now includes `review-wait-skip:`.
+// The two flipped rows above cover a trusted author's well-formed marker; these
+// pin the other branches of the same classification.
+test('classifyIddPrComment keeps a well-formed review-wait-skip marker from an untrusted author as review (#5666)', () => {
+  const body = markerHelpers.renderReviewWaitSkipMarker({
+    agentId: UNTRUSTED_LOGIN,
+    headSha: SHA,
+    timestamp: TS,
+  });
+  assert.equal(classify(body, UNTRUSTED_LOGIN), 'review');
+  assert.equal(classify(body, TRUSTED_LOGIN), 'idd-operational');
+});
+
+test('classifyIddPrComment finds review-wait-skip by its first bytes, like review-ack, and not when quoted or upper-case (#5666)', () => {
+  // The lenient by-start lookup accepts a trusted author's body that only
+  // starts with the label, so a malformed marker is still kept out of E1's
+  // review activity.
+  assert.equal(
+    classify('review-wait-skip: a', TRUSTED_LOGIN),
+    'idd-operational',
+  );
+  assert.equal(
+    classify('review-ack: a', TRUSTED_LOGIN),
+    'idd-operational',
+    'review-ack is the model for this behavior',
+  );
+  assert.equal(
+    classify('quoted: review-wait-skip: a', TRUSTED_LOGIN),
+    'review',
+  );
+  assert.equal(classify('Review-Wait-Skip: a', TRUSTED_LOGIN), 'review');
 });

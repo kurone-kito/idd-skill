@@ -163,6 +163,7 @@ export const PR_OPERATIONAL_COMMENT_PREFIXES = Object.freeze([
   '<!-- advisory-wait:',
   'advisory-reroll:',
   'review-ack:',
+  'review-wait-skip:',
   'copilot-unavailable:',
   '<!-- idd-external-check-waiver:',
   '<!-- idd-local-validation-evidence:',
