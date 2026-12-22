@@ -230,7 +230,14 @@ async function inspectCheckout(deps, cwd) {
       detail: 'git rev-parse printed an unexpected answer',
     };
   }
-  const status = await capture(deps, 'git', ['status', '--porcelain'], root);
+  // `--untracked-files=all` makes the answer independent of the operator's
+  // `status.showUntrackedFiles` setting: act copies untracked files too.
+  const status = await capture(
+    deps,
+    'git',
+    ['status', '--porcelain', '--untracked-files=all'],
+    root,
+  );
   if (status.code !== 0) {
     return {
       kind: 'error',

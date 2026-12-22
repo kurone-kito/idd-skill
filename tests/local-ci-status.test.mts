@@ -75,6 +75,7 @@ interface World {
   postFailsFor: string | null;
   lockResult: ReturnType<NonNullable<LocalCiStatusDeps['acquireLock']>>;
   calls: string[];
+  statusArgs: string[][];
   ghCalls: string[][];
   posts: Record<string, string>[];
   stderr: string;
@@ -105,6 +106,7 @@ function makeWorld(): World {
       },
     },
     calls: [],
+    statusArgs: [],
     ghCalls: [],
     posts: [],
     stderr: '',
@@ -182,6 +184,7 @@ function makeDeps(world: World): LocalCiStatusDeps & { signals: EventEmitter } {
         return finishedHandle({}, options, `${ROOT}\n${world.head}\n`);
       }
       if (command === 'git' && args[0] === 'status') {
+        world.statusArgs.push([...args]);
         return finishedHandle({}, options, world.dirty ? ' M file.txt\n' : '');
       }
       if (command === 'docker') {
@@ -306,6 +309,16 @@ test('a dirty checkout is refused', async () => {
   assert.equal(exitCode, 2);
   assert.equal(report.reason, 'precondition');
   assert.deepEqual(commandsRun(world), []);
+});
+
+test('the cleanliness check lists untracked files whatever the git configuration says', async () => {
+  const world = makeWorld();
+  await run(world);
+
+  assert.ok(world.statusArgs.length >= 3);
+  for (const args of world.statusArgs) {
+    assert.deepEqual(args, ['status', '--porcelain', '--untracked-files=all']);
+  }
 });
 
 test('a checkout that is not at the pull request head is refused', async () => {
