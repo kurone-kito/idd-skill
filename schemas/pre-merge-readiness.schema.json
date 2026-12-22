@@ -2031,6 +2031,83 @@
       },
       "additionalProperties": false
     },
+    "reviewWait": {
+      "type": "object",
+      "description": "#5664: the quiet-window outcome of a run under the quiet-window review policy, supplied by the caller (the same shape advisory-wait-state reports, see #5663). Optional: an absent section leaves the four advisory-bot gates (advisory-wait, secondary-quiet-window, copilot-terminal-unavailable, and stale-request-recovery) in force. A present section replaces them with the review-quiet-window gate, which passes only for the outcomes SKIPPED, EARLY_EXIT, and QUIET_ELAPSED; WAIT, a missing outcome, and any other value block.",
+      "required": [
+        "outcome",
+        "anchorAt",
+        "quietUntil",
+        "reviewersOnHead",
+        "missingReviewers",
+        "requestReviewers",
+        "expectedReviewers",
+        "pendingRequestCount",
+        "unresolvedThreadCount",
+        "quietWindowMinutes"
+      ],
+      "properties": {
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "SKIPPED",
+            "EARLY_EXIT",
+            "QUIET_ELAPSED",
+            "WAIT"
+          ],
+          "description": "The quiet-window outcome for the current head. 'SKIPPED': a trusted review-wait-skip marker names this head. 'EARLY_EXIT': at least one counted review is on the head, missingReviewers is empty, pendingRequestCount is 0, and unresolvedThreadCount is 0. 'QUIET_ELAPSED': the time is at or after anchorAt plus the quiet window. 'WAIT': none of the three holds yet."
+        },
+        "anchorAt": {
+          "type": ["string", "null"],
+          "description": "ISO 8601 timestamp of the latest known review activity or head time that the quiet window is counted from, or null when none is known."
+        },
+        "quietUntil": {
+          "type": ["string", "null"],
+          "description": "ISO 8601 timestamp at which the quiet window ends, or null when it cannot be computed."
+        },
+        "reviewersOnHead": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Normalized reviewer identities (lowercased, one trailing [bot] dropped, every Copilot login as copilot) that have a counted review on the current head."
+        },
+        "missingReviewers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Normalized reviewer identities that block the early exit: expected reviewers, and reviewers with a counted review on another commit, that have no counted review on the current head."
+        },
+        "requestReviewers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Reviewer logins the policy asks the loop to request a review from."
+        },
+        "expectedReviewers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Reviewer logins the policy expects to have reviewed the head before the wait can end early."
+        },
+        "pendingRequestCount": {
+          "type": ["integer", "null"],
+          "description": "Number of pending review requests, or null when they could not be read."
+        },
+        "unresolvedThreadCount": {
+          "type": "integer",
+          "description": "Number of unresolved review threads."
+        },
+        "quietWindowMinutes": {
+          "type": "integer",
+          "description": "The configured quiet window, in minutes."
+        }
+      },
+      "additionalProperties": false
+    },
     "provisionalRead": {
       "description": "kurone-kito/idd-skill#5237: the trusted provisional read of the claimed source, taken before the closing-set evidence is built. It adds no blocker of its own, but only a 'bound' read changes closingSet (kurone-kito/idd-skill#4532): the claimed source is then kept out of the deliberate closing set and any closing reference to it blocks. Every other status leaves closingSet as an ordinary claim has it. Present on every claim-bound run; omitted for a claimless run. 'bound' means the replayed, trusted, unedited history of the claimed source holds unconfirmed work whose verified claim lineage contains this run's claim and whose claim branch equals the live pull request head ref. No provisional record carries a head before merge, so that binding is derived, and the evaluated head is the report's prHeadSha. 'stopped' means the source is not treated as provisional, with the reason; 'unavailable' means the instructions-only profile cannot run the read.",
       "oneOf": [
@@ -2220,7 +2297,7 @@
         "properties": {
           "gate": {
             "type": "string",
-            "description": "Identifier of the unmet pre-merge gate, e.g. ci, required-reviews, claim-ownership, or branch-currency."
+            "description": "Identifier of the unmet pre-merge gate, e.g. ci, required-reviews, claim-ownership, branch-currency, or review-quiet-window."
           },
           "detail": {
             "type": "string",

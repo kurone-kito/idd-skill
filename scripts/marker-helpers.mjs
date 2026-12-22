@@ -3023,7 +3023,6 @@ export function renderReviewWaitSkipMarker(payload) {
  * whitespace is accepted, and the timestamp may carry fractional seconds,
  * as in {@link parseReviewAckComment}.
  */
-// audit:ignore-dead-export: consumed by #5664 (findTrustedReviewWaitSkipHeadSha)
 export function parseReviewWaitSkipMarker(body) {
   const match = body
     .trimEnd()

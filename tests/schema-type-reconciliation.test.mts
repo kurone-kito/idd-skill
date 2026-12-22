@@ -957,6 +957,7 @@ export const preMergeReadinessKeys = [
   'closingSet',
   'deferFollowUps',
   'staleRequestRecovery',
+  'reviewWait',
   'provisionalRead',
   'repositoryFileBlockers',
   'ready',
