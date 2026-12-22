@@ -561,7 +561,8 @@ touching the worktree on `tree-changed`; run it again on the new head on
 required checks are the `local/ci` and `local/idd-doctor` statuses it posts.
 The failing Actions check runs that each push still creates are not required,
 but they make the branch UNSTABLE. Under the phase files, F1 and the E-phase
-branch sync hold on such a branch, and a maintainer clears the hold before F2.
+branch sync hold on such a branch. The worker posts the hold and stops; no
+helper input clears it, so a maintainer must act before F2 is reached.
 
 **Copilot (D4, E1, E14, F2).** Do not request a Copilot review in E14, and do
 not post an advisory-wait marker. Read `advisory-wait-state` as the phase files
