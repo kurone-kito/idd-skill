@@ -45,6 +45,7 @@ author is a trusted marker actor per
 - `<!-- advisory-wait:`
 - `advisory-reroll:`
 - `review-ack:`
+- `review-wait-skip:`
 - `copilot-unavailable:`
 - `<!-- idd-external-check-waiver:` (also from
   `github-actions[bot]` when that login is not configured)

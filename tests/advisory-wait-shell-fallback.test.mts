@@ -3869,3 +3869,30 @@ test('differential: a lazy list continuation does not make a thread disposition 
     0,
   );
 });
+
+test('differential: a trusted-only review-wait-skip marker is not an outstanding comment (#5666)', {
+  skip: SKIP_REASON ?? false,
+}, () => {
+  const marker = `review-wait-skip: ${AGENT_LOGIN} ${'a'.repeat(40)} 2026-12-21T00:00:00Z`;
+  // From a trusted login that is not an IDD agent, the marker is operational
+  // in the canonical classifier (#5666) and in the shell fallback.
+  assertF2Parity(
+    {
+      regular: [{ id: 8811, login: 'alice', body: marker, at: F2_CASE_TIME_1 }],
+      env: { IDD_TRUSTED_MARKER_ACTORS: `${AGENT_LOGIN},alice` },
+      trustedMarkerLogins: [AGENT_LOGIN, 'alice'],
+    },
+    0,
+    0,
+  );
+  // From an untrusted login, the same body stays an outstanding comment.
+  assertF2Parity(
+    {
+      regular: [
+        { id: 8812, login: 'mallory', body: marker, at: F2_CASE_TIME_1 },
+      ],
+    },
+    1,
+    0,
+  );
+});
