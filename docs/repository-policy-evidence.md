@@ -589,7 +589,9 @@ thread of a Claude routine review that has no stamped reply, or that has a
 comment ending with that footer after its latest stamped reply. Reply to it
 with `resolve-review-thread` in E5, E6, and E13 as the phase files say. Post
 every worker reply in these threads through it, so that the stamp comes after
-any footer.
+any footer, except an `**Awaiting maintainer decision**` reply: the helper
+refuses that body, so post it by hand, end it with the stamp, and leave the
+thread unresolved.
 
 **Review-loop bound.** `resolve-review-thread` counts only Copilot reviews
 toward its review-count cap, so it cannot see these reviews. Count the Claude
