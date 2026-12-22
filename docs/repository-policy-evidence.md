@@ -576,21 +576,24 @@ phase files say, then:
 - `REQUEST_NEEDED` or `CAP_EXHAUSTED` with `copilotPending: true`, and
   `RECOVERY_NEEDED`, hold for the operator;
 - where D4, E14 (its polling loop, and the zero-accepted PATH A advisory
-  re-review gate that runs E14's procedure, included), or F2 consults AW3-S
-  (the bounded stale-request recovery cycle) for a `SATISFIED` outcome, and at
-  F3, whose step 3 checks `staleRequestRecovery` for every outcome, a
+  re-review gate that runs E14's procedure, included), or F2 consults AW3-S (the
+  bounded stale-request recovery cycle) for a `SATISFIED` outcome, and at F3,
+  whose step 3 checks `staleRequestRecovery` for every outcome, a
   `staleRequestRecovery.action` of `attempt` or `cap-exhausted` does not count
   as satisfied. Run no AW3-S cycle, do not return to F2 to run one, request no
-  review, post no advisory-wait marker, and hold for the operator. This holds
-  even where the readiness report's `stale-request-recovery` blocker says to
-  run AW3-S first. E1's CI precondition defers on `attempt` and proceeds on
-  `cap-exhausted`, as its phase file says, so the hold then comes at E14 or F2.
-  When the cause is a same-head request marker with no pending request, a new
-  head clears the hold, because the marker is bound to the old head: on the new
-  head `staleRequestRecovery.action` is `not-applicable` and the
-  `REQUEST_NEEDED` rule above applies. The operator, or a branch sync, brings
-  that head; the worker does not push one only to clear the hold. A pending
-  request keeps the hold on any head;
+  review, post no advisory-wait marker, and hold for the operator. Observed
+  2026-12-22 in the Codex review of pull request `#5693` (issue `#5696`): a
+  resumed pull request with a same-head request marker would have requested
+  Copilot at F2; no live occurrence yet. This holds even where the readiness
+  report's `stale-request-recovery` blocker says to run AW3-S first. E1's CI
+  precondition defers on `attempt` and proceeds on `cap-exhausted`, as its phase
+  file says, so the hold then comes at E14 or F2. When the cause is a same-head
+  request marker with no pending request, a new head clears the hold, because
+  the marker is bound to the old head: on the new head
+  `staleRequestRecovery.action` is `not-applicable` and the `REQUEST_NEEDED`
+  rule above applies. The operator, or a branch sync, brings that head; the
+  worker does not push one only to clear the hold. A pending request keeps the
+  hold on any head;
 - every other outcome, `WAIT` included, is handled as the phase files say,
   except the case in the previous item.
 
