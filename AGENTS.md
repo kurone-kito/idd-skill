@@ -172,6 +172,7 @@ full.
 - **Live status digest**: This repository does not use live status digests; leave existing digests untouched and use the helper only by explicit request. See [evidence](docs/repository-policy-evidence.md).
 - **Provisional decision opt-in**: `dangerouslyAutoDecide` acts only when each class's own switch and matching consumer are ready; only `worktreeRemnant` and `b1Leftover` may replace their stops after saving all data, with every other gate retained. See [evidence](docs/repository-policy-evidence.md).
 - **Repository instructions opt-in**: This repository sets `instructionsSource: repository-local`, so an installed gate that supports the opt-in still routes a session here to its own instruction files if a harness reaches that gate; sessions here do not depend on it (see [User-global isolation](#user-global-isolation)). Remove both the field and the `instructions-source-dogfood` rule to opt out. See [evidence](docs/repository-policy-evidence.md).
+- **Outage mode**: While GitHub Actions and the Copilot review are unavailable, required CI is the `local/ci` and `local/idd-doctor` statuses that `node scripts/local-ci-status.mjs --pr <number> --apply` posts, no Copilot review is requested, and the Claude routine review is a non-gating reviewer whose threads E1 triages; D4, E1, E5, E6, E13, E14, and F2 follow these rules until issue `#5653` restores the Actions checks. See [evidence](docs/repository-policy-evidence.md#outage-mode).
 <!-- markdownlint-enable MD013 -->
 <!-- dprint-ignore-end -->
 
