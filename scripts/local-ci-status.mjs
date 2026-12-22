@@ -132,7 +132,11 @@ export function spawnCommand(command, args, options) {
       options.onOutput('stderr', chunk);
     });
     child.once('error', (error) => {
-      resolve({ code: null, signal: null, error: error.message });
+      // `error` also reports a failed `kill`; the command then still runs,
+      // and only `close` ends it.
+      if (child?.pid === undefined) {
+        resolve({ code: null, signal: null, error: error.message });
+      }
     });
     child.once('close', (code, signal) => {
       resolve({ code, signal, error: null });
@@ -517,7 +521,7 @@ export async function runLocalCiStatus(options, deps) {
       if (!again.clean || again.head !== tested) {
         return stop(
           'tree-changed',
-          'the checkout changed while the command ran; nothing was posted',
+          'the checkout changed since the run began; nothing was posted',
         );
       }
       let live;
@@ -544,37 +548,35 @@ export async function runLocalCiStatus(options, deps) {
       // A signal that arrived while the checks above ran must not post.
       return stopIfInterrupted();
     };
-    const interruptedBeforeCi = stopIfInterrupted();
-    if (interruptedBeforeCi !== null) return interruptedBeforeCi;
+    // The lock wait can last for hours, so a head that moved meanwhile is
+    // found now, before a whole `ci:act` run is spent on it.
+    const staleAfterLock = stopIfInterrupted() ?? (await verifyUnchanged());
+    if (staleAfterLock !== null) return staleAfterLock;
     const ci = await runStreamed(['pnpm', 'run', 'ci:act'], false);
-    const ciStop =
-      refusalOf('pnpm run ci:act', ci) ??
-      stopIfInterrupted() ??
-      (await verifyUnchanged());
+    const ciRefusal = refusalOf('pnpm run ci:act', ci);
+    if (ciRefusal !== null) return ciRefusal;
+    // A result is kept in the report even when a check below then refuses
+    // the run, so the operator sees what the command said; it is never posted.
+    report.statuses.push({
+      context: LOCAL_CI_CONTEXT,
+      state: ci.exit.code === 0 ? 'success' : 'failure',
+      exitCode: ci.exit.code,
+      description: buildStatusDescription(actVersion, ci.durationMs),
+    });
+    const ciStop = stopIfInterrupted() ?? (await verifyUnchanged());
     if (ciStop !== null) return ciStop;
     const doctor = await runStreamed(['pnpm', 'run', 'doctor:github'], true);
-    const doctorStop =
-      refusalOf('pnpm run doctor:github', doctor) ??
-      stopIfInterrupted() ??
-      (await verifyUnchanged());
+    const doctorRefusal = refusalOf('pnpm run doctor:github', doctor);
+    if (doctorRefusal !== null) return doctorRefusal;
+    report.statuses.push({
+      context: LOCAL_DOCTOR_CONTEXT,
+      state:
+        doctor.exit.code === 0 && !doctor.doctorSkipped ? 'success' : 'failure',
+      exitCode: doctor.exit.code,
+      description: buildStatusDescription(actVersion, doctor.durationMs),
+    });
+    const doctorStop = stopIfInterrupted() ?? (await verifyUnchanged());
     if (doctorStop !== null) return doctorStop;
-    report.statuses = [
-      {
-        context: LOCAL_CI_CONTEXT,
-        state: ci.exit.code === 0 ? 'success' : 'failure',
-        exitCode: ci.exit.code,
-        description: buildStatusDescription(actVersion, ci.durationMs),
-      },
-      {
-        context: LOCAL_DOCTOR_CONTEXT,
-        state:
-          doctor.exit.code === 0 && !doctor.doctorSkipped
-            ? 'success'
-            : 'failure',
-        exitCode: doctor.exit.code,
-        description: buildStatusDescription(actVersion, doctor.durationMs),
-      },
-    ];
     if (options.apply) {
       for (const status of report.statuses) {
         try {
@@ -627,10 +629,12 @@ the pull request head, on Linux with Docker, act, flock, and an authenticated gh
 Output of both commands goes to stderr; stdout is one JSON object with "pr",
 "tested", "mode", "reason", "detail", "statuses", "posted", and "notPosted".
 
-Exit status: 0 when both commands passed and both statuses were posted (or, without
---apply, would be); 1 when either command failed or a status could not be posted
-("post-failed"); 2 for a refusal that posts nothing, with "reason" precondition,
-infrastructure, lock-timeout, tree-changed, or head-moved.
+Exit status: 0 when both commands passed and, with --apply, both statuses were
+posted; 1 when either command failed or a status could not be posted
+("post-failed"); 2 for invalid arguments or a refusal that posts nothing, with
+"reason" precondition, infrastructure, lock-timeout, tree-changed, or head-moved.
+A refusal after a command finished still lists that command's result in
+"statuses"; it is never posted.
 
 Options:
   --pr <number>           the pull request to test (required)
@@ -649,20 +653,31 @@ function parseLockWaitMs(raw) {
   }
   return Math.round(minutes * 60_000);
 }
-async function runCli() {
-  const { values, help } = parseCliArgs(
-    process.argv.slice(2),
-    LOCAL_CI_STATUS_FLAG_SPEC,
-  );
-  if (help) {
-    printHelp();
-    return 0;
-  }
-  const options = {
+/** The parsed options, or `'help'`; throws a usage error for a bad argument. */
+export function parseLocalCiOptions(argv) {
+  const { values, help } = parseCliArgs(argv, LOCAL_CI_STATUS_FLAG_SPEC);
+  if (help) return 'help';
+  return {
     pr: parseCanonicalIntegerOrThrow(values.pr, '--pr'),
     apply: values.apply === true,
     lockWaitMs: parseLockWaitMs(values['lock-wait']),
   };
+}
+async function runCli() {
+  let options;
+  try {
+    options = parseLocalCiOptions(process.argv.slice(2));
+  } catch (error) {
+    // Exit 1 means that a command failed, and nothing ran here, so a bad
+    // argument is exit 2 like every other refusal.
+    const message = errorMessage(error);
+    process.stderr.write(`local-ci-status: ${message}\n`);
+    return { exitCode: 2, kind: 'usage', message };
+  }
+  if (options === 'help') {
+    printHelp();
+    return 0;
+  }
   const outcome = await runLocalCiStatus(options, defaultDependencies());
   process.stdout.write(`${JSON.stringify(outcome.report, null, 2)}\n`);
   return outcome.exitCode;

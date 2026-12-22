@@ -11,6 +11,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   buildFlockArguments,
   findExecutableOnPath,
@@ -30,7 +31,9 @@ import {
   type LocalCiOptions,
   type LocalCiOutcome,
   type LocalCiStatusDeps,
+  parseLocalCiOptions,
   runLocalCiStatus,
+  spawnCommand,
 } from '../src/scripts/local-ci-status.mts';
 import { normalizeStatusCheckRollupEntry } from '../src/scripts/pre-merge-readiness.mts';
 import { summarizeRequiredChecks } from '../src/scripts/protocol-helpers.mts';
@@ -237,6 +240,11 @@ async function run(
   return runLocalCiStatus({ ...OPTIONS, ...options }, makeDeps(world));
 }
 
+/** Every command the flow started except the `git` probes. */
+function nonGitCalls(world: World): string[] {
+  return world.calls.filter((call) => !call.startsWith('git '));
+}
+
 function commandsRun(world: World): string[] {
   return world.calls.filter((call) => call.includes('idd-local-admission'));
 }
@@ -287,6 +295,7 @@ test('a pull request from a fork is refused', async () => {
   assert.equal(exitCode, 2);
   assert.equal(report.reason, 'precondition');
   assert.match(report.detail ?? '', /fork/u);
+  assert.deepEqual(world.calls, []);
   assert.deepEqual(world.posts, []);
 });
 
@@ -308,14 +317,14 @@ test('a dirty checkout is refused', async () => {
 
   assert.equal(exitCode, 2);
   assert.equal(report.reason, 'precondition');
-  assert.deepEqual(commandsRun(world), []);
+  assert.deepEqual(nonGitCalls(world), []);
 });
 
 test('the cleanliness check lists untracked files whatever the git configuration says', async () => {
   const world = makeWorld();
   await run(world);
 
-  assert.ok(world.statusArgs.length >= 3);
+  assert.ok(world.statusArgs.length >= 4);
   for (const args of world.statusArgs) {
     assert.deepEqual(args, ['status', '--porcelain', '--untracked-files=all']);
   }
@@ -329,7 +338,7 @@ test('a checkout that is not at the pull request head is refused', async () => {
   assert.equal(exitCode, 2);
   assert.equal(report.reason, 'precondition');
   assert.match(report.detail ?? '', new RegExp(HEAD, 'u'));
-  assert.deepEqual(commandsRun(world), []);
+  assert.deepEqual(nonGitCalls(world), []);
 });
 
 test('an unreadable pull request is an infrastructure refusal', async () => {
@@ -384,10 +393,17 @@ test('a lock that refuses stops the run with its own reason', async () => {
 test('admission refusals are infrastructure, never a command result', async () => {
   const refusals: [number, string][] = [
     [69, 'local-admission: pueue daemon is not accepting commands\n'],
-    [75, 'local-admission: wait expired; command not started\n'],
-    [3, 'local-admission: command may have started\n'],
-    [2, 'local-admission: pueue error: broken pipe\n'],
-    [127, 'local-admission: cannot start pnpm\n'],
+    [75, 'local-admission: expired (waited 1000 ms); command not started\n'],
+    [
+      3,
+      'local-admission: pueue task outcome unknown (task 5); command may have started\n',
+    ],
+    [3, 'local-admission: pueue error: broken pipe\n'],
+    [
+      2,
+      'local-admission: a standard stream refers to the validation lock; command not started\n',
+    ],
+    [127, 'local-admission: cannot start pnpm: spawn pnpm ENOENT\n'],
   ];
   for (const [code, line] of refusals) {
     const world = makeWorld();
@@ -405,13 +421,20 @@ test('a doctor admission refusal posts nothing, not even the ci result', async (
   const world = makeWorld();
   world.doctor = {
     code: 75,
-    output: ['local-admission: wait expired; command not started\n'],
+    output: [
+      'local-admission: expired (waited 1000 ms); command not started\n',
+    ],
   };
   const { exitCode, report } = await run(world, { apply: true });
 
   assert.equal(exitCode, 2);
   assert.equal(report.reason, 'infrastructure');
   assert.deepEqual(world.posts, []);
+  // The ci result is kept for the operator, and never posted.
+  assert.deepEqual(
+    report.statuses.map((s) => [s.context, s.state]),
+    [[LOCAL_CI_CONTEXT, 'success']],
+  );
 });
 
 test('a command exit 2 whose only admission line is queued is a command failure', async () => {
@@ -472,6 +495,42 @@ test('a tree changed by the command posts nothing (tree-changed)', async () => {
   assert.equal(report.reason, 'tree-changed');
   assert.deepEqual(world.posts, []);
   assert.equal(commandsRun(world).length, 1);
+  // What ci:act said is still reported, and not posted.
+  assert.deepEqual(
+    report.statuses.map((s) => [s.context, s.state]),
+    [[LOCAL_CI_CONTEXT, 'success']],
+  );
+});
+
+test('a tree changed during the lock wait stops the run before any command', async () => {
+  const world = makeWorld();
+  const deps = makeDeps(world);
+  deps.acquireLock = () => {
+    world.dirty = true;
+    return world.lockResult;
+  };
+  const { exitCode, report } = await runLocalCiStatus(
+    { ...OPTIONS, apply: true },
+    deps,
+  );
+
+  assert.equal(exitCode, 2);
+  assert.equal(report.reason, 'tree-changed');
+  assert.deepEqual(commandsRun(world), []);
+  assert.deepEqual(world.posts, []);
+  assert.equal(world.released, 1);
+});
+
+test('a pull request head that moved during the lock wait stops the run before any command', async () => {
+  const world = makeWorld();
+  // Read 1 is the precondition read; the push lands right after it.
+  world.prAfterReads = { reads: 1, headRefOid: OTHER_HEAD };
+  const { exitCode, report } = await run(world, { apply: true });
+
+  assert.equal(exitCode, 2);
+  assert.equal(report.reason, 'head-moved');
+  assert.deepEqual(commandsRun(world), []);
+  assert.deepEqual(world.posts, []);
 });
 
 test('a HEAD moved by the command posts nothing (tree-changed)', async () => {
@@ -486,8 +545,9 @@ test('a HEAD moved by the command posts nothing (tree-changed)', async () => {
 
 test('a pull request head that moved while the commands ran posts nothing (head-moved)', async () => {
   const world = makeWorld();
-  // Reads: precondition 1, after ci 2, after doctor 3; the push lands after 2.
-  world.prAfterReads = { reads: 2, headRefOid: OTHER_HEAD };
+  // Reads: precondition 1, after the lock 2, after ci 3, after doctor 4; the
+  // push lands after read 3.
+  world.prAfterReads = { reads: 3, headRefOid: OTHER_HEAD };
   const { exitCode, report } = await run(world, { apply: true });
 
   assert.equal(exitCode, 2);
@@ -504,7 +564,7 @@ test('a pull request that closed while the commands ran posts nothing', async ()
   deps.gh = (args) => {
     if (args[0] === 'pr') {
       reads += 1;
-      if (reads > 1) {
+      if (reads > 2) {
         return JSON.stringify({
           state: 'CLOSED',
           headRefOid: HEAD,
@@ -652,11 +712,11 @@ test('a signal that arrives during the final check posts nothing', async () => {
   const deps = makeDeps(world);
   const run = deps.run;
   deps.run = (command, args, options) => {
-    // The third `git status` is the check after the doctor command.
+    // The fourth `git status` is the check after the doctor command.
     if (
       command === 'git' &&
       args[0] === 'status' &&
-      world.calls.filter((call) => call.startsWith('git status')).length === 2
+      world.calls.filter((call) => call.startsWith('git status')).length === 3
     ) {
       deps.signals.emit('SIGINT');
     }
@@ -673,6 +733,93 @@ test('a signal that arrives during the final check posts nothing', async () => {
   assert.equal(world.released, 1);
 });
 
+test('a signal makes the helper wait for the command to exit before it releases the lock', async () => {
+  const world = makeWorld();
+  const deps = makeDeps(world);
+  const run = deps.run;
+  let finish: (exit: CommandExit) => void = () => {};
+  let releasedWhenKilled = -1;
+  deps.run = (command, args, options) => {
+    if (command === '/usr/bin/node' && args.includes('ci:act')) {
+      world.calls.push([command, ...args].join(' '));
+      return {
+        done: new Promise<CommandExit>((resolve) => {
+          finish = resolve;
+        }),
+        kill: (signal) => {
+          world.killed.push(signal);
+          releasedWhenKilled = world.released;
+          setImmediate(() => finish({ code: 143, signal: null, error: null }));
+        },
+      };
+    }
+    return run(command, args, options);
+  };
+  const pending = runLocalCiStatus({ ...OPTIONS, apply: true }, deps);
+  while (!world.calls.some((call) => call.includes('ci:act'))) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  deps.signals.emit('SIGTERM');
+  const { exitCode, report } = await pending;
+
+  assert.equal(exitCode, 2);
+  assert.match(report.detail ?? '', /SIGTERM/u);
+  assert.deepEqual(world.killed, ['SIGTERM']);
+  assert.equal(
+    releasedWhenKilled,
+    0,
+    'the lock is held while the command stops',
+  );
+  assert.equal(world.released, 1);
+  assert.deepEqual(world.posts, []);
+  assert.equal(commandsRun(world).length, 1, 'doctor must not start');
+});
+
+test('without an injected lock the flow takes the real lock path and refuses when flock is missing', async () => {
+  const world = makeWorld();
+  const deps = makeDeps(world);
+  delete deps.acquireLock;
+  const empty = makeTempDirectory(join(tmpdir(), '5650-nopath-'));
+  deps.env = { PATH: empty };
+  const { exitCode, report } = await runLocalCiStatus(
+    { ...OPTIONS, apply: true },
+    deps,
+  );
+
+  assert.equal(exitCode, 2);
+  assert.equal(report.reason, 'infrastructure');
+  assert.match(report.detail ?? '', /flock/u);
+  assert.deepEqual(commandsRun(world), []);
+  assert.deepEqual(world.posts, []);
+});
+
+test('without an injected lock the flow holds the real lock while its commands run, then frees it', {
+  skip: !REAL_LOCK,
+}, async () => {
+  const { deps: lockDeps } = lockHarness();
+  const world = makeWorld();
+  const deps = makeDeps(world);
+  delete deps.acquireLock;
+  deps.env = lockDeps.env;
+  let during: ReturnType<typeof acquireHostLock> | null = null;
+  world.ci = {
+    code: 0,
+    during: () => {
+      during = acquireHostLock(lockDeps, 1000);
+    },
+  };
+  const { exitCode } = await runLocalCiStatus(OPTIONS, deps);
+
+  assert.equal(exitCode, 0);
+  assert.equal(during?.kind, 'refused');
+  if (during?.kind === 'refused') {
+    assert.equal(during.reason, 'lock-timeout');
+  }
+  const after = acquireHostLock(lockDeps, 1000);
+  assert.equal(after.kind, 'held');
+  if (after.kind === 'held') after.release();
+});
+
 // --- small pure helpers ----------------------------------------------------
 
 test('formatDuration and buildStatusDescription stay within the 140-character limit', () => {
@@ -684,6 +831,98 @@ test('formatDuration and buildStatusDescription stay within the 140-character li
     'act version 0.2.99, 37m12s',
   );
   assert.equal(buildStatusDescription('x'.repeat(500), 1000).length, 140);
+});
+
+// --- the production process runner and the argument parser -----------------
+
+test('spawnCommand copies more than 1 MiB from both streams and reports the exit code', async () => {
+  const seen = { stdout: 0, stderr: 0 };
+  const handle = spawnCommand(
+    process.execPath,
+    [
+      '-e',
+      "const a = 'x'.repeat(1024 * 1024); process.stdout.write(a + a); process.stderr.write(a + a); process.exitCode = 3;",
+    ],
+    {
+      cwd: tmpdir(),
+      env: process.env,
+      onOutput: (stream, chunk) => {
+        seen[stream] += chunk.length;
+      },
+    },
+  );
+  const exit = await handle.done;
+
+  assert.equal(exit.code, 3);
+  assert.equal(exit.error, null);
+  assert.equal(seen.stdout, 2 * 1024 * 1024);
+  assert.equal(seen.stderr, 2 * 1024 * 1024);
+});
+
+test('spawnCommand reports a command that cannot start as an error, not a result', async () => {
+  const handle = spawnCommand('idd-no-such-command-5650', [], {
+    cwd: tmpdir(),
+    env: process.env,
+    onOutput: () => {},
+  });
+  const exit = await handle.done;
+
+  assert.equal(exit.code, null);
+  assert.notEqual(exit.error, null);
+});
+
+test('spawnCommand kill ends a running command with the signal', {
+  skip: process.platform === 'win32',
+}, async () => {
+  const handle = spawnCommand(
+    process.execPath,
+    ['-e', 'setInterval(() => {}, 1000)'],
+    { cwd: tmpdir(), env: process.env, onOutput: () => {} },
+  );
+  handle.kill('SIGTERM');
+  const exit = await handle.done;
+
+  assert.equal(exit.signal, 'SIGTERM');
+  assert.equal(exit.error, null);
+});
+
+test('the command line exits 2 on a bad argument and prints nothing to stdout', () => {
+  const script = fileURLToPath(
+    new URL('../scripts/local-ci-status.mjs', import.meta.url),
+  );
+  for (const argv of [['--pr', 'abc'], [], ['--pr', '7', '--lock-wait', '0']]) {
+    const result = spawnSync(process.execPath, [script, ...argv], {
+      encoding: 'utf8',
+      env: { ...process.env, PATH: '' },
+    });
+
+    assert.equal(result.status, 2, argv.join(' '));
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /^local-ci-status: /u);
+  }
+});
+
+test('parseLocalCiOptions reads the flags and rejects bad ones as usage errors', () => {
+  assert.deepEqual(parseLocalCiOptions(['--pr', '5691']), {
+    pr: 5691,
+    apply: false,
+    lockWaitMs: 120 * 60_000,
+  });
+  assert.deepEqual(
+    parseLocalCiOptions(['--pr', '7', '--apply', '--lock-wait', '0.5']),
+    { pr: 7, apply: true, lockWaitMs: 30_000 },
+  );
+  assert.equal(parseLocalCiOptions(['--help']), 'help');
+  for (const argv of [
+    [],
+    ['--pr', 'abc'],
+    ['--pr', '0'],
+    ['--pr', '7', '--lock-wait', '0'],
+    ['--pr', '7', '--lock-wait', 'soon'],
+    ['--pr', '7', '--bogus'],
+  ]) {
+    assert.throws(() => parseLocalCiOptions(argv), Error, argv.join(' '));
+  }
 });
 
 // --- the two contexts satisfy a ruleset that requires them -----------------
@@ -761,13 +1000,16 @@ test('the host lock is exclusive, times out for a second run, and frees on relea
   const first = acquireHostLock(deps, 2000);
   assert.equal(first.kind, 'held');
 
-  const second = acquireHostLock(deps, 1000);
-  assert.equal(second.kind, 'refused');
-  if (second.kind === 'refused') {
-    assert.equal(second.reason, 'lock-timeout');
+  try {
+    const second = acquireHostLock(deps, 1000);
+    assert.equal(second.kind, 'refused');
+    if (second.kind === 'refused') {
+      assert.equal(second.reason, 'lock-timeout');
+    }
+  } finally {
+    if (first.kind === 'held') first.release();
   }
 
-  if (first.kind === 'held') first.release();
   const third = acquireHostLock(deps, 1000);
   assert.equal(third.kind, 'held');
   if (third.kind === 'held') third.release();
