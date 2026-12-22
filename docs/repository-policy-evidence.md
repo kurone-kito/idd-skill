@@ -554,11 +554,14 @@ node scripts/local-ci-status.mjs --pr <number> --apply
 ```
 
 Act on the `reason` in its JSON output: hold and report on `precondition` or
-`infrastructure`; run it again later on `lock-timeout`; on `tree-changed`, make
-the worktree clean at the pushed head again and run it again (preventive, no
-observed incident yet: an unclean worktree stops the helper with
-`precondition`); run it again on the new head on
-`head-moved`; run it again on the same head on `post-failed`. Exit 1 without a
+`infrastructure`; run it again later on `lock-timeout`; on `tree-changed` (the
+checkout stopped being clean, or stopped being at the tested head, while the
+command ran), undo a change you do not want, so that the worktree is clean at
+the pushed head again, and run it again (preventive, no observed incident yet:
+an unclean worktree stops the helper with `precondition`), or, to keep the
+change, commit and push it and run the command again for the new head; run it
+again on the new head on `head-moved`; run it again on the same head on
+`post-failed`. Exit 1 without a
 `reason` is a CI failure: fix it as you would a failing required check. The
 required checks are the `local/ci` and `local/idd-doctor` statuses it posts.
 The failing Actions check runs that each push still creates are not required,
@@ -612,7 +615,14 @@ with `resolve-review-thread` in E5, E6, and E13 as the phase files say. Post
 every worker reply in these threads through it, so that the stamp comes after
 any footer, except an `**Awaiting maintainer decision**` reply: the helper
 refuses that body, so post it by hand, end it with the stamp, and leave the
-thread unresolved.
+thread unresolved. Open that reply with the words `**Awaiting maintainer
+decision**` as its first text: the `unresolved-threads` gate
+(`classifyReviewThreadForGate`) does not read those words on a later line. The
+stamp at its end does not release the thread: a thread whose latest
+pending-decision reply opens with those words keeps blocking F2 and F3 until
+the thread is resolved. Observed 2026-12-22 in the third critique pass over
+pull request `#5693` (issue `#5698`): the stamp alone read as a release; no
+live occurrence yet.
 
 **Review-loop bound.** `resolve-review-thread` counts only Copilot reviews
 toward its review-count cap, so it cannot see these reviews. Count the Claude
@@ -659,4 +669,8 @@ case above. These block:
 - every F2 readiness blocker that `computePreMergeReadinessBlockers` reports,
   including `advisory-wait` from `f3Outcome`, still blocks;
 - a Claude routine thread that E1 would take, as defined above, still blocks
-  F2.
+  F2;
+- a Claude routine thread whose latest pending-decision reply opens with
+  `**Awaiting maintainer decision**` still blocks F2 and F3 through the
+  `unresolved-threads` gate until the thread is resolved, even though that
+  reply ends with the stamp.
