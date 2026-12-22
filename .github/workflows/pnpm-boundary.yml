@@ -288,6 +288,7 @@ jobs:
               tests/resume-claim-routing.test.mts
               tests/review-comment-origin.test.mts
               tests/review-defer-bundle.test.mts
+              tests/review-quiet-window.test.mts
               tests/review-reply-stamp.test.mts
               tests/review-snapshot.test.mts
               tests/review-thread-edit-histories.test.mts
