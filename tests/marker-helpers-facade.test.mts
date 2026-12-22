@@ -506,3 +506,104 @@ test('matchCanonicalAuthoringMarkerFamily: a parsed field that cannot be re-rend
     null,
   );
 });
+
+// #5662 (roadmap #5654): `review-wait-skip:` is registered as an IDD
+// operational marker, like `review-ack:`. The registry entry only recognizes
+// the body; #5659's `parseReviewWaitSkipMarker` owns the parse contract, and
+// sibling #5666 adds the prefix to the E1 review-activity classifier.
+const REVIEW_WAIT_SKIP_SHA = '0123456789abcdef0123456789abcdef01234567';
+
+test('operationalMarkerPrefix recognizes review-wait-skip (#5662)', () => {
+  const sha = REVIEW_WAIT_SKIP_SHA;
+  assert.equal(
+    direct.operationalMarkerPrefix(
+      `review-wait-skip: a ${sha} 2026-12-21T00:00:00Z`,
+    ),
+    'review-wait-skip:',
+  );
+  assert.equal(
+    direct.operationalMarkerPrefix(
+      `review-wait-skip: a ${sha.slice(1)} 2026-12-21T00:00:00Z`,
+    ),
+    null,
+  );
+  assert.equal(
+    direct.MARKER_HIDE_POLICY.get('review-wait-skip:')?.policy,
+    'f4-only',
+  );
+});
+
+test('the review-wait-skip registry entry matches the parser from #5659 on every shape (#5662)', () => {
+  const sha = REVIEW_WAIT_SKIP_SHA;
+  const bodies = [
+    `review-wait-skip: a ${sha} 2026-12-21T00:00:00Z`,
+    // Fractional seconds and trailing whitespace are part of the grammar.
+    `review-wait-skip: a ${sha} 2026-12-21T00:00:00.5Z`,
+    `review-wait-skip: a ${sha} 2026-12-21T00:00:00Z \n`,
+    // Everything below must be rejected by both.
+    ` review-wait-skip: a ${sha} 2026-12-21T00:00:00Z`,
+    `quoted: review-wait-skip: a ${sha} 2026-12-21T00:00:00Z`,
+    `Review-Wait-Skip: a ${sha} 2026-12-21T00:00:00Z`,
+    `review-wait-skip: a ${sha} 2026-12-21T00:00:00Z extra`,
+    `review-wait-skip: a ${sha.toUpperCase()} 2026-12-21T00:00:00Z`,
+    `review-wait-skip: a ${sha} 2026-12-21 00:00:00`,
+    `review-wait-skip: ${sha} 2026-12-21T00:00:00Z`,
+    `review-ack: a ${sha} 2026-12-21T00:00:00Z`,
+  ];
+  const accepted = bodies.filter(
+    (body) => direct.operationalMarkerPrefix(body) === 'review-wait-skip:',
+  );
+  assert.equal(accepted.length, 3, 'only the three valid shapes match');
+  for (const body of bodies) {
+    assert.equal(
+      direct.operationalMarkerPrefix(body) === 'review-wait-skip:',
+      direct.parseReviewWaitSkipMarker(body) !== null,
+      `the registry entry and the parser disagree on ${JSON.stringify(body)}`,
+    );
+  }
+});
+
+test('operationalMarkerPrefixByStart finds review-wait-skip by its first bytes only (#5662)', () => {
+  const sha = REVIEW_WAIT_SKIP_SHA;
+  assert.equal(
+    direct.operationalMarkerPrefixByStart(
+      `review-wait-skip: a ${sha} 2026-12-21T00:00:00Z`,
+    ),
+    'review-wait-skip:',
+  );
+  // `startPattern` skips field validation, like the other plain-text entries.
+  assert.equal(
+    direct.operationalMarkerPrefixByStart('review-wait-skip: a'),
+    'review-wait-skip:',
+  );
+  assert.equal(
+    direct.operationalMarkerPrefixByStart('Review-Wait-Skip: a'),
+    null,
+  );
+  assert.equal(
+    direct.operationalMarkerPrefixByStart('quoted: review-wait-skip: a'),
+    null,
+  );
+});
+
+test('a trusted, unedited review-wait-skip author becomes an IDD agent login, like review-ack (#5662)', () => {
+  const sha = REVIEW_WAIT_SKIP_SHA;
+  assert.ok(direct.IDD_AGENT_DERIVED_MARKERS.has('review-wait-skip:'));
+  const comment = (login: string, lastEditedAt: string | null) => ({
+    author: { login },
+    body: `review-wait-skip: ${login} ${sha} 2026-12-21T00:00:00Z`,
+    lastEditedAt,
+  });
+  assert.deepEqual(
+    facade.deriveIddAgentLogins({
+      viewerLogin: 'current-agent',
+      trustedMarkerLogins: ['current-agent', 'prior-agent', 'edited-agent'],
+      operationalComments: [
+        comment('prior-agent', null),
+        comment('edited-agent', '2026-12-21T01:00:00Z'),
+        comment('untrusted-agent', null),
+      ],
+    }),
+    ['current-agent', 'prior-agent'],
+  );
+});
