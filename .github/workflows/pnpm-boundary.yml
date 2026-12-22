@@ -167,6 +167,7 @@ jobs:
               tests/issue-authoring-destructive-criteria.test.mts
               tests/lint-source-boundaries.test.mts
               tests/local-admission-shell-fallback.test.mts
+              tests/local-ci-status.test.mts
               tests/local-worktree-recovery.test.mts
               tests/low-risk-tier-files.test.mts
               tests/low-risk-tier.test.mts
