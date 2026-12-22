@@ -1327,11 +1327,11 @@ export interface AdvisoryConvergenceOptions {
    * present) leaves today's behavior completely unchanged. */
   exemptBotAuthoredPrs?: boolean;
   /** #2137: `reviewPolicy` from `.github/idd/config.json`. Exact
-   * `human-required` / `no-advisory` make this gate `not_applicable`
-   * (ready through the existing `scopeNotApplicable` path, never a fake
-   * `converged`). `copilot-advisory`, `external-bot`, absent, or any
-   * other value keep today's Copilot / `primaryBotLogin` applicability
-   * (fail-closed: invalid does not widen). Not a new
+   * `human-required` / `no-advisory` / `quiet-window` make this gate
+   * `not_applicable` (ready through the existing `scopeNotApplicable`
+   * path, never a fake `converged`). `copilot-advisory`, `external-bot`,
+   * absent, or any other value keep today's Copilot / `primaryBotLogin`
+   * applicability (fail-closed: invalid does not widen). Not a new
    * `convergenceScope` value; a trusted human approve is never a
    * Copilot substitute under `copilot-advisory`. */
   reviewPolicy?: string;
@@ -1472,22 +1472,30 @@ export interface AdvisoryConvergenceOptions {
 
 /** #2137: exact `reviewPolicy` values that skip Copilot / primary-bot
  * clauses. Mapped to the `applicability.reason` token so tests and
- * operators can tell which policy produced the short-circuit. */
+ * operators can tell which policy produced the short-circuit. The
+ * `quiet-window` policy (roadmap #5654) waits in F2 instead, because a
+ * CI event cannot wait out a quiet window. */
 const REVIEW_POLICY_NOT_APPLICABLE_REASON = {
   'human-required': 'review-policy-human-required',
   'no-advisory': 'review-policy-no-advisory',
+  'quiet-window': 'review-policy-quiet-window',
 } as const;
 
-/** Return the `not_applicable` reason for a human-only / no-advisory
- * `reviewPolicy`, or `null` when today's Copilot / `primaryBotLogin`
- * applicability should run. Exact enum match only: absent, invalid,
- * `copilot-advisory`, and `external-bot` all return `null`. */
+/** Return the `not_applicable` reason for a human-only / no-advisory /
+ * quiet-window `reviewPolicy`, or `null` when today's Copilot /
+ * `primaryBotLogin` applicability should run. Exact enum match only:
+ * absent, invalid, `copilot-advisory`, and `external-bot` all return
+ * `null`. */
 export function reviewPolicyNotApplicableReason(
   reviewPolicy: unknown,
 ):
   | (typeof REVIEW_POLICY_NOT_APPLICABLE_REASON)[keyof typeof REVIEW_POLICY_NOT_APPLICABLE_REASON]
   | null {
-  if (reviewPolicy === 'human-required' || reviewPolicy === 'no-advisory') {
+  if (
+    reviewPolicy === 'human-required' ||
+    reviewPolicy === 'no-advisory' ||
+    reviewPolicy === 'quiet-window'
+  ) {
     return REVIEW_POLICY_NOT_APPLICABLE_REASON[reviewPolicy];
   }
   return null;
@@ -1884,10 +1892,10 @@ export function computeAdvisoryConvergenceVerdict(
   // required-with-throw like the two claim-evidence booleans above.
   const exemptBotAuthoredPrs = options.exemptBotAuthoredPrs === true;
   const prAuthorIsBot = inputs.prAuthorIsBot === true;
-  // #2137: honor reviewPolicy first. human-required / no-advisory must
-  // not demand Copilot even on an `idd-claimed` hybrid PR (that scope
-  // is the wrong substitute). Ready comes from the existing
-  // `scopeNotApplicable` path, never a fake `converged`.
+  // #2137: honor reviewPolicy first. human-required / no-advisory /
+  // quiet-window must not demand Copilot even on an `idd-claimed`
+  // hybrid PR (that scope is the wrong substitute). Ready comes from the
+  // existing `scopeNotApplicable` path, never a fake `converged`.
   const reviewPolicySkipReason = reviewPolicyNotApplicableReason(
     options.reviewPolicy,
   );
@@ -4804,9 +4812,9 @@ export function collectFromGitHub(
   const exemptBotAuthoredPrs = policy.advisoryWait.exemptBotAuthoredPrs;
   // #2137: forward any string (including invalid enum values).
   // Non-string / absent stay undefined. computeAdvisoryConvergenceVerdict
-  // treats only exact human-required / no-advisory as skip, so an
-  // invalid string still keeps today's Copilot / primaryBotLogin
-  // applicability.
+  // treats only exact human-required / no-advisory / quiet-window as
+  // skip, so an invalid string still keeps today's Copilot /
+  // primaryBotLogin applicability.
   //
   // #2267: a provider that declares its `advisory-review` capability
   // unsupported (a non-GitHub adapter with no equivalent advisory
