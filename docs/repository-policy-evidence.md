@@ -566,16 +566,33 @@ but they make the branch UNSTABLE. Under the phase files, F1 and the E-phase
 branch sync hold on such a branch. The worker posts the hold and stops; no
 helper input clears it, so a maintainer must act before F2 is reached.
 
-**Copilot (D4, E1, E14, F2).** Do not request a Copilot review in E14, and do
-not post an advisory-wait marker. Read `advisory-wait-state` as the phase files
-say, then:
+**Copilot (D4, E1, E14, F2, F3).** Do not request a Copilot review in E14,
+and do not post an advisory-wait marker. Read `advisory-wait-state` as the
+phase files say, then:
 
 - the `outcome` `REQUEST_NEEDED` or `CAP_EXHAUSTED` with `copilotPending:
   false` counts as satisfied at D4, at E1's CI precondition, at E14, and at
   F2;
 - `REQUEST_NEEDED` or `CAP_EXHAUSTED` with `copilotPending: true`, and
   `RECOVERY_NEEDED`, hold for the operator;
-- every other outcome, `WAIT` included, is handled as the phase files say.
+- where D4, E14 (its polling loop, and the zero-accepted PATH A advisory
+  re-review gate that runs E14's procedure, included), or F2 consults AW3-S
+  (the bounded stale-request recovery cycle) for a `SATISFIED` outcome, and at
+  F3, whose step 3 checks `staleRequestRecovery` for every outcome, a
+  `staleRequestRecovery.action` of `attempt` or `cap-exhausted` does not count
+  as satisfied. Run no AW3-S cycle, do not return to F2 to run one, request no
+  review, post no advisory-wait marker, and hold for the operator. This holds
+  even where the readiness report's `stale-request-recovery` blocker says to
+  run AW3-S first. E1's CI precondition defers on `attempt` and proceeds on
+  `cap-exhausted`, as its phase file says, so the hold then comes at E14 or F2.
+  When the cause is a same-head request marker with no pending request, a new
+  head clears the hold, because the marker is bound to the old head: on the new
+  head `staleRequestRecovery.action` is `not-applicable` and the
+  `REQUEST_NEEDED` rule above applies. The operator, or a branch sync, brings
+  that head; the worker does not push one only to clear the hold. A pending
+  request keeps the hold on any head;
+- every other outcome, `WAIT` included, is handled as the phase files say,
+  except the case in the previous item.
 
 **Claude routine review (E1, E5, E6, E13).** A Claude routine review is a
 review by `kurone-kito` whose body, or at least one of whose top-level inline
@@ -621,13 +638,18 @@ CI command above on a clean checkout of its head.
 **What still blocks.** The rules change the meaning of only the
 `evaluateAdvisoryWaitOutcome` outcomes `REQUEST_NEEDED` and `CAP_EXHAUSTED`
 with `copilotPending: false` (`src/scripts/protocol-helpers.mts`), and only
-at the four places above. These still block:
+at the four places that the first Copilot item names (D4, E1's CI
+precondition, E14, and F2). They add one hold, for the stale-request recovery
+case above. These block:
 
 - `WAIT` (a pending Copilot request, including a GraphQL-only one) still
   waits;
 - `REQUEST_NEEDED` or `CAP_EXHAUSTED` with `copilotPending: true`, and
   `RECOVERY_NEEDED`, hold for the operator;
 - `DISPOSITION_NEEDED` still needs dispositions;
+- a `staleRequestRecovery.action` of `attempt` or `cap-exhausted` holds for the
+  operator at D4, E14, F2, and F3, and the `stale-request-recovery` blocker of
+  the readiness report keeps holding the merge;
 - an unreadable or failed advisory-wait read still stops the step;
 - the UNSTABLE branch that the failing Actions check runs leave still holds F1
   and the E-phase branch sync until a maintainer acts (see the CI paragraph);
