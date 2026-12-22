@@ -649,6 +649,7 @@ wait, or review-currency checks. Candidate prefixes are:
 - `<!-- advisory-wait:`
 - `advisory-reroll:`
 - `review-ack:`
+- `review-wait-skip:`
 - `copilot-unavailable:`
 - `<!-- idd-local-validation-evidence:`
 
