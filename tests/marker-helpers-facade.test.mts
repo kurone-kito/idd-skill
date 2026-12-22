@@ -510,7 +510,7 @@ test('matchCanonicalAuthoringMarkerFamily: a parsed field that cannot be re-rend
 // #5662 (roadmap #5654): `review-wait-skip:` is registered as an IDD
 // operational marker, like `review-ack:`. The registry entry only recognizes
 // the body; #5659's `parseReviewWaitSkipMarker` owns the parse contract, and
-// sibling #5666 adds the prefix to the E1 review-activity classifier.
+// #5666 added the prefix to the E1 review-activity classifier.
 const REVIEW_WAIT_SKIP_SHA = '0123456789abcdef0123456789abcdef01234567';
 
 test('operationalMarkerPrefix recognizes review-wait-skip (#5662)', () => {
