@@ -55,6 +55,7 @@ export const COVERED_HELPERS = [
   'idd-worker-budget',
   'idd-worker-report',
   'live-status-digest',
+  'local-ci-status',
   'local-validation-evidence',
   'local-worktree-recovery',
   'merged-pr-feedback-sweep',
@@ -162,6 +163,8 @@ const INTERNAL_ENTRY_REASONS = {
   'scripts/audit-dead-exports.mjs': 'source-repository lint audit',
   'scripts/repository-instructions-check.mjs':
     'source-repository instruction and skill tree check',
+  'scripts/local-ci-status.mjs':
+    'source-repository local CI status poster for the Actions outage',
 };
 const NON_ADOPTER_BIN_REASONS = {
   'idd-emit-authoring-marker':
