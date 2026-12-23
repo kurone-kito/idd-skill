@@ -85,7 +85,12 @@ F3 apply follows [the livelock rule](idd-review-triage.instructions.md#merge-dev
    the active claim still uses your current `{claim-id}` — if not, the
    claim was lost, report and stop.
 
-   **Advisory state revalidation (blocking)**: the AW1 check below
+   **Advisory state revalidation (blocking)**: under
+   `reviewPolicy: quiet-window`, re-fetch the HEAD SHA below, then skip
+   AW1-AW3 and run the `advisory-wait-state` command from
+   [Quiet-Window Profile](../../docs/idd-review-policy-profiles.md#quiet-window-profile)
+   instead: `SKIPPED`, `EARLY_EXIT`, or `QUIET_ELAPSED` permits the merge,
+   and `WAIT` returns to F2. Otherwise, the AW1 check below
    is an instant state read, not itself a wait. If it escalates to a
    genuine wait, return to the F2 advisory bot wait check (backgrounds
    only if the topology-safety condition holds — confirmed to route
@@ -159,8 +164,11 @@ F3 apply follows [the livelock rule](idd-review-triage.instructions.md#merge-dev
      one-time check; a mismatch is a wrong-base hold, not a merge;
    - review-currency route is `proceed`;
    - `F3_UNRESOLVED_ACTIONABLE_COUNT` is `0`;
-   - advisory `f3Outcome` is `SATISFIED`, and the claim-bound
-     `staleRequestRecovery` evidence has passed the AW3-S check above;
+   - advisory `f3Outcome` is `SATISFIED` (under `quiet-window`:
+     `reviewWait.outcome` is `SKIPPED`, `EARLY_EXIT`, or `QUIET_ELAPSED`
+     instead, and no `staleRequestRecovery` check applies), and the
+     claim-bound `staleRequestRecovery` evidence has passed the AW3-S
+     check above;
      `f3Outcome` alone does not authorize a merge. A pending-window
      `SATISFIED` can keep `copilotPending` true and
      `LAST_COPILOT_COMMIT` off the head. **Manual-fallback
@@ -168,8 +176,9 @@ F3 apply follows [the livelock rule](idd-review-triage.instructions.md#merge-dev
      decision table (`idd-advisory-wait.instructions.md`), run in full
      for `PR_HEAD_SHA_F3`, returns `SATISFIED` — not merely any step 3
      branch that says "proceed with the merge";
-   - no unwaived `copilot-terminal-unavailable` in the helper's
-     `blockers[]` — separate from `f3Outcome`, not a stricter
+   - no unwaived `copilot-terminal-unavailable` (never raised under
+     `quiet-window`) in the helper's `blockers[]` — separate from
+     `f3Outcome`, not a stricter
      sub-condition on it
      ([Terminal routing](idd-advisory-wait.instructions.md#terminal-routing-1570)).
      **Manual-fallback equivalent**: apply that Terminal routing
@@ -193,7 +202,8 @@ F3 apply follows [the livelock rule](idd-review-triage.instructions.md#merge-dev
      counts — invalidates step 3's own **Re-validate claim** ("confirm
      the active claim still uses your current `{claim-id}`") and
      **Advisory state revalidation** (re-run AW1, escalating through
-     AW2/AW3 as needed) checks above; re-run both of those before
+     AW2/AW3 as needed; under `quiet-window`, its quiet-window read)
+     checks above; re-run both of those before
      merging. If the fix additionally amended or rebased a commit
      (changing HEAD),
      return to E1 instead of re-validating in place — F2's own
