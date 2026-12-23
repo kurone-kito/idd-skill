@@ -159,15 +159,17 @@ F3 apply follows [the livelock rule](idd-review-triage.instructions.md#merge-dev
      one-time check; a mismatch is a wrong-base hold, not a merge;
    - review-currency route is `proceed`;
    - `F3_UNRESOLVED_ACTIONABLE_COUNT` is `0`;
-   - advisory `f3Outcome` is `SATISFIED` (under `quiet-window`:
-     `reviewWait.outcome` is `SKIPPED`, `EARLY_EXIT`, or `QUIET_ELAPSED`
-     instead, and no `staleRequestRecovery` check applies), and the
-     claim-bound `staleRequestRecovery` evidence has passed the AW3-S
-     check above;
+   - advisory `f3Outcome` is `SATISFIED`, and the claim-bound
+     `staleRequestRecovery` evidence has passed the AW3-S check above
+     (under `quiet-window`, instead: `reviewWait.outcome` is `SKIPPED`,
+     `EARLY_EXIT`, or `QUIET_ELAPSED`, and no `staleRequestRecovery`
+     check applies);
      `f3Outcome` alone does not authorize a merge. A pending-window
      `SATISFIED` can keep `copilotPending` true and
      `LAST_COPILOT_COMMIT` off the head. **Manual-fallback
-     equivalent** (helper unavailable or discarded): the AW1/AW2/AW3
+     equivalent** (helper unavailable or discarded; not under
+     `quiet-window`, where no `reviewWait` object means stop and ask the
+     operator, and a delegated worker reports `held`): the AW1/AW2/AW3
      decision table (`idd-advisory-wait.instructions.md`), run in full
      for `PR_HEAD_SHA_F3`, returns `SATISFIED` — not merely any step 3
      branch that says "proceed with the merge";
@@ -176,7 +178,8 @@ F3 apply follows [the livelock rule](idd-review-triage.instructions.md#merge-dev
      `f3Outcome`, not a stricter
      sub-condition on it
      ([Terminal routing](idd-advisory-wait.instructions.md#terminal-routing-1570)).
-     **Manual-fallback equivalent**: apply that Terminal routing
+     **Manual-fallback equivalent** (not under `quiet-window`, where that
+     hold never applies): apply that Terminal routing
      section in full — satisfied only when its **Unwaived** hold does
      not apply to this HEAD; its waiver/declaration validity rules are
      not paraphrased here;
