@@ -314,6 +314,7 @@ jobs:
             test-files: |-
               tests/adopter-shaped-bundle.test.mts
               tests/advisory-wait-shell-fallback.test.mts
+              tests/advisory-wait-state-quiet-window.test.mts
               tests/advisory-wait-state.test.mts
               tests/audit-code-span-wrap.test.mts
               tests/audit-docs-exact-mode-placeholders.test.mts

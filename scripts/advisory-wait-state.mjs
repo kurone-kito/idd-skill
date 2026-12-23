@@ -9,12 +9,14 @@ import {
   DEFAULT_ADVISORY_CONVERGENCE_CHECK_SELECTOR,
   DEFAULT_ADVISORY_RECOVERY_CYCLE_CAP,
   DEFAULT_ADVISORY_TERMINAL_WINDOW_MINUTES,
+  isQuietWindowPolicy,
   readAdvisoryPrimaryBotLogin,
   readAdvisoryRecoveryCycleCap,
   readAdvisorySecondaryBotLogins,
   readAdvisoryWaitPolicy,
   resolveEffectiveAdvisoryTerminalWindowMinutes,
   resolveProviderOutageTerminalWindowMinutes,
+  resolveReviewWaitPolicy,
 } from './advisory-wait-policy.mjs';
 import { parseCliArgs } from './cli-args.mjs';
 import {
@@ -42,8 +44,10 @@ import {
   advisoryWaitFamilyMarkerStart,
   buildAdvisoryWaitSummary,
   classifyCommentEditState,
+  classifyIddPrComment,
   compareIsoTimestamps,
   computeCopilotPendingCoversHead,
+  evaluateReviewQuietWindow,
   findLastCopilotDeclineCommit,
   findLastCopilotReviewCommit,
   hasAnyPrimaryBotReview,
@@ -51,6 +55,7 @@ import {
   isDefaultCopilotPrimary,
   isValidIsoTimestamp,
   NOW_FLAG_USAGE_MESSAGE,
+  normalizeMarkerPrefix,
   normalizeNowFlag,
   normalizeTrustedMarkerLogins,
   parseAdvisoryRecoveryComment,
@@ -858,6 +863,117 @@ function readLowRiskTierSettled(
   });
 }
 /**
+ * The quiet-window review wait for one head (roadmap #5654): every provider
+ * read it needs goes through `port`, then {@link evaluateReviewQuietWindow}
+ * decides. Exported because a sibling helper calls it with its own port.
+ * The report's ten keys are built one by one, never spread from the
+ * evaluator's result, so a key added there cannot reach the schema's
+ * `additionalProperties: false`.
+ */
+export function readReviewQuietWindow(port, input) {
+  const policy = resolveReviewWaitPolicy(input.config);
+  // Read the pending requests FIRST. GitHub drops a request when its reviewer
+  // submits, so a reviewer whose request is already gone from this read has
+  // normally submitted, and the reads below see that review. Reading them
+  // last could show a reviewer with neither a request nor a review, and an
+  // early exit while that reviewer's threads are still unseen. A request that
+  // was withdrawn instead leaves no review, and a missing expected reviewer
+  // still blocks the early exit.
+  //
+  // GraphQL sees bot requests that REST can miss, so its answer wins. A REST
+  // answer is only a lower bound: an empty list cannot prove nothing is
+  // pending, so it reads as unknown.
+  const graphqlLogins = port.getChangeRequestRequestedReviewerLoginsGraphql(
+    input.prNumber,
+  );
+  let pendingRequestCount;
+  if (graphqlLogins !== null) {
+    pendingRequestCount = new Set(graphqlLogins).size;
+  } else {
+    let restLogins = [];
+    try {
+      restLogins = port.getChangeRequestRequestedReviewerLogins(input.prNumber);
+    } catch {
+      // leave the list empty: the count stays unknown
+    }
+    pendingRequestCount =
+      restLogins.length > 0 ? new Set(restLogins).size : null;
+  }
+  const reviews = port.listReviews(input.prNumber).map((review) => ({
+    authorLogin: review.user?.login ?? '',
+    commitId: review.commit_id ?? '',
+    submittedAt: review.submitted_at ?? '',
+    state: review.state ?? '',
+    body: review.body ?? '',
+  }));
+  const threads = port.listChangeRequestReviewThreadsWithComments(
+    input.prNumber,
+  );
+  const threadComments = threads.flatMap((thread) =>
+    thread.comments.map(({ body, createdAt, updatedAt }) => ({
+      body,
+      createdAt,
+      updatedAt,
+    })),
+  );
+  const unresolvedThreadCount = threads.filter(
+    (thread) => thread.isResolved !== true,
+  ).length;
+  // Operational markers (`review-ack:`, `<!-- claimed-by:`, ...) carry no
+  // marker prefix, so the evaluator cannot drop them itself.
+  const issueComments = port
+    .listWorkItemComments(input.prNumber, { includeEditState: true })
+    .map((comment) => ({
+      author: { login: comment.authorLogin },
+      body: comment.body,
+      createdAt: comment.createdAt,
+      updatedAt: comment.updatedAt,
+    }))
+    .filter(
+      (comment) =>
+        classifyIddPrComment(comment, {
+          trustedMarkerLogins: input.trustedMarkerLogins,
+        }) !== 'idd-operational',
+    )
+    .map(({ body, createdAt, updatedAt }) => ({ body, createdAt, updatedAt }));
+  const headObservedAt = port.getChangeRequestHeadObservedAt(input.prNumber);
+  let headCommittedAt = '';
+  try {
+    headCommittedAt = port.getChangeRequestReviewsWithHeadCommitDate(
+      input.prNumber,
+    ).headCommittedAt;
+  } catch {
+    // leave '': the evaluator falls back to the other head time
+  }
+  const result = evaluateReviewQuietWindow({
+    headSha: input.headSha,
+    headObservedAt,
+    headCommittedAt,
+    reviews,
+    threadComments,
+    issueComments,
+    pendingRequestCount,
+    unresolvedThreadCount,
+    expectedReviewers: policy.expectedReviewers,
+    quietWindowMinutes: policy.quietWindowMinutes,
+    skipHeadSha: input.skipHeadSha,
+    now: input.now,
+    markerPrefix: normalizeMarkerPrefix(input.config?.markerPrefix),
+  });
+  return {
+    outcome: result.outcome,
+    anchorAt: result.anchorAt,
+    quietUntil: result.quietUntil,
+    reviewersOnHead: result.reviewersOnHead,
+    missingReviewers: result.missingReviewers,
+    requestReviewers: policy.requestReviewers,
+    expectedReviewers: policy.expectedReviewers,
+    pendingRequestCount: result.pendingRequestCount,
+    unresolvedThreadCount: result.unresolvedThreadCount,
+    quietWindowMinutes: policy.quietWindowMinutes,
+  };
+}
+/**
  * One full read of the advisory-wait state: every provider read the helper
  * makes, then the summary, the terminal-recovery state and the stale-request
  * recovery verdict. Read-only; the CLI prints its result once.
@@ -1049,12 +1165,29 @@ export function readAdvisoryWaitState(port, input) {
       ? hasCurrentHeadCopilotReview(reviews, prHeadSha, primaryBotLogin)
       : String(summary.lastCopilotCommit ?? '').toLowerCase() === prHeadSha,
   });
+  // Roadmap #5654: only the quiet-window policy reads the review wait, and
+  // any other policy makes no extra provider call. `skipHeadSha` stays `null`
+  // until the skip marker lands (#5665). `summary.now` is the one instant the
+  // rest of the report uses, never a fresh clock read.
+  const reviewWait = isQuietWindowPolicy(iddConfigForTerminalWindow)
+    ? readReviewQuietWindow(port, {
+        owner: input.owner,
+        repo: input.repo,
+        prNumber: input.prNumber,
+        headSha: prHeadSha,
+        config: iddConfigForTerminalWindow,
+        trustedMarkerLogins,
+        skipHeadSha: null,
+        now: String(summary.now),
+      })
+    : undefined;
   return {
     ...summary,
     trustedMarkerActors: configuredTrustedActors,
     trustedMarkerActorsSource,
     copilotRecovery,
     staleRequestRecovery,
+    ...(reviewWait ? { reviewWait } : {}),
   };
 }
 /**
