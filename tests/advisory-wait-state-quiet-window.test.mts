@@ -8,6 +8,7 @@ import { resolveReviewWaitPolicy } from '../src/scripts/advisory-wait-policy.mts
 import {
   type AdvisoryWaitStateReport,
   readAdvisoryWaitState,
+  readReviewQuietWindow,
 } from '../src/scripts/advisory-wait-state.mts';
 import { renderReviewAckMarker } from '../src/scripts/marker-helpers.mts';
 import {
@@ -124,9 +125,13 @@ function ackComment(authorLogin: string): ProviderComment {
   };
 }
 
-test('under copilot-advisory the report has no reviewWait key and makes no extra read', () => {
+/** A port that records the name of every method called on it, in order. */
+function recordingPort(overrides: Partial<FakeProviderFixture> = {}): {
+  port: ProviderPort;
+  calls: string[];
+} {
   const calls: string[] = [];
-  const inner = createFakeProviderAdapter(fixture({}));
+  const inner = createFakeProviderAdapter(fixture(overrides));
   const port: ProviderPort = new Proxy(inner, {
     get(target, property, receiver) {
       const value = Reflect.get(target, property, receiver);
@@ -137,9 +142,16 @@ test('under copilot-advisory the report has no reviewWait key and makes no extra
       };
     },
   });
+  return { port, calls };
+}
+
+test('under copilot-advisory the report has no reviewWait key and makes no extra read', () => {
+  const { port, calls } = recordingPort();
   const report = withConfigCwd({ reviewPolicy: 'copilot-advisory' }, () =>
     readAdvisoryWaitState(port, INPUT),
   );
+  // Positive control: the recorder sees the reads the helper does make.
+  assert.ok(calls.includes('listReviews'));
   assert.equal('reviewWait' in report, false);
   assert.deepEqual(validate(report, advisoryWaitStateSchema), []);
   // These three reads exist only on the quiet-window path. The requested
@@ -338,4 +350,72 @@ test('the wait is judged at the instant the report itself carries', () => {
   assert.equal(report.now, NOW);
   assert.equal(report.reviewWait?.quietUntil, '2026-12-23T00:30:00Z');
   assert.equal(report.reviewWait?.outcome, 'WAIT');
+});
+
+test('thread comments move the anchor unless they carry the review-reply stamp', () => {
+  const threadWith = (body: string): ProviderReviewThreadWithComments => ({
+    id: 't1',
+    isResolved: true,
+    comments: [
+      {
+        body,
+        createdAt: ACK_AT,
+        updatedAt: ACK_AT,
+        authorLogin: 'coderabbitai[bot]',
+      },
+    ],
+  });
+  const plain = readReport(QUIET_WINDOW, {
+    reviewThreadsWithComments: { [PR]: [threadWith('Please check this.')] },
+  });
+  assert.equal(plain.reviewWait?.anchorAt, ACK_AT);
+  const stamped = readReport(QUIET_WINDOW, {
+    reviewThreadsWithComments: {
+      [PR]: [threadWith('Fixed.\n\n<!-- idd-skill-review-reply -->')],
+    },
+  });
+  assert.equal(stamped.reviewWait?.anchorAt, REVIEW_AT);
+});
+
+test('a review on an older commit does not count for the head', () => {
+  const report = readReport(QUIET_WINDOW, {
+    reviews: { [PR]: [{ ...CODERABBIT_REVIEW, commit_id: 'b'.repeat(40) }] },
+  });
+  assert.deepEqual(report.reviewWait?.reviewersOnHead, []);
+  assert.deepEqual(report.reviewWait?.missingReviewers, ['coderabbitai']);
+  assert.notEqual(report.reviewWait?.outcome, 'EARLY_EXIT');
+});
+
+test('the pending requests are read before the reviews, threads and comments', () => {
+  const { port, calls } = recordingPort();
+  readReviewQuietWindow(port, {
+    owner: 'o',
+    repo: 'r',
+    prNumber: PR,
+    headSha: SHA,
+    config: QUIET_WINDOW,
+    trustedMarkerLogins: [],
+    skipHeadSha: null,
+    now: NOW,
+  });
+  const pending = calls.indexOf(
+    'getChangeRequestRequestedReviewerLoginsGraphql',
+  );
+  assert.ok(pending >= 0);
+  for (const later of [
+    'listReviews',
+    'listChangeRequestReviewThreadsWithComments',
+    'listWorkItemComments',
+  ]) {
+    const at = calls.indexOf(later);
+    assert.ok(at > pending, `${later} must be read after the pending requests`);
+  }
+});
+
+test('the reviewWait block is assignable to the record the merge reducer takes', () => {
+  const report = readReport(QUIET_WINDOW);
+  // A compile-time guard: a block typed through an interface would not assign
+  // here (TS2322), and the merge reducer's `reviewWait` option is this record.
+  const asRecord: Record<string, unknown> | undefined = report.reviewWait;
+  assert.equal(Object.keys(asRecord ?? {}).length, 10);
 });

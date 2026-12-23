@@ -66,7 +66,7 @@ import {
   normalizeNowFlag,
   normalizeTrustedMarkerLogins,
   parseAdvisoryRecoveryComment,
-  type ReviewQuietWindowResult,
+  type ReviewQuietWindowOutcome,
   resolveCopilotPendingChecked,
   resolveTrustedMarkerActors,
   type TrustedMarkerActorResolution,
@@ -903,6 +903,26 @@ function normalizePositiveNumberOption(
 }
 
 /**
+ * The `reviewWait` block of {@link AdvisoryWaitStateReport}: the evaluator's
+ * result plus the resolved `reviewWait` policy values it used. A plain type
+ * alias on purpose, not an interface or an intersection with one: only an
+ * alias is assignable to `Record<string, unknown>`, the type the merge
+ * reducer takes for its `reviewWait` option (sibling #5665).
+ */
+export type ReviewWaitReport = {
+  outcome: ReviewQuietWindowOutcome;
+  anchorAt: string | null;
+  quietUntil: string | null;
+  reviewersOnHead: string[];
+  missingReviewers: string[];
+  requestReviewers: string[];
+  expectedReviewers: string[];
+  pendingRequestCount: number | null;
+  unresolvedThreadCount: number;
+  quietWindowMinutes: number;
+};
+
+/**
  * JSON state document printed by this CLI: the advisory-wait gate
  * evidence summary plus the trusted-marker actor provenance fields.
  */
@@ -918,11 +938,7 @@ export type AdvisoryWaitStateReport = ReturnType<
    * `quiet-window` review policy. Absent under every other policy, with no
    * extra provider read.
    */
-  reviewWait?: ReviewQuietWindowResult & {
-    quietWindowMinutes: number;
-    requestReviewers: string[];
-    expectedReviewers: string[];
-  };
+  reviewWait?: ReviewWaitReport;
   /**
    * `--wait` only (#4378): whole seconds the call spent waiting, rounded
    * down. Absent without `--wait`.
@@ -1277,7 +1293,9 @@ export interface AdvisoryWaitStateReadInput {
 
 /** What {@link readReviewQuietWindow} needs besides the port. */
 export interface ReviewQuietWindowReadInput {
+  /** Not read: the port is already bound to one repository. */
   owner: string;
+  /** Not read, like `owner`. */
   repo: string;
   prNumber: number;
   headSha: string;
@@ -1301,8 +1319,36 @@ export interface ReviewQuietWindowReadInput {
 export function readReviewQuietWindow(
   port: ProviderPort,
   input: ReviewQuietWindowReadInput,
-): NonNullable<AdvisoryWaitStateReport['reviewWait']> {
+): ReviewWaitReport {
   const policy = resolveReviewWaitPolicy(input.config);
+  // Read the pending requests FIRST. GitHub drops a request when its reviewer
+  // submits, so a reviewer whose request is already gone from this read has
+  // normally submitted, and the reads below see that review. Reading them
+  // last could show a reviewer with neither a request nor a review, and an
+  // early exit while that reviewer's threads are still unseen. A request that
+  // was withdrawn instead leaves no review, and a missing expected reviewer
+  // still blocks the early exit.
+  //
+  // GraphQL sees bot requests that REST can miss, so its answer wins. A REST
+  // answer is only a lower bound: an empty list cannot prove nothing is
+  // pending, so it reads as unknown.
+  const graphqlLogins = port.getChangeRequestRequestedReviewerLoginsGraphql(
+    input.prNumber,
+  );
+  let pendingRequestCount: number | null;
+  if (graphqlLogins !== null) {
+    pendingRequestCount = new Set(graphqlLogins).size;
+  } else {
+    let restLogins: string[] = [];
+    try {
+      restLogins = port.getChangeRequestRequestedReviewerLogins(input.prNumber);
+    } catch {
+      // leave the list empty: the count stays unknown
+    }
+    pendingRequestCount =
+      restLogins.length > 0 ? new Set(restLogins).size : null;
+  }
+
   const reviews = (port.listReviews(input.prNumber) as ReviewPayload[]).map(
     (review) => ({
       authorLogin: review.user?.login ?? '',
@@ -1342,26 +1388,6 @@ export function readReviewQuietWindow(
         }) !== 'idd-operational',
     )
     .map(({ body, createdAt, updatedAt }) => ({ body, createdAt, updatedAt }));
-
-  // GraphQL sees bot requests that REST can miss, so its answer wins. A REST
-  // answer is only a lower bound: an empty list cannot prove nothing is
-  // pending, so it reads as unknown.
-  const graphqlLogins = port.getChangeRequestRequestedReviewerLoginsGraphql(
-    input.prNumber,
-  );
-  let pendingRequestCount: number | null;
-  if (graphqlLogins !== null) {
-    pendingRequestCount = new Set(graphqlLogins).size;
-  } else {
-    let restLogins: string[] = [];
-    try {
-      restLogins = port.getChangeRequestRequestedReviewerLogins(input.prNumber);
-    } catch {
-      // leave the list empty: the count stays unknown
-    }
-    pendingRequestCount =
-      restLogins.length > 0 ? new Set(restLogins).size : null;
-  }
 
   const headObservedAt = port.getChangeRequestHeadObservedAt(input.prNumber);
   let headCommittedAt = '';

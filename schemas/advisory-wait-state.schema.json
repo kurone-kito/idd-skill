@@ -385,7 +385,7 @@
             "integer",
             "null"
           ],
-          "description": "Number of pending review requests, or null when they could not be read."
+          "description": "Number of pending review requests, or null when they could not be read. It counts the distinct user, bot and mannequin logins of the GraphQL review requests. When that read fails, a non-empty REST list gives its distinct count as a lower bound, and an empty or failing REST read gives null. Team review requests are not read, so a pending team request is not counted (deferred by roadmap #5654)."
         },
         "unresolvedThreadCount": {
           "type": "integer",

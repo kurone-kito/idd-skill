@@ -872,6 +872,33 @@ function readLowRiskTierSettled(
  */
 export function readReviewQuietWindow(port, input) {
   const policy = resolveReviewWaitPolicy(input.config);
+  // Read the pending requests FIRST. GitHub drops a request when its reviewer
+  // submits, so a reviewer whose request is already gone from this read has
+  // normally submitted, and the reads below see that review. Reading them
+  // last could show a reviewer with neither a request nor a review, and an
+  // early exit while that reviewer's threads are still unseen. A request that
+  // was withdrawn instead leaves no review, and a missing expected reviewer
+  // still blocks the early exit.
+  //
+  // GraphQL sees bot requests that REST can miss, so its answer wins. A REST
+  // answer is only a lower bound: an empty list cannot prove nothing is
+  // pending, so it reads as unknown.
+  const graphqlLogins = port.getChangeRequestRequestedReviewerLoginsGraphql(
+    input.prNumber,
+  );
+  let pendingRequestCount;
+  if (graphqlLogins !== null) {
+    pendingRequestCount = new Set(graphqlLogins).size;
+  } else {
+    let restLogins = [];
+    try {
+      restLogins = port.getChangeRequestRequestedReviewerLogins(input.prNumber);
+    } catch {
+      // leave the list empty: the count stays unknown
+    }
+    pendingRequestCount =
+      restLogins.length > 0 ? new Set(restLogins).size : null;
+  }
   const reviews = port.listReviews(input.prNumber).map((review) => ({
     authorLogin: review.user?.login ?? '',
     commitId: review.commit_id ?? '',
@@ -909,25 +936,6 @@ export function readReviewQuietWindow(port, input) {
         }) !== 'idd-operational',
     )
     .map(({ body, createdAt, updatedAt }) => ({ body, createdAt, updatedAt }));
-  // GraphQL sees bot requests that REST can miss, so its answer wins. A REST
-  // answer is only a lower bound: an empty list cannot prove nothing is
-  // pending, so it reads as unknown.
-  const graphqlLogins = port.getChangeRequestRequestedReviewerLoginsGraphql(
-    input.prNumber,
-  );
-  let pendingRequestCount;
-  if (graphqlLogins !== null) {
-    pendingRequestCount = new Set(graphqlLogins).size;
-  } else {
-    let restLogins = [];
-    try {
-      restLogins = port.getChangeRequestRequestedReviewerLogins(input.prNumber);
-    } catch {
-      // leave the list empty: the count stays unknown
-    }
-    pendingRequestCount =
-      restLogins.length > 0 ? new Set(restLogins).size : null;
-  }
   const headObservedAt = port.getChangeRequestHeadObservedAt(input.prNumber);
   let headCommittedAt = '';
   try {
