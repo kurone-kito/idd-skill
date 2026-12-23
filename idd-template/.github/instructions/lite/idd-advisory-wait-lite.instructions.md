@@ -18,6 +18,9 @@ off-head `SATISFIED` requires active-claim `staleRequestRecovery` to be
 
 ## Scope boundary (E1 Step 2 and E14; F2/F3 excluded)
 
+Under `reviewPolicy: quiet-window`, this file does not apply; see
+[Quiet-Window Profile](../../../docs/idd-review-policy-profiles.md#quiet-window-profile).
+
 This file covers E14 and E1 Step 2: fast/helper-first
 paths plus terminal `SATISFIED`/phase-specific `CAP_EXHAUSTED`
 eligibility. E1 does not inherit E14 request/poll actions. F2's
