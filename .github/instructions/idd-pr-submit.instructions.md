@@ -662,6 +662,9 @@ F2 can run before further HEAD changes land.
 
 ## D4 — Wait for CI
 
+Under `reviewPolicy: quiet-window`, request reviews per
+[requesting reviews](../../docs/idd-review-policy-profiles.md#requesting-reviews).
+
 Schedule a wake, or background this wait only if the
 topology-safety condition holds (confirmed to route completion back to
 this turn); otherwise wait synchronously — block with:
