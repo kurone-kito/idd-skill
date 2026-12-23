@@ -542,6 +542,7 @@ export const advisoryWaitStateKeys = [
   'trustedMarkerActorsSource',
   'copilotRecovery',
   'staleRequestRecovery',
+  'reviewWait',
   'waitedSeconds',
   'waitEnded',
 ] as const satisfies readonly (keyof AdvisoryWaitStateReport)[];

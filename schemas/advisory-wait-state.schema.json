@@ -312,6 +312,92 @@
       },
       "additionalProperties": false
     },
+    "reviewWait": {
+      "type": "object",
+      "description": "#5663: the quiet-window review wait for the current head (roadmap #5654), reported only under the quiet-window review policy; under every other policy the key is absent and no extra provider read is made. 'outcome' is SKIPPED, EARLY_EXIT, QUIET_ELAPSED or WAIT, decided by the review quiet-window evaluator from the reviews, review threads, PR comments, pending review requests and head times read through the provider port; the other keys are the evidence it used (see each property) and the resolved reviewWait policy values.",
+      "required": [
+        "outcome",
+        "anchorAt",
+        "quietUntil",
+        "reviewersOnHead",
+        "missingReviewers",
+        "requestReviewers",
+        "expectedReviewers",
+        "pendingRequestCount",
+        "unresolvedThreadCount",
+        "quietWindowMinutes"
+      ],
+      "properties": {
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "SKIPPED",
+            "EARLY_EXIT",
+            "QUIET_ELAPSED",
+            "WAIT"
+          ],
+          "description": "The quiet-window outcome for the current head. 'SKIPPED': a trusted review-wait-skip marker names this head. 'EARLY_EXIT': at least one counted review is on the head, missingReviewers is empty, pendingRequestCount is 0, and unresolvedThreadCount is 0. 'QUIET_ELAPSED': the time is at or after anchorAt plus the quiet window. 'WAIT': none of the three holds yet."
+        },
+        "anchorAt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO 8601 timestamp of the latest known review activity or head time that the quiet window is counted from, or null when none is known."
+        },
+        "quietUntil": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO 8601 timestamp at which the quiet window ends, or null when it cannot be computed."
+        },
+        "reviewersOnHead": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Normalized reviewer identities (lowercased, one trailing [bot] dropped, every Copilot login as copilot) that have a counted review on the current head."
+        },
+        "missingReviewers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Normalized reviewer identities that block the early exit: expected reviewers, and reviewers with a counted review on another commit, that have no counted review on the current head."
+        },
+        "requestReviewers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Reviewer logins the policy asks the loop to request a review from."
+        },
+        "expectedReviewers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Reviewer logins the policy expects to have reviewed the head before the wait can end early."
+        },
+        "pendingRequestCount": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of pending review requests, or null when they could not be read."
+        },
+        "unresolvedThreadCount": {
+          "type": "integer",
+          "description": "Number of unresolved review threads."
+        },
+        "quietWindowMinutes": {
+          "type": "integer",
+          "description": "The configured quiet window, in minutes."
+        }
+      },
+      "additionalProperties": false
+    },
     "waitedSeconds": {
       "type": "integer",
       "minimum": 0,
