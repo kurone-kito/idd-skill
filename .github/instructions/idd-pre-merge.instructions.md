@@ -223,6 +223,11 @@ with a `hint` names this step; the hint never changes the verdict.
   `dispositionEvidence.soleCauseAckOnlyPostDisposition` as `true`. A refresh
   adds no disposition, so a `missingRegularComments` entry still blocks: a
   plain comment is not ack-only and needs its own disposition.
+- **`review-quiet-window` gate** (`reviewPolicy: quiet-window` only): it
+  replaces the advisory bot wait, the secondary quiet window, terminal
+  Copilot unavailability, and stale-request recovery below. Follow
+  [Quiet-Window Profile](../../docs/idd-review-policy-profiles.md#quiet-window-profile),
+  including its skip offer.
 - **Advisory bot wait** (restart-safe enforcement): schedule a wake, or
   background only if the topology-safety condition holds (confirmed to
   route completion back to this turn) — otherwise wait synchronously:
