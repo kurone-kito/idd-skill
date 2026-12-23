@@ -194,7 +194,6 @@ function parseQuietWindowMinutes(value: unknown): number | null {
  * `quiet-window`, the one value that reads the `reviewWait` settings.
  * `loadIddConfig()` can return `null`, so `null` gives `false`.
  */
-// audit:ignore-dead-export: consumed by #5663 (advisory-wait-state)
 export function isQuietWindowPolicy(config: unknown): boolean {
   return (
     typeof config === 'object' &&
@@ -208,7 +207,6 @@ export function isQuietWindowPolicy(config: unknown): boolean {
  * `reviewWait` section (per the policy schema) falls back to all defaults,
  * like the `advisoryWait` helpers; a valid one fills in each absent key.
  */
-// audit:ignore-dead-export: consumed by #5663 (advisory-wait-state)
 export function resolveReviewWaitPolicy(
   config: unknown = {},
 ): ReviewWaitPolicy {
