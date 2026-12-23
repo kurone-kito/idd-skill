@@ -50,6 +50,7 @@ import {
   evaluateReviewQuietWindow,
   findLastCopilotDeclineCommit,
   findLastCopilotReviewCommit,
+  findTrustedReviewWaitSkipHeadSha,
   hasAnyPrimaryBotReview,
   isCopilotPending,
   isDefaultCopilotPrimary,
@@ -1166,9 +1167,10 @@ export function readAdvisoryWaitState(port, input) {
       : String(summary.lastCopilotCommit ?? '').toLowerCase() === prHeadSha,
   });
   // Roadmap #5654: only the quiet-window policy reads the review wait, and
-  // any other policy makes no extra provider call. `skipHeadSha` stays `null`
-  // until the skip marker lands (#5665). `summary.now` is the one instant the
-  // rest of the report uses, never a fresh clock read.
+  // any other policy makes no extra provider call. The skip marker is a
+  // trusted, never-edited `review-wait-skip:` comment that names this exact
+  // head. `summary.now` is the one instant the rest of the report uses, never
+  // a fresh clock read.
   const reviewWait = isQuietWindowPolicy(iddConfigForTerminalWindow)
     ? readReviewQuietWindow(port, {
         owner: input.owner,
@@ -1177,7 +1179,13 @@ export function readAdvisoryWaitState(port, input) {
         headSha: prHeadSha,
         config: iddConfigForTerminalWindow,
         trustedMarkerLogins,
-        skipHeadSha: null,
+        skipHeadSha: findTrustedReviewWaitSkipHeadSha(
+          comments.map(normalizeComment),
+          {
+            headSha: prHeadSha,
+            isTrustedAuthor: (login) => trustedMarkerLogins.includes(login),
+          },
+        ),
         now: String(summary.now),
       })
     : undefined;
