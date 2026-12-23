@@ -13,6 +13,11 @@ are named in
 [`docs/policy-constants.md`](../../docs/policy-constants.md); this file
 owns behavior; `advisoryWait.exemptBotAuthoredPrs` is convergence-only.
 
+**Under `reviewPolicy: quiet-window`**, this file does not apply at any
+caller; follow
+[Quiet-Window Profile](../../docs/idd-review-policy-profiles.md#quiet-window-profile)
+instead.
+
 ## Scope — Copilot-only settle/wait window
 
 This protocol's settle/wait window covers **Copilot only**. Other
