@@ -481,6 +481,17 @@ default in the table below. The poll ceiling default changed in #3944.
 | Copilot-review poll interval (`advisoryConvergence.copilotReviewPollInterval`) | 7500 ms (not expressible as a whole-second duration string; omit to keep it) | [Helper scripts](idd-helper-scripts.md) | Raise only if the repository's measured Copilot review latency shows the default cadence wastes re-checks against a known-longer landing time.                                                                                                              |
 | Copilot-review poll ceiling (`advisoryConvergence.copilotReviewPollMaxWait`)   | `PT10M` (10 min, `#3944`; was `PT60S`)                                       | [Helper scripts](idd-helper-scripts.md) | Raise when the repository's measured Copilot review latency regularly exceeds 10 minutes (see `#2333`'s field evidence: 166-229 s observed on a `vendored-node` adopter); keep the hosting workflow's own `timeout-minutes` comfortably above this ceiling. |
 
+## Review Wait Defaults
+
+These keys apply only under `"reviewPolicy": "quiet-window"`; see
+[Quiet-Window Profile](idd-review-policy-profiles.md#quiet-window-profile).
+
+| Policy default                                      | Distributed value | Effect                                                                                                          |
+| --------------------------------------------------- | ----------------- | --------------------------------------------------------------------------------------------------------------- |
+| Quiet window (`reviewWait.quietWindow`)             | `PT30M`           | The review wait ends after this long with no new review activity since the head appeared. `PT0M` means no wait. |
+| Requested reviewers (`reviewWait.requestReviewers`) | `[]`              | Logins requested after the pull request opens and after each push.                                              |
+| Expected reviewers (`reviewWait.expectedReviewers`) | `[]`              | Logins that review unrequested; the early exit waits for each of them to review the head.                       |
+
 ## CI Wait Defaults
 
 | Policy default                                         | Distributed value                                                                                                                                                                                             | Owning surface                                                                                                                                                                                         | Onboarding expectation                                                                      |
