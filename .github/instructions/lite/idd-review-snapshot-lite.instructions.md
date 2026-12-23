@@ -55,6 +55,13 @@ GitHub side effect, confirm all of the following:
 
 ### CI-completion precondition (for Step 2)
 
+Under `reviewPolicy: quiet-window`, require `ci-wait-state` and its
+`requiredChecks.status` rules here, plus a `reviewWait.outcome` (from the
+same `advisory-wait-state` run) of `SKIPPED`, `EARLY_EXIT`, or
+`QUIET_ELAPSED`; `WAIT` is advisory pending (E14). Still run AW1 for
+`reviewWait`, but ignore the `outcome`, `copilotRecovery`,
+`lastCopilotCommit`, and `staleRequestRecovery` requirements below.
+
 Run AW1 with `--pr`, `--claim-id`, `--agent-id`,
 `--trusted-marker-logins`, then profile-selected `ci-wait-state` with
 `--pr` (plus `--global-only` if global-only; see
