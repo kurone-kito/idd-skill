@@ -192,8 +192,9 @@ gh api repos/{owner}/{repo}/pulls/{pr-number}/requested_reviewers -X POST -f "re
 
 A failed request does not block: the quiet window still ends the wait. Note
 it in the session report, not in a pull request comment, because a plain
-comment counts as review activity and restarts the quiet window. With an
-empty list, request nothing. Team requests are not supported.
+comment counts as review activity and restarts the quiet window (observed
+2026-10-12 on the secondary quiet window, issue `#4123`). With an empty list,
+request nothing. Team requests are not supported.
 
 ### Outcome
 
