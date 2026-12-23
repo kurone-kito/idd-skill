@@ -372,6 +372,13 @@ covers the merged tree.
 
 ## E14 — Re-review request
 
+Under `reviewPolicy: quiet-window`, run step 1, request reviews per
+[requesting reviews](../../../docs/idd-review-policy-profiles.md#requesting-reviews),
+and skip the other steps, step 10 included. Then run the `WAIT` loop in
+[Outcome](../../../docs/idd-review-policy-profiles.md#outcome) until
+`reviewWait.outcome` is not `WAIT`, without the skip offer, and continue to
+E15.
+
 1. For each human reviewer whose latest state is `CHANGES_REQUESTED` and
    whose items are all addressed, request a re-review:
    `gh pr edit {pr-number} --add-reviewer {reviewer-login}`.
