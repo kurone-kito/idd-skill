@@ -1398,10 +1398,9 @@ export function isTrustEvidenceComment(
  * `parseReviewWaitSkipMarker`, and the head SHA that marker names equals
  * `headSha` exactly. A `review-ack:` body, an untrusted author, an edited or
  * unresolved-edit comment, and a marker for another head each fail to match,
- * and the function returns `null` when no comment matches. Sibling #5665 is
- * its first production caller, in `pre-merge-readiness`.
+ * and the function returns `null` when no comment matches. `pre-merge-readiness`
+ * and `advisory-wait-state` call it to fill `skipHeadSha`.
  */
-// audit:ignore-dead-export: consumed by #5665 (pre-merge-readiness)
 export function findTrustedReviewWaitSkipHeadSha(
   comments: CommentLike[],
   {
@@ -17778,7 +17777,6 @@ function quietWindowAnchorMs(
  * that cannot be placed (not a finite non-negative number), `quietUntil` is
  * `null` and the outcome is never `QUIET_ELAPSED`, so the caller fails closed.
  */
-// audit:ignore-dead-export: consumed by #5663 (advisory-wait-state)
 export function evaluateReviewQuietWindow(
   input: ReviewQuietWindowInput,
 ): ReviewQuietWindowResult {

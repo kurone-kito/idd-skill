@@ -10,7 +10,10 @@ import {
   readAdvisoryWaitState,
   readReviewQuietWindow,
 } from '../src/scripts/advisory-wait-state.mts';
-import { renderReviewAckMarker } from '../src/scripts/marker-helpers.mts';
+import {
+  renderReviewAckMarker,
+  renderReviewWaitSkipMarker,
+} from '../src/scripts/marker-helpers.mts';
 import {
   createFakeProviderAdapter,
   type FakeProviderFixture,
@@ -418,4 +421,55 @@ test('the reviewWait block is assignable to the record the merge reducer takes',
   // here (TS2322), and the merge reducer's `reviewWait` option is this record.
   const asRecord: Record<string, unknown> | undefined = report.reviewWait;
   assert.equal(Object.keys(asRecord ?? {}).length, 10);
+});
+
+/** The `review-wait-skip:` comment that a trusted (or not) author leaves. */
+function skipComment(
+  overrides: Partial<ProviderComment> & { headSha?: string } = {},
+): ProviderComment {
+  const { headSha = SHA, ...rest } = overrides;
+  return {
+    id: 2,
+    body: renderReviewWaitSkipMarker({
+      agentId: 'claude-5665',
+      headSha,
+      timestamp: ACK_AT,
+    }),
+    createdAt: ACK_AT,
+    updatedAt: ACK_AT,
+    authorLogin: 'idd-bot',
+    lastEditedAt: null,
+    ...rest,
+  };
+}
+
+test('a trusted, unedited skip comment naming the head gives SKIPPED', () => {
+  // No review, so without the comment the wait goes on.
+  const noReviews = { reviews: { [PR]: [] } };
+  const waiting = readReport(QUIET_WINDOW, noReviews);
+  assert.equal(waiting.reviewWait?.outcome, 'WAIT');
+  const skipped = readReport(QUIET_WINDOW, {
+    ...noReviews,
+    comments: { [PR]: [skipComment()] },
+  });
+  assert.equal(skipped.reviewWait?.outcome, 'SKIPPED');
+  assert.deepEqual(validate(skipped, advisoryWaitStateSchema), []);
+});
+
+test('a skip comment for another head, by an untrusted author, or edited leaves the wait in force', () => {
+  const cases: [string, ProviderComment][] = [
+    ['another head', skipComment({ headSha: 'b'.repeat(40) })],
+    ['an untrusted author', skipComment({ authorLogin: 'stranger' })],
+    [
+      'an edited comment',
+      skipComment({ lastEditedAt: '2026-12-23T00:04:00Z' }),
+    ],
+  ];
+  for (const [name, comment] of cases) {
+    const report = readReport(QUIET_WINDOW, {
+      reviews: { [PR]: [] },
+      comments: { [PR]: [comment] },
+    });
+    assert.equal(report.reviewWait?.outcome, 'WAIT', name);
+  }
 });

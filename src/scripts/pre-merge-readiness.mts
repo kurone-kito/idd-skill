@@ -19,6 +19,7 @@ import {
   advisoryWaitSectionIsValid,
   DEFAULT_ADVISORY_CONVERGENCE_CHECK_SELECTOR,
   DEFAULT_ADVISORY_PRIMARY_BOT_LOGIN,
+  isQuietWindowPolicy,
   resolveAdvisoryConvergenceDeadlineMinutes,
   resolveAdvisoryPrimaryBotLogin,
   resolveAdvisoryRecoveryCycleCap,
@@ -34,6 +35,7 @@ import {
   evaluateStaleRequestRecoveryAction,
   lowRiskTierHeadFlag,
   readChangedFilesRecordForPr,
+  readReviewQuietWindow,
 } from './advisory-wait-state.mts';
 import { auditAuthoredIssue } from './audit-authored-issue.mts';
 import { resolveAuthoringGuardPolicy } from './authoring-label-guard.mts';
@@ -106,6 +108,7 @@ import {
   deriveIddAgentLogins,
   extractSameRepoClosingIssueNumbers,
   findLastCopilotReviewCommit,
+  findTrustedReviewWaitSkipHeadSha,
   hasAnyPrimaryBotReview,
   isCopilotPending,
   isDefaultCopilotPrimary,
@@ -2849,6 +2852,27 @@ export function collectPreMergeReadiness(
           })
       : undefined;
 
+  // Roadmap #5654: under the `quiet-window` review policy the report carries
+  // one review-wait outcome in place of the four advisory-bot gates, and any
+  // other policy makes no extra provider call. The skip marker is a trusted,
+  // never-edited `review-wait-skip:` comment that names this exact head.
+  const trustedMarkerLoginSet = new Set(trustedMarkerLogins);
+  const reviewWait = isQuietWindowPolicy(iddConfig)
+    ? readReviewQuietWindow(port, {
+        owner,
+        repo,
+        prNumber: args.prNumber,
+        headSha: prHeadSha,
+        config: iddConfig,
+        trustedMarkerLogins,
+        skipHeadSha: findTrustedReviewWaitSkipHeadSha(normalizedComments, {
+          headSha: prHeadSha,
+          isTrustedAuthor: (login: string) => trustedMarkerLoginSet.has(login),
+        }),
+        now,
+      })
+    : undefined;
+
   const summary = buildPreMergeReadinessSummary(
     {
       prHeadSha,
@@ -2917,6 +2941,7 @@ export function collectPreMergeReadiness(
       primaryBotLogin,
       developmentBranchTarget,
       closingSet: closingSetEvidence,
+      reviewWait,
       deferFollowUps,
       evaluateStaleRequestRecovery,
       // kurone-kito/idd-skill#5527: the settled low-risk tier flag computed above.
