@@ -405,6 +405,15 @@ test('repository leaves win over the user-global base, and a repository-owned fi
   });
 });
 
+test('reviewWait is repository-owned: a user-global value never reaches the config (#5682)', () => {
+  withSandboxCwd((sandbox) => {
+    writeConfig(sandbox, '{"reviewPolicy":"quiet-window"}');
+    withUserGlobal('{"reviewWait":{"quietWindow":"PT0M"}}', undefined, () => {
+      assert.deepEqual(loadIddConfig(), { reviewPolicy: 'quiet-window' });
+    });
+  });
+});
+
 test('standingApprovals is repository-owned: a user-global value never reaches the config (#4886)', () => {
   withSandboxCwd(() =>
     withUserGlobal(
