@@ -232,9 +232,11 @@ Offer it once per head, at the first `WAIT` read at which CI is green,
 unresolved, and every review so far is triaged. Record that full head SHA and
 send one chat message:
 
-> CI is green on `{short-sha}`, the local HEAD equals the PR HEAD, and every
-> review so far is triaged. The review wait ends at {quietUntil}. Reply
-> `skip wait` to skip it for this head after your own check.
+> Reply `skip wait` to end the review wait for `{short-sha}` now; otherwise it
+> ends at {quietUntil} and no reply is needed. The review wait is the pause
+> that gives reviewers time to post. Skipping saves that time but may leave a
+> late review on this head unseen. CI is green on `{short-sha}`, the local
+> HEAD equals the PR HEAD, and every review so far is triaged.
 
 Write `unknown` for {quietUntil} when it is `null`. Then keep waiting as above.
 The offer changes nothing by itself. If the operator's reply `skip wait` arrives
