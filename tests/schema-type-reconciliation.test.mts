@@ -279,7 +279,8 @@ interface PolicyConfigFile {
     | 'copilot-advisory'
     | 'human-required'
     | 'no-advisory'
-    | 'external-bot';
+    | 'external-bot'
+    | 'quiet-window';
   threadResolutionPolicy:
     | 'fast-agent-resolve'
     | 'hybrid-reviewer-ack'
@@ -346,6 +347,11 @@ interface PolicyConfigFile {
     settledWindow?: string;
     pollInterval?: string;
     capExhaustedRoute?: 'phase-specific' | 'hold';
+  };
+  reviewWait?: {
+    quietWindow?: string;
+    requestReviewers?: readonly string[];
+    expectedReviewers?: readonly string[];
   };
   advisoryConvergence?: {
     copilotReviewPollInterval?: string;
@@ -845,6 +851,7 @@ export const policyConfigKeys = [
   'markerTrustAllowCollaboratorMarkers',
   'allowCollaboratorMarkers',
   'advisoryWait',
+  'reviewWait',
   'advisoryConvergence',
   'ciWait',
   'ciGate',

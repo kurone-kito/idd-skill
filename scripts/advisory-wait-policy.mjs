@@ -57,6 +57,9 @@ export const DEFAULT_ADVISORY_TERMINAL_WINDOW_MINUTES = 720;
 // `advisoryWait.secondaryQuietWindow` sees unchanged pre-merge-readiness
 // behavior. See `buildSecondaryQuietWindowStatus` below.
 export const DEFAULT_ADVISORY_SECONDARY_QUIET_WINDOW_MINUTES = 0;
+// #5657 (roadmap #5654): the default `reviewWait.quietWindow`, in minutes,
+// for the bot-independent `quiet-window` review policy.
+export const DEFAULT_REVIEW_WAIT_QUIET_WINDOW_MINUTES = 30;
 // #1570: the `idd-advisory-convergence` required-check selector name, shared
 // between advisory-convergence.mts (the CI-gate consumer, which re-exports
 // this under its own established `ADVISORY_CONVERGENCE_CHECK_SELECTOR` name
@@ -137,6 +140,64 @@ export function resolveAdvisoryWaitPolicy(config = {}) {
     capExhaustedRoute: normalizeConfiguredCapExhaustedRoute(
       advisoryWait.capExhaustedRoute,
     ),
+  };
+}
+/**
+ * Parses a `reviewWait.quietWindow` value into whole minutes. Unlike
+ * `parseConfiguredDurationToMs`, it accepts zero (`PT0M` means no wait), and
+ * it returns `null` for anything the schema pattern would not accept, and for
+ * a value whose milliseconds would not be a safe integer (the pattern allows
+ * any digit count, and `Infinity` or an out-of-range date would break a wait
+ * loop).
+ */
+function parseQuietWindowMinutes(value) {
+  if (typeof value !== 'string') return null;
+  const m = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?)?$/.exec(value);
+  if (!m || (m[1] === undefined && m[2] === undefined && m[3] === undefined))
+    return null;
+  if (value.includes('T') && m[2] === undefined && m[3] === undefined)
+    return null;
+  const minutes =
+    (Number(m[1] ?? 0) * 24 + Number(m[2] ?? 0)) * 60 + Number(m[3] ?? 0);
+  return Number.isSafeInteger(minutes * 60_000) ? minutes : null;
+}
+/**
+ * True only when `config` is an object whose `reviewPolicy` is
+ * `quiet-window`, the one value that reads the `reviewWait` settings.
+ * `loadIddConfig()` can return `null`, so `null` gives `false`.
+ */
+// audit:ignore-dead-export: consumed by #5663 (advisory-wait-state)
+export function isQuietWindowPolicy(config) {
+  return (
+    typeof config === 'object' &&
+    config !== null &&
+    config.reviewPolicy === 'quiet-window'
+  );
+}
+/**
+ * Resolves the `reviewWait` settings with their defaults. An invalid
+ * `reviewWait` section (per the policy schema) falls back to all defaults,
+ * like the `advisoryWait` helpers; a valid one fills in each absent key.
+ */
+// audit:ignore-dead-export: consumed by #5663 (advisory-wait-state)
+export function resolveReviewWaitPolicy(config = {}) {
+  const defaults = {
+    quietWindowMinutes: DEFAULT_REVIEW_WAIT_QUIET_WINDOW_MINUTES,
+    requestReviewers: [],
+    expectedReviewers: [],
+  };
+  if (validateConfigSection(config, POLICY_SCHEMA, 'reviewWait').length > 0) {
+    return defaults;
+  }
+  const rw = config?.reviewWait ?? {};
+  const logins = (value) =>
+    Array.isArray(value) ? value.filter((v) => typeof v === 'string') : [];
+  return {
+    quietWindowMinutes:
+      parseQuietWindowMinutes(rw.quietWindow) ??
+      DEFAULT_REVIEW_WAIT_QUIET_WINDOW_MINUTES,
+    requestReviewers: logins(rw.requestReviewers),
+    expectedReviewers: logins(rw.expectedReviewers),
   };
 }
 function normalizeConfiguredPrimaryBotLogin(value) {

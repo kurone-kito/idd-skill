@@ -11,6 +11,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { reviewPolicyNotApplicableReason } from '../src/scripts/advisory-convergence.mts';
+import {
+  DEFAULT_REVIEW_WAIT_QUIET_WINDOW_MINUTES,
+  isQuietWindowPolicy,
+  resolveReviewWaitPolicy,
+} from '../src/scripts/advisory-wait-policy.mts';
 import { buildHelperRuntimeManifest } from '../src/scripts/helper-runtime-manifest.mts';
 import { createPhaseIdResolver } from '../src/scripts/phase-id-resolver.mts';
 import {
@@ -23,6 +29,7 @@ import {
   loadJson,
   loadJsonDocument,
   validate,
+  validateConfigSection,
   validateFixture,
   validatePhaseGraph,
 } from '../src/scripts/validate-schemas.mts';
@@ -5136,4 +5143,244 @@ test('policy schema rejects requireChecklistPass false in the release class (#48
       0,
     'the schema must reject requireChecklistPass false',
   );
+});
+
+// --- #5657 (roadmap #5654): reviewPolicy quiet-window and the reviewWait keys ---
+
+const REVIEW_WAIT_DEFAULTS = {
+  quietWindowMinutes: 30,
+  requestReviewers: [],
+  expectedReviewers: [],
+};
+
+function reviewWaitConfig(
+  reviewWait: unknown,
+  reviewPolicy = 'quiet-window',
+): JsonRecord {
+  const config = JSON.parse(
+    JSON.stringify(loadJson('fixtures/schemas/policy.valid.json')),
+  ) as JsonRecord;
+  config.reviewPolicy = reviewPolicy;
+  config.reviewWait = reviewWait;
+  return config;
+}
+
+test('policy schema takes reviewPolicy quiet-window and a reviewWait object (#5657)', () => {
+  const schema = loadJson('schemas/policy.schema.json') as {
+    properties: Record<string, unknown>;
+  };
+  assert.ok(schema.properties.reviewWait, 'the schema must define reviewWait');
+  const config = reviewWaitConfig({
+    quietWindow: 'PT0M',
+    requestReviewers: ['copilot'],
+    expectedReviewers: ['coderabbitai[bot]'],
+  });
+  assert.deepEqual(validateConfigSection(config, schema, 'reviewWait'), []);
+  assert.deepEqual(validate(config, schema), []);
+  assert.ok(
+    validate(reviewWaitConfig({}, 'quiet-window-typo'), schema).length > 0,
+    'an unknown reviewPolicy value must still be rejected',
+  );
+});
+
+test('policy schema reports reviewWait errors under their own paths (#5657)', () => {
+  const schema = loadJson('schemas/policy.schema.json');
+  const section = (reviewWait: unknown): string[] =>
+    validateConfigSection(reviewWaitConfig(reviewWait), schema, 'reviewWait');
+  const expectPath = (
+    reviewWait: unknown,
+    start: string,
+    includes?: string,
+  ): void => {
+    const errors = section(reviewWait);
+    assert.ok(
+      errors.some(
+        (e) => e.startsWith(start) && (includes ? e.includes(includes) : true),
+      ),
+      `expected an error starting with ${start}${includes ? ` and containing ${includes}` : ''}, got ${JSON.stringify(errors)}`,
+    );
+  };
+  expectPath({ quietWindow: '30m' }, '$.reviewWait.quietWindow');
+  expectPath({ other: 1 }, '$.reviewWait:', 'additional property "other"');
+  expectPath(
+    { requestReviewers: ['my-org/reviewers'] },
+    '$.reviewWait.requestReviewers[0]',
+  );
+  expectPath({ expectedReviewers: [''] }, '$.reviewWait.expectedReviewers[0]');
+});
+
+test('reviewWait.quietWindow: the schema pattern and the resolver parser agree on every shape (#5657)', () => {
+  const schema = loadJson('schemas/policy.schema.json');
+  // [value, minutes the resolver must report; null means the schema rejects it]
+  const shapes: Array<[string, number | null]> = [
+    ['PT0M', 0],
+    ['PT30M', 30],
+    ['PT90M', 90],
+    ['PT1H', 60],
+    ['PT1H30M', 90],
+    ['P1D', 1440],
+    ['P0D', 0],
+    ['P1DT2H30M', 1590],
+    ['P', null],
+    ['PT', null],
+    ['P1DT', null],
+    ['PT0S', null],
+    ['30m', null],
+    ['pt30m', null],
+    ['PT1.5M', null],
+    [' PT30M', null],
+    ['PT30M ', null],
+  ];
+  for (const [value, minutes] of shapes) {
+    const config = reviewWaitConfig({ quietWindow: value });
+    const errors = validateConfigSection(config, schema, 'reviewWait');
+    if (minutes === null) {
+      assert.ok(
+        errors.length > 0,
+        `the schema must reject ${JSON.stringify(value)}`,
+      );
+      assert.deepEqual(
+        resolveReviewWaitPolicy(config),
+        REVIEW_WAIT_DEFAULTS,
+        `an invalid ${JSON.stringify(value)} falls back to all defaults`,
+      );
+    } else {
+      assert.deepEqual(errors, [], `the schema must accept ${value}`);
+      assert.equal(
+        resolveReviewWaitPolicy(config).quietWindowMinutes,
+        minutes,
+        `${value} resolves to ${minutes} minutes`,
+      );
+    }
+  }
+});
+
+test('reviewWait.quietWindow: a digit string too large for a safe integer falls back to the default (#5657)', () => {
+  const schema = loadJson('schemas/policy.schema.json');
+  for (const value of [
+    `PT${'9'.repeat(400)}M`,
+    `PT${'9'.repeat(20)}M`,
+    'P999999999999D',
+  ]) {
+    const config = reviewWaitConfig({ quietWindow: value });
+    // The schema pattern accepts any digit count; the resolver must not turn it
+    // into Infinity or an unsafe integer.
+    assert.deepEqual(validateConfigSection(config, schema, 'reviewWait'), []);
+    assert.deepEqual(resolveReviewWaitPolicy(config), REVIEW_WAIT_DEFAULTS);
+  }
+});
+
+test('resolveReviewWaitPolicy fills defaults, keeps zero, and falls back on an invalid section (#5657)', () => {
+  assert.equal(DEFAULT_REVIEW_WAIT_QUIET_WINDOW_MINUTES, 30);
+  assert.equal(
+    resolveReviewWaitPolicy({ reviewWait: { quietWindow: 'PT0M' } })
+      .quietWindowMinutes,
+    0,
+  );
+  assert.equal(resolveReviewWaitPolicy({}).quietWindowMinutes, 30);
+  assert.deepEqual(resolveReviewWaitPolicy({}), REVIEW_WAIT_DEFAULTS);
+  assert.deepEqual(resolveReviewWaitPolicy(), REVIEW_WAIT_DEFAULTS);
+  assert.deepEqual(resolveReviewWaitPolicy(null), REVIEW_WAIT_DEFAULTS);
+  assert.deepEqual(
+    resolveReviewWaitPolicy({ reviewWait: { quietWindow: '30m' } }),
+    REVIEW_WAIT_DEFAULTS,
+  );
+  assert.deepEqual(
+    resolveReviewWaitPolicy({
+      reviewWait: {
+        quietWindow: 'PT5M',
+        requestReviewers: ['copilot'],
+        expectedReviewers: ['coderabbitai[bot]'],
+      },
+    }),
+    {
+      quietWindowMinutes: 5,
+      requestReviewers: ['copilot'],
+      expectedReviewers: ['coderabbitai[bot]'],
+    },
+  );
+  // A reviewWait that is not an object is a schema error, so it falls back too.
+  for (const reviewWait of [null, [], 'x', 5]) {
+    assert.deepEqual(
+      resolveReviewWaitPolicy({ reviewWait }),
+      REVIEW_WAIT_DEFAULTS,
+      `a ${JSON.stringify(reviewWait)} reviewWait falls back to all defaults`,
+    );
+  }
+  // A key that is left out keeps its own default.
+  assert.deepEqual(
+    resolveReviewWaitPolicy({ reviewWait: { requestReviewers: ['a'] } }),
+    { quietWindowMinutes: 30, requestReviewers: ['a'], expectedReviewers: [] },
+  );
+  assert.deepEqual(
+    resolveReviewWaitPolicy({ reviewWait: { quietWindow: 'P1DT2H30M' } }),
+    { ...REVIEW_WAIT_DEFAULTS, quietWindowMinutes: 1590 },
+  );
+  // Each call returns fresh arrays, so a caller cannot change the defaults.
+  const first = resolveReviewWaitPolicy({});
+  first.requestReviewers.push('mutated');
+  assert.deepEqual(resolveReviewWaitPolicy({}).requestReviewers, []);
+});
+
+test('resolveReviewWaitPolicy ignores an invalid reviewWait section as a whole: an invalid key beside a valid quietWindow (#5657)', () => {
+  assert.deepEqual(
+    resolveReviewWaitPolicy({
+      reviewWait: { quietWindow: 'PT10M', other: 1 },
+    }),
+    REVIEW_WAIT_DEFAULTS,
+    'an invalid section is not partly applied: the valid quietWindow is ignored',
+  );
+});
+
+test('resolveReviewWaitPolicy ignores an invalid reviewWait section as a whole: a team entry beside a valid quietWindow (#5657)', () => {
+  assert.deepEqual(
+    resolveReviewWaitPolicy({
+      reviewWait: { quietWindow: 'PT10M', requestReviewers: ['my-org/x'] },
+    }),
+    REVIEW_WAIT_DEFAULTS,
+    'an invalid section is not partly applied: the valid quietWindow is ignored',
+  );
+  assert.deepEqual(
+    resolveReviewWaitPolicy({
+      reviewWait: { requestReviewers: ['my-org/reviewers'] },
+    }),
+    REVIEW_WAIT_DEFAULTS,
+    'a team entry makes the whole section invalid, so all defaults apply',
+  );
+});
+
+test('the reviewPolicy description names exactly the values that make advisory-convergence not applicable (#5657)', () => {
+  const schema = loadJson('schemas/policy.schema.json') as {
+    properties: { reviewPolicy: { enum: string[]; description: string } };
+  };
+  const { enum: values, description } = schema.properties.reviewPolicy;
+  const marker = '`advisory-convergence` also reads this field:';
+  const start = description.indexOf(marker);
+  assert.ok(
+    start >= 0,
+    'the description must keep its advisory-convergence clause',
+  );
+  const end = description.indexOf('`not_applicable`', start);
+  assert.ok(end > start, 'the clause must name the not_applicable outcome');
+  const clause = description.slice(start, end);
+  for (const value of values) {
+    assert.equal(
+      clause.includes(`\`${value}\``),
+      reviewPolicyNotApplicableReason(value) !== null,
+      `the reviewPolicy description must list ${value} before not_applicable exactly when advisory-convergence maps it to not applicable`,
+    );
+  }
+});
+
+test('isQuietWindowPolicy is true only for reviewPolicy quiet-window (#5657)', () => {
+  assert.equal(isQuietWindowPolicy({ reviewPolicy: 'quiet-window' }), true);
+  assert.equal(
+    isQuietWindowPolicy({ reviewPolicy: 'copilot-advisory' }),
+    false,
+  );
+  assert.equal(isQuietWindowPolicy({}), false);
+  assert.equal(isQuietWindowPolicy(null), false);
+  assert.equal(isQuietWindowPolicy(undefined), false);
+  assert.equal(isQuietWindowPolicy('quiet-window'), false);
+  assert.equal(isQuietWindowPolicy(['quiet-window']), false);
 });

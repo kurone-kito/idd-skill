@@ -22,6 +22,7 @@ import {
   resolveAdvisoryRecoveryCycleCap,
   resolveAdvisorySameHeadRerollCap,
   resolveAdvisoryTerminalWindowMinutes,
+  resolveReviewWaitPolicy,
 } from '../src/scripts/advisory-wait-policy.mts';
 import {
   normalizeAutopilotSuitabilityFloor,
@@ -319,6 +320,16 @@ const OTHER_DEFAULTS: Readonly<
   'advisoryWait.terminalWindow': {
     effective: resolveAdvisoryTerminalWindowMinutes,
     shown: minutes,
+  },
+  'reviewWait.quietWindow': {
+    effective: (c) => resolveReviewWaitPolicy(c).quietWindowMinutes,
+    shown: minutes,
+  },
+  'reviewWait.requestReviewers': {
+    effective: (c) => resolveReviewWaitPolicy(c).requestReviewers,
+  },
+  'reviewWait.expectedReviewers': {
+    effective: (c) => resolveReviewWaitPolicy(c).expectedReviewers,
   },
   'advisoryConvergence.copilotReviewPollMaxWait': {
     effective: () => DEFAULT_COPILOT_REVIEW_POLL_MAX_WAIT_MS,

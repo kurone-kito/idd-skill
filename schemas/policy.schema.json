@@ -112,9 +112,10 @@
         "copilot-advisory",
         "human-required",
         "no-advisory",
-        "external-bot"
+        "external-bot",
+        "quiet-window"
       ],
-      "description": "Selects the PR review-authority profile enforced by the E/F-phase instructions. Required; the distributed default is the Copilot-advisory profile, where CI, branch protection, and claim checks still gate the merge. `advisory-convergence` also reads this field: `human-required` and `no-advisory` make the check `not_applicable` (ready without Copilot clauses); `copilot-advisory`, `external-bot`, absent, or an invalid value keep today's Copilot/`primaryBotLogin` applicability. Do not register `idd-advisory-convergence` as a required check unless this policy actually wants an advisory-bot gate."
+      "description": "Selects the PR review-authority profile enforced by the E/F-phase instructions. Required; the distributed default is the Copilot-advisory profile, where CI, branch protection, and claim checks still gate the merge. `advisory-convergence` also reads this field: `human-required`, `no-advisory`, and `quiet-window` make the check `not_applicable` (ready without Copilot clauses); `copilot-advisory`, `external-bot`, absent, or an invalid value keep today's Copilot/`primaryBotLogin` applicability. Do not register `idd-advisory-convergence` as a required check unless this policy actually wants an advisory-bot gate. `quiet-window` makes the review wait follow the reviewWait settings and is the only value that reads them."
     },
     "threadResolutionPolicy": {
       "type": "string",
@@ -469,6 +470,36 @@
         }
       },
       "description": "Container for Copilot/primary-bot advisory review timing, caps, and bot identity. Optional; omitting any nested key keeps that key's own distributed default."
+    },
+    "reviewWait": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "quietWindow": {
+          "type": "string",
+          "pattern": "^P(?=(?:\\d+D|T\\d+[HM]))(?:\\d+D)?(?:T(?=\\d+[HM])(?:\\d+H)?(?:\\d+M)?)?$",
+          "description": "Whole-minute ISO 8601 duration with no new review activity after which the review wait ends. PT0M means no wait. Optional; defaults to PT30M."
+        },
+        "requestReviewers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^/\\s]+$"
+          },
+          "description": "User or bot logins whose review is requested through GitHub after the pull request opens and after each push. Team entries are not supported. Optional; defaults to an empty list."
+        },
+        "expectedReviewers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^/\\s]+$"
+          },
+          "description": "Logins that review without being requested, such as review apps; the early exit waits for each of them to review the current head. Optional; defaults to an empty list."
+        }
+      },
+      "description": "Review-wait settings, read only when reviewPolicy is quiet-window. The wait ends when no review activity has appeared for quietWindow, when every known reviewer has reviewed the current head, or when the operator skips it for that head."
     },
     "advisoryConvergence": {
       "type": "object",
