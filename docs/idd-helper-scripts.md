@@ -4740,7 +4740,9 @@ Rules:
   `defer` still needs `--override` under `enforce`.
 - **Review-count cap.** Under `severity-tiered` without `--lite`, the
   helper reads `critiqueLoop.deferAllAfterRounds` and compares it with the
-  Copilot review count it already reads for the relax step. At or above the
+  Copilot review count it already reads for the relax step. Under
+  `reviewPolicy: quiet-window`, it counts counted reviews from any login.
+  At or above the
   cap it returns `verdict defer` with no `blocked` part for each scored
   finding that no block reason holds, except the safety class, which
   keeps with `blocked safety-class`.

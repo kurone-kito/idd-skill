@@ -22,6 +22,7 @@
 // and the item's title, it posts one stamped top-level PR comment under the
 // same claim checks and dry-run default, and resolves nothing.
 import { writeSync } from 'node:fs';
+import { isQuietWindowPolicy } from './advisory-wait-policy.mjs';
 import { parseCliArgs } from './cli-args.mjs';
 import {
   isAuthorizedForcedHandoffActor,
@@ -42,6 +43,7 @@ import {
 import { loadIddConfig } from './idd-config.mjs';
 import {
   appendReviewReplyStamp,
+  normalizeMarkerPrefix,
   renderReviewReplyStamp,
 } from './marker-helpers.mjs';
 import {
@@ -56,6 +58,7 @@ import {
   DISPOSITION_ACCEPTED_PREFIX_RE,
   hasPendingDecisionMarker,
   isCopilotReviewerLogin,
+  isCountedReview,
   isDispositionComment,
   isRejectionConfirmedDisposition,
   normalizeTrustedMarkerLogins,
@@ -501,7 +504,10 @@ export function buildTriageReplyBody(input) {
       verdict: null,
     };
   }
-  const { record, verdict } = scoreTriageRecord(input);
+  const { record, verdict } = scoreTriageRecord({
+    ...input,
+    markerPrefix: normalizeMarkerPrefix(input.markerPrefix),
+  });
   if (flags.override !== null) {
     checkOverrideReason(flags.override);
     if (verdict === null) {
@@ -538,15 +544,25 @@ function scoreTriageRecord(input) {
   let capReached = false;
   if (input.deferByUrgency === 'severity-tiered' && !flags.lite) {
     const reviews = readTriageInput(() => input.port.listReviews(input.pr));
-    const copilotReviews = reviews.filter((review) =>
-      isCopilotReviewerLogin(reviewAuthorLogin(review)),
-    ).length;
+    // Under `quiet-window` Copilot may never review, so the count covers every
+    // counted review from any login (#5667). Otherwise it stays Copilot-only.
+    const reviewCount = input.countAllReviews
+      ? reviews.filter((review) => {
+          const row = review;
+          return isCountedReview(
+            { state: String(row?.state ?? ''), body: String(row?.body ?? '') },
+            input.markerPrefix,
+          );
+        }).length
+      : reviews.filter((review) =>
+          isCopilotReviewerLogin(reviewAuthorLogin(review)),
+        ).length;
     const cap = input.deferAllAfterRounds;
     capReached =
       cap !== undefined &&
       Number.isInteger(cap) &&
       cap >= 1 &&
-      copilotReviews >= cap;
+      reviewCount >= cap;
     let converged = false;
     let head = '';
     if (flags.advisoryConverged !== '') {
@@ -561,7 +577,7 @@ function scoreTriageRecord(input) {
       converged = true;
     }
     const relax = relaxStepForReviewCount(
-      copilotReviews,
+      reviewCount,
       input.deferRelaxAtRounds,
       converged,
     );
@@ -1220,6 +1236,8 @@ function runComputeOnlyTriage(args, pr) {
       deferByUrgency: triagePolicy.deferByUrgency,
       deferRelaxAtRounds: triagePolicy.deferRelaxAtRounds,
       deferAllAfterRounds: triagePolicy.deferAllAfterRounds,
+      countAllReviews: isQuietWindowPolicy(iddConfig),
+      markerPrefix: normalizeMarkerPrefix(iddConfig?.markerPrefix),
       flags,
     });
     triage = formatTriageLine(record);
@@ -1465,6 +1483,7 @@ function main() {
       deferByUrgency: triagePolicy.deferByUrgency,
       deferRelaxAtRounds: triagePolicy.deferRelaxAtRounds,
       deferAllAfterRounds: triagePolicy.deferAllAfterRounds,
+      countAllReviews: isQuietWindowPolicy(iddConfig),
       flags: triageFlags,
     });
   } catch (error) {
@@ -1522,6 +1541,7 @@ function main() {
       deferByUrgency: triagePolicy.deferByUrgency,
       deferRelaxAtRounds: triagePolicy.deferRelaxAtRounds,
       deferAllAfterRounds: triagePolicy.deferAllAfterRounds,
+      countAllReviews: isQuietWindowPolicy(iddConfig),
       flags: triageFlags,
     });
     if (fresh.verdict !== null) {
