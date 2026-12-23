@@ -23,6 +23,7 @@ that need customization when a repository does not use the default.
 | `human-required`   | A maintainer, CODEOWNER, or required reviewer must approve every PR.                          | Human review is the authoritative review signal.                                                                                                                                                                                                                                                        | CI, branch protection, required reviewer approval, and unresolved conversations.                      |
 | `no-advisory`      | The repository intentionally relies on CI and branch protection without an advisory reviewer. | No bot advisory reviewer is requested by IDD.                                                                                                                                                                                                                                                           | CI, branch protection, human review only when configured outside IDD, and unresolved conversations.   |
 | `external-bot`     | The repository wants a non-Copilot advisory bot.                                              | A named review bot provides advisory feedback with a stable completion signal.                                                                                                                                                                                                                          | CI, human/required reviewer states, unresolved conversations, and the external bot's advisory signal. |
+| `quiet-window`     | The repository wants reviews from any bot or person without depending on one bot.             | Configured reviewers are requested; every review that arrives is triaged.                                                                                                                                                                                                                               | CI, human/required reviewer states, unresolved conversations, and the quiet-window review wait.       |
 
 ## Default Profile
 
@@ -147,6 +148,112 @@ identity, for example when `advisoryBotLogins` lists only the primary and
 the window, and it runs its full length from the last substantive review
 activity (with no such activity to anchor on, it reports elapsed). See
 [IDD policy constants](policy-constants.md) for the exact fold rule.
+
+## Quiet-Window Profile
+
+Select it with `"reviewPolicy": "quiet-window"` and tune it with the
+`reviewWait` keys (see [Review wait defaults](policy-constants.md#review-wait-defaults)).
+It does not depend on any one review bot. It replaces the advisory-bot wait
+at every caller: D4, E1's CI precondition, E12, E14, the zero-accepted
+re-review gate, F2, and F3. Under it, skip the AW1-AW6 gate decisions, the
+secondary-bot supplement, the E12 first-push hold, and the terminal Copilot
+routing in `idd-advisory-wait.instructions.md`. The `advisory-wait-state`
+helper still runs, but only its `reviewWait` object counts: ignore its
+top-level `outcome`, `f3Outcome`, and recovery fields, and do not pass
+`--wait`, which stops on the top-level `outcome`.
+
+A **counted review** is a submitted review (not `PENDING`) from any login,
+in state `APPROVED` or `CHANGES_REQUESTED` or with a non-blank body, that
+carries no review-reply stamp and no hidden IDD marker. Review rounds count
+counted reviews, not Copilot reviews.
+
+### Requesting reviews
+
+After the pull request opens (D4; Lite: its first E14) and after each push
+(E14), run the `advisory-wait-state` command from [Outcome](#outcome) and
+read `reviewWait`. Request a review from each `reviewWait.requestReviewers`
+login that is not in `reviewWait.reviewersOnHead` and has no pending
+request (`gh pr view {pr-number} --json reviewRequests`). Compare logins
+case-insensitively and without a trailing `[bot]`; every Copilot login
+counts as `copilot`. Run the claim revalidation gate immediately before
+each request:
+
+```sh
+gh pr edit {pr-number} --add-reviewer {login}
+```
+
+For any Copilot login, pass `@copilot`. If `gh` refuses a login, use the
+REST endpoint with the account login (`copilot-pull-request-reviewer[bot]`
+for Copilot):
+
+```sh
+gh api repos/{owner}/{repo}/pulls/{pr-number}/requested_reviewers -X POST -f "reviewers[]={bot-login}"
+```
+
+A failed request does not block: the quiet window still ends the wait. Note
+it in the session report, not in a pull request comment, because a plain
+comment counts as review activity and restarts the quiet window. With an
+empty list, request nothing. Team requests are not supported.
+
+### Outcome
+
+Run the profile-selected `advisory-wait-state` command with `--pr`,
+`--claim-id`, `--agent-id`, and `--trusted-marker-logins`, and read its
+`reviewWait` object. F2 sees the same outcome as the `review-quiet-window`
+blocker of `pre-merge-readiness`. If the output has no `reviewWait` object,
+stop and ask the operator (a delegated worker reports `held`): the policy is
+not `quiet-window`, or the installed helper predates it.
+
+| `reviewWait.outcome` | Meaning                                                                                                                                            | Action                   |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
+| `SKIPPED`            | The operator skipped the wait for this head.                                                                                                       | Satisfied.               |
+| `EARLY_EXIT`         | A counted review is on this head, `missingReviewers` is empty, `pendingRequestCount` is 0 (a `null` count blocks it), and no thread is unresolved. | Satisfied.               |
+| `QUIET_ELAPSED`      | `reviewWait.quietWindowMinutes` minutes have passed since `reviewWait.anchorAt`, the later of the head time and the newest review activity.        | Satisfied.               |
+| `WAIT`               | None of the above.                                                                                                                                 | Wait, then run it again. |
+
+While the outcome is `WAIT`, wait until `reviewWait.quietUntil` or for 10
+minutes, whichever is sooner, then run the helper again; follow the
+wake-up discipline in `idd-ci.instructions.md` (Lite:
+`lite/idd-ci-lite.instructions.md`). A `null` `quietUntil` means the head time
+is unknown: wait 10 minutes, and after three such reads in a row for one
+head, stop and ask the operator (a delegated worker reports `held`). A
+review that arrives meanwhile goes through E1 before F2 can pass, like any
+other review. Lite sessions run this loop in E14; Lite E1 routes a `WAIT`
+outcome there.
+
+### Skip offer
+
+Offer the skip only in a session that can wait for and receive a same-run
+operator reply (not **unattended** in the Discover sense). Never offer it
+from a delegated worker, an orchestrator child, or a Lite session.
+
+Offer it once per head, at the first `WAIT` read at which CI is green,
+`git rev-parse HEAD` equals the pull request head, no review thread is
+unresolved, and every review so far is triaged. Record that full head SHA and
+send one chat message:
+
+> CI is green on `{short-sha}`, the local HEAD equals the PR HEAD, and every
+> review so far is triaged. The review wait ends at {quietUntil}. Reply
+> `skip wait` to skip it for this head after your own check.
+
+Write `unknown` for {quietUntil} when it is `null`. Then keep waiting as above.
+The offer changes nothing by itself. If the operator's reply `skip wait` arrives
+in this session while the pull request head still equals the recorded SHA, run
+the claim revalidation gate, then run the profile-selected `post-idd-marker`
+command with `--type review-wait-skip --target pr {pr-number} --agent-id
+{agent-id} --head-sha {recorded-sha} --timestamp {now} --apply`. With the
+vendored-node helper profile that is the command below; other profiles resolve
+the command as `docs/idd-helper-scripts.md` describes.
+
+```sh
+node scripts/post-idd-marker.mjs --type review-wait-skip --target pr {pr-number} --agent-id {agent-id} --head-sha {recorded-sha} --timestamp "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --apply
+```
+
+Pass the recorded SHA, never the pull request's current head: the marker must
+name the head the operator was shown. Then run the helper again; the outcome
+is `SKIPPED` for that head only. If the head has moved, post nothing; the new
+head gets its own offer. With one write account, the marker records the opt-in
+but does not prove who gave it.
 
 ## PR Review Profile Edit Surfaces
 
