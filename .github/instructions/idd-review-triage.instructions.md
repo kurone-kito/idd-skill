@@ -165,6 +165,10 @@ recurrence defers), or a CODEOWNER/required-reviewer item (E6 AMD).
 Reply
 `**Rejected** — deferred to follow-up issue #<n> ({clause}): {reason}`.
 
+Under `reviewPolicy: quiet-window`, the review counts below use
+[counted reviews](../../docs/idd-review-policy-profiles.md#quiet-window-profile)
+from any login.
+
 - **Round-count** (`deferAfterRounds`, default `12`, Low-only). Once
   the PR's total, paginated
   `copilot-pull-request-reviewer[bot]` review count (PR-wide, not
@@ -641,6 +645,11 @@ rules for later activity, including its own-agent procedural-comment and ack-onl
 carve-outs. A stale `idd-advisory-convergence` rollup: see [rerun mechanics](idd-ci.instructions.md#rerun-mechanics).
 
 ## Zero-Accepted-PATH-A advisory re-review gate
+
+Under `reviewPolicy: quiet-window`, skip condition (b); when (a) holds,
+request reviews per
+[requesting reviews](../../docs/idd-review-policy-profiles.md#requesting-reviews)
+and resume the `proceed-to-f1` route without waiting.
 
 Applies only from the branch-sync check's `proceed-to-f1` route, and fires
 under either of two conditions:
