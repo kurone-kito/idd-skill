@@ -84,6 +84,11 @@ readable findings list as a **hold**, not a clean "zero issues,
 proceed to E11" round: apply the shared Hold / suspend rules
 (`idd-overview-appendix.instructions.md`) instead of advancing.
 
+Ask the pass for evidence with each finding; an empty list is a correct
+result. Reject a finding that names no evidence (as C3 in
+`idd-work.instructions.md` defines it) unless a quick check reproduces
+it; a rejected finding is not an unresolved finding.
+
 If the critique pass finds additional issues, first check the per-issue cap
 below. If the cap applies, take its close-out route instead of fixing.
 Otherwise fix them, run **fix-validate**, commit atomically, and run E10 again
