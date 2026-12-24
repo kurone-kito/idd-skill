@@ -468,6 +468,7 @@ A critique pass asks whether the implementation is correct, whether the issue's
 requirements are satisfied, whether coverage is adequate, and whether any other
 problems exist. Every mechanism below answers those questions. They are what a
 pass asks, never a separate pass to run on top of the one that ran.
+Ask the pass for evidence with each issue; an empty list is a correct result.
 
 1. Resolve the delegate verdict with the profile-selected `critique-delegate`
    helper (`node scripts/idd-critique-delegate.mjs`, or the package-manager
@@ -542,16 +543,19 @@ pass asks, never a separate pass to run on top of the one that ran.
 1. Treat high issues as safety, correctness, requirement, or CI blockers.
 2. Treat medium issues by context.
 3. Treat low issues as minor improvements unrelated to PR intent.
+4. Reject an issue that names no evidence (a quoted `path:line`, a command
+   and its output, or a failing input) unless a quick check reproduces it.
 
 ### C4 — Accept / Reject and loop check
 
-1. Accept high issues.
+1. Accept high issues that pass C3 step 4.
 2. If accepted issues remain and the floor has not passed, continue to C5.
 3. Otherwise, if no accepted issues remain and the floor has passed, open and
    follow `idd-pr-submit-lite.instructions.md` now.
 4. Otherwise, if only low accepted issues remain after more than
-   `critiqueLoop.cPhaseLowSeveritySkipAfter` loops and the floor has passed,
-   open and follow `idd-pr-submit-lite.instructions.md` now.
+   `critiqueLoop.cPhaseLowSeveritySkipAfter` passes (counted from 1) and
+   the floor has passed, open and follow `idd-pr-submit-lite.instructions.md`
+   now.
 5. Otherwise continue to C5.
 
 Once the exit above is chosen (before C5, PR submission, or a C4 hold),
@@ -573,7 +577,9 @@ telemetry record.
 
 ### C6 — Return to C1
 
-1. Repeat the critique loop until it is clean.
+1. Return to C1 only after the first critique pass. After the second pass's
+   C5, open and follow `idd-pr-submit-lite.instructions.md` once the floor
+   has passed; never run a third pass.
 2. Treat the low-issue exit from C4 step 4 as clean once the floor has
    passed.
 3. Do not widen scope into review triage or merge phases from this file.

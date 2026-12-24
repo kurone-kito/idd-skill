@@ -134,7 +134,10 @@ self-critique and record risk.
    and ask if that helper is missing, fails, or disagrees.
    `critiqueLoop.telemetryHook` remains C1-only and is never consulted
    here. That resolve-and-run is the critique pass verifying E9
-   fixes; not a second pass. Apply these lenses only within a
+   fixes; not a second pass. Ask it for evidence with each finding; an
+   empty list is a correct result. Reject a finding without evidence
+   unless a quick check reproduces it; a rejected finding is not an
+   unresolved finding. Apply these lenses only within a
    per-agent pass, composing when both fit: **Mutation / write-side**
    (the diff implements a helper that mutates GitHub state, mutates git
    state, or performs a merge) — Fail-closed inputs; Validate/execute
