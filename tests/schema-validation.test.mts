@@ -5351,9 +5351,12 @@ test('resolveReviewWaitPolicy ignores an invalid reviewWait section as a whole: 
 
 test('the reviewPolicy description names exactly the values that make advisory-convergence not applicable (#5657)', () => {
   const schema = loadJson('schemas/policy.schema.json') as {
-    properties: { reviewPolicy: { enum: string[]; description: string } };
+    properties: {
+      reviewPolicy: { oneOf: { enum: string[] }[]; description: string };
+    };
   };
-  const { enum: values, description } = schema.properties.reviewPolicy;
+  const { oneOf, description } = schema.properties.reviewPolicy;
+  const values = oneOf.flatMap((branch) => branch.enum);
   const marker = '`advisory-convergence` also reads this field:';
   const start = description.indexOf(marker);
   assert.ok(
@@ -5368,6 +5371,52 @@ test('the reviewPolicy description names exactly the values that make advisory-c
       clause.includes(`\`${value}\``),
       reviewPolicyNotApplicableReason(value) !== null,
       `the reviewPolicy description must list ${value} before not_applicable exactly when advisory-convergence maps it to not applicable`,
+    );
+  }
+});
+
+test('policy schema accepts all five reviewPolicy values and rejects an unknown one (#5676)', () => {
+  const schema = loadJson('schemas/policy.schema.json');
+  const base = () =>
+    JSON.parse(JSON.stringify(loadJson('fixtures/schemas/policy.valid.json')));
+  for (const reviewPolicy of [
+    'quiet-window',
+    'human-required',
+    'no-advisory',
+    'copilot-advisory',
+    'external-bot',
+  ]) {
+    const instance = base();
+    instance.reviewPolicy = reviewPolicy;
+    assert.deepEqual(
+      validate(instance, schema),
+      [],
+      `expected ${reviewPolicy} to validate`,
+    );
+  }
+  const bad = base();
+  bad.reviewPolicy = 'bogus';
+  assert.ok(validate(bad, schema).some((error) => error.includes('oneOf')));
+});
+
+test('policy schema marks the three advisory-bot keys as deprecated with the pinned lead sentence (#5676)', () => {
+  const { properties } = loadJson('schemas/policy.schema.json') as {
+    properties: Record<string, { deprecated?: boolean; description?: string }>;
+  };
+  for (const key of [
+    'advisoryWait',
+    'advisoryConvergence',
+    'externalAdvisoryBot',
+  ]) {
+    assert.equal(
+      properties[key]?.deprecated,
+      true,
+      `${key} must be deprecated`,
+    );
+    assert.match(
+      properties[key]?.description ?? '',
+      /^Deprecated since \d+\.\d+\.\d+; the quiet-window review wait does not read it\. /,
+      `${key} must start with the deprecation sentence`,
     );
   }
 });

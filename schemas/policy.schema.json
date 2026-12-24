@@ -108,14 +108,24 @@
     },
     "reviewPolicy": {
       "type": "string",
-      "enum": [
-        "copilot-advisory",
-        "human-required",
-        "no-advisory",
-        "external-bot",
-        "quiet-window"
+      "oneOf": [
+        {
+          "enum": [
+            "quiet-window",
+            "human-required",
+            "no-advisory"
+          ]
+        },
+        {
+          "enum": [
+            "copilot-advisory",
+            "external-bot"
+          ],
+          "deprecated": true,
+          "description": "Deprecated since 0.21.0; use quiet-window."
+        }
       ],
-      "description": "Selects the PR review-authority profile enforced by the E/F-phase instructions. Required; the distributed default is the quiet-window profile, where CI, branch protection, and claim checks still gate the merge. `advisory-convergence` also reads this field: `human-required`, `no-advisory`, and `quiet-window` make the check `not_applicable` (ready without Copilot clauses); `copilot-advisory`, `external-bot`, absent, or an invalid value keep today's Copilot/`primaryBotLogin` applicability. Do not register `idd-advisory-convergence` as a required check unless this policy actually wants an advisory-bot gate. `quiet-window` makes the review wait follow the reviewWait settings and is the only value that reads them."
+      "description": "Selects the PR review-authority profile enforced by the E/F-phase instructions. Required; the distributed default is the quiet-window profile, where CI, branch protection, and claim checks still gate the merge. `advisory-convergence` also reads this field: `human-required`, `no-advisory`, and `quiet-window` make the check `not_applicable` (ready without Copilot clauses); `copilot-advisory`, `external-bot`, absent, or an invalid value keep today's Copilot/`primaryBotLogin` applicability. Do not register `idd-advisory-convergence` as a required check unless this policy actually wants an advisory-bot gate. `quiet-window` makes the review wait follow the reviewWait settings and is the only value that reads them. The values copilot-advisory and external-bot are deprecated."
     },
     "threadResolutionPolicy": {
       "type": "string",
@@ -272,7 +282,8 @@
     "externalAdvisoryBot": {
       "type": "string",
       "minLength": 1,
-      "description": "Free-text record naming an external advisory bot for a non-default review policy, kept for onboarding and documentation. Optional; `advisoryWait.primaryBotLogin` is the field the advisory-wait runtime actually reads."
+      "deprecated": true,
+      "description": "Deprecated since 0.21.0; the quiet-window review wait does not read it. Free-text record naming an external advisory bot for a non-default review policy, kept for onboarding and documentation. Optional; `advisoryWait.primaryBotLogin` is the field the advisory-wait runtime actually reads."
     },
     "maintainerApprovalActorPolicy": {
       "type": "string",
@@ -469,7 +480,8 @@
           "description": "Declaration-scoped `advisoryWait` timing overrides (#2554), applied only while an active outage declaration (top-level `providerOutage`) covers the idd-advisory-convergence service. Optional; omitting it keeps `terminalWindow` unconditional."
         }
       },
-      "description": "Container for Copilot/primary-bot advisory review timing, caps, and bot identity. Optional; omitting any nested key keeps that key's own distributed default."
+      "deprecated": true,
+      "description": "Deprecated since 0.21.0; the quiet-window review wait does not read it. Container for Copilot/primary-bot advisory review timing, caps, and bot identity. Optional; omitting any nested key keeps that key's own distributed default."
     },
     "reviewWait": {
       "type": "object",
@@ -516,7 +528,8 @@
           "description": "ISO 8601 duration ceiling, across all re-checks, for the same bounded poll. Optional; defaults to `PT10M` (#3944: a re-review of a new head needs 3 to 7 minutes, so the former `PT60S` ceiling was raised)."
         }
       },
-      "description": "Container for the idd-advisory-convergence required check's own short, bounded Copilot-review poll (#2333). Optional; omitting any nested key keeps that key's own distributed default."
+      "deprecated": true,
+      "description": "Deprecated since 0.21.0; the quiet-window review wait does not read it. Container for the idd-advisory-convergence required check's own short, bounded Copilot-review poll (#2333). Optional; omitting any nested key keeps that key's own distributed default."
     },
     "ciWait": {
       "type": "object",

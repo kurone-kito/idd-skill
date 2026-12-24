@@ -90,14 +90,14 @@
   // - "quiet-window" (the distributed default): any bot or person may review,
   //   and the review wait follows the reviewWait settings. The
   //   advisory-convergence check reports not applicable.
-  // - "copilot-advisory": GitHub Copilot reviews as an advisory bot, and CI,
-  //   branch protection, and claim checks still gate the merge.
+  // - "copilot-advisory" (deprecated): GitHub Copilot reviews as an advisory
+  //   bot, and CI, branch protection, and claim checks still gate the merge.
   // - "human-required": a maintainer, CODEOWNER, or required reviewer
   //   approves every pull request. The advisory-convergence check reports
   //   not applicable.
   // - "no-advisory": no advisory bot; CI and branch protection gate the
   //   merge. The advisory-convergence check reports not applicable.
-  // - "external-bot": another advisory bot, named by
+  // - "external-bot" (deprecated): another advisory bot, named by
   //   advisoryWait.primaryBotLogin, takes Copilot's place.
   "reviewPolicy": "quiet-window",
 
@@ -296,6 +296,7 @@
   // for people. No helper reads it. Default: omitted.
   // "mergeHandoffActor": "example-merge-bot",
 
+  // Deprecated since 0.21.0; the quiet-window review wait does not read it.
   // Free text that names an external advisory bot, for people. No helper
   // reads it; advisoryWait.primaryBotLogin is the key the runtime reads.
   // Default: omitted.
@@ -352,6 +353,7 @@
   //   "allowCollaboratorMarkers": false
   // },
 
+  // Deprecated since 0.21.0; the quiet-window review wait does not read it.
   // The advisory review wait for the primary bot, in D4, E14, F2, and F3. A
   // key you leave out keeps its default. Durations here are whole minutes.
   // "advisoryWait": {
@@ -447,6 +449,7 @@
   //   "expectedReviewers": []
   // },
 
+  // Deprecated since 0.21.0; the quiet-window review wait does not read it.
   // The advisory-convergence check's own short poll for a primary-bot review
   // that has not landed yet. Durations here are whole seconds or longer.
   // "advisoryConvergence": {
