@@ -3190,7 +3190,9 @@ interface UrgencyDeferInput {
    * Copilot review count is at or above `deferAllAfterRounds`. Under
    * `severity-tiered` it defers every finding that the exclusions above do
    * not block, except a safety-class one, at any relax step, and it skips the
-   * matrix. Defaults to false.
+   * matrix. Defaults to false. Under `reviewPolicy: quiet-window`, the count
+   * behind this flag covers counted reviews from any login instead
+   * (`scoreTriageRecord` decides which count).
    */
   capReached?: boolean;
 }
@@ -3295,7 +3297,9 @@ interface RelaxStepResult {
  * that parser, such as `[7, 4]`, is off, so the step stays 0. A longer
  * raw list still counts toward the cap of 2, and convergence cannot raise
  * it. With `[4, 7]`, counts 0 to 3 give 0 or 1, counts 4 to 6 give 1 or 2,
- * and counts 7 or more give 2 either way.
+ * and counts 7 or more give 2 either way. Under
+ * `reviewPolicy: quiet-window` the caller passes the number of counted
+ * reviews from any login instead (`scoreTriageRecord` decides which count).
  */
 export function relaxStepForReviewCount(
   reviewCount: number,

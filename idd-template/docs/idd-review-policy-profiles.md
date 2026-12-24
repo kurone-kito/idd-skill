@@ -750,10 +750,12 @@ profile does not apply the gradient.
 
 **Count and step.** The count is the pull request's total, paginated
 `copilot-pull-request-reviewer[bot]` review count, PR-wide and not scoped
-to one claim: the same count `critiqueLoop.deferAfterRounds` uses. A pull
-request's relax step is the number of configured thresholds that are less
-than or equal to that count. With the distributed default `[4]`, counts
-1 to 3 give step 0, and count 4 onward gives step 1.
+to one claim: the same count `critiqueLoop.deferAfterRounds` uses. Under
+`reviewPolicy: quiet-window`, the count covers counted reviews from any
+login instead. A pull request's relax step is the number of configured
+thresholds that are less than or equal to that count. With the
+distributed default `[4]`, counts 1 to 3 give step 0, and count 4 onward
+gives step 1.
 
 **Ceilings.** Each step raises the highest urgency at which an
 eligibility tier may still defer. Urgency is ordered `very-low` < `low`
@@ -848,7 +850,9 @@ an integer of at least 1. An omitted key keeps that default; JSON `null`
 explicitly disables the cap, and an invalid value means off. The cap
 compares the same PR-wide
 Copilot review count that the relax step uses, at or above the value of
-the field. It acts only under `critiqueLoop.deferByUrgency`
+the field. Under `reviewPolicy: quiet-window`, the count covers counted
+reviews from any login instead. It acts only under
+`critiqueLoop.deferByUrgency`
 `"severity-tiered"`, never with `--lite`, and it acts whether or not
 `critiqueLoop.deferRelaxAtRounds` is set. At or above the cap, each
 PATH A finding with a scored urgency and no block reason takes the
