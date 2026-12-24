@@ -101,8 +101,8 @@ CI-polling shared helper file), never this one. Read
 
 `requiredChecks.serverSideGate: false`, with any status, means no
 server-side gate exists: note that wherever the caller records the CI
-result. A declared `ciGate.substituteRequiredChecks` list is already
-applied by the helper.
+result. The helper applies a declared `ciGate.substituteRequiredChecks`
+list only after a plan limit; with every read readable it ignores it.
 
 ## Polling algorithm
 

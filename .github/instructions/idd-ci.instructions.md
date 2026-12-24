@@ -111,10 +111,12 @@ interpreting `gh pr checks` output.
    readable (a `200`, a trusted `404`, or itself a plan `403` on step 1
    or 3; a skipped step 2 counts).
    Do not record it as unreadable: with a declared list in
-   `ciGate.substituteRequiredChecks`, step 5 uses it; with none, post a
-   hold comment stating "cannot determine required checks:
-   protection/ruleset reads are plan-limited (no server-side gate)" and
-   stop. A plan `403` on step 2 stays unreadable.
+   `ciGate.substituteRequiredChecks` (read from the PR's base ref, never
+   the PR head), step 5 uses it; with none, post a hold comment stating
+   "cannot determine required checks: protection/ruleset reads are
+   plan-limited (no server-side gate)" and stop. Either way no
+   server-side gate exists: note that wherever the caller records the CI
+   result. A plan `403` on step 2 stays unreadable.
 
    If any of the three reads is **unreadable** (a confirmed `403` other
    than that plan limit, or an untrusted `404` per above), **fail
@@ -133,10 +135,11 @@ interpreting `gh pr checks` output.
    limit (with every read readable it is ignored). Keep expected check
    source metadata (GitHub App/integration) when configured.
 
-6. If neither source yields a required-check set, and step 4 found no
-   unreadable result: **not** automatically a hold — it's the same
-   `noRequiredChecksConfigured: true` state F2's CI gate already
-   interprets (`idd-pre-merge.instructions.md`). Reuse
+6. If step 5 yields no required-check set (no source named one and no
+   declared list applied), and step 4 found no unreadable result: **not**
+   automatically a hold — it's the same `noRequiredChecksConfigured: true`
+   state F2's CI gate already interprets
+   (`idd-pre-merge.instructions.md`). Reuse
    `pre-merge-readiness`'s `ci.presentRunConclusion` when available;
    otherwise derive the equivalent from actual runs at the head SHA.
    Route that result as F2's `ci.presentRunConclusion` routing does,
