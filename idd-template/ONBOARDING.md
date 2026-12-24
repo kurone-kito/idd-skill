@@ -115,12 +115,15 @@ every phase. GitHub is IDD's only implemented provider today; see
 for the staged, provider-neutral adapter boundary this onboarding path
 does not depend on.
 
-Important: the distributed default workflow is cross-agent, but its
-later PR phases still include a GitHub Copilot advisory review step by
-default. If the operator does not want that PR policy, choose another
-profile in `docs/idd-review-policy-profiles.md` and apply the matching
-artifact from `profiles/`, which records the complete edit surface,
-adopter-owned values, and verification evidence for that profile.
+Important: the distributed default workflow is cross-agent, and its later
+PR phases use the `quiet-window` review policy by default: the review wait
+accepts reviews from any bot or person and needs no phase-file edits. The
+`copilot-advisory` and `external-bot` profiles still work but are
+deprecated. If the operator wants a profile other than `quiet-window` and
+`copilot-advisory`, choose it in `docs/idd-review-policy-profiles.md` and
+apply the matching artifact from `profiles/`, which records the complete
+edit surface, adopter-owned values, and verification evidence for that
+profile.
 
 Also choose a review-thread resolution policy before treating the import
 as complete. The distributed default is `fast-agent-resolve`, where an
@@ -488,8 +491,8 @@ require explicit operator confirmation:
 
 1. merge policy (`fully_autonomous_merge`, `human_merge`, or
    `separate_merge_agent`)
-2. PR review policy profile (`copilot-advisory` by default, or a
-   non-default profile)
+2. PR review policy profile (`quiet-window` by default, or another
+   profile)
 3. review-thread resolution policy (`fast-agent-resolve` by default, or
    a stricter profile)
 4. critique-loop profile (distributed defaults, or a documented
@@ -1143,8 +1146,9 @@ After completing the steps above, confirm each item:
       rather than skipped, so the documented `markdownlint-cli2`/`cspell`
       commands in `commands.*` of `.github/idd/config.json` still pass against the
       imported documentation.
-- [ ] The selected PR review profile is recorded, and any non-default
-      profile artifact and phase-file edits are complete.
+- [ ] The selected PR review profile is recorded, and for a profile other
+      than `quiet-window` and `copilot-advisory`, its profile artifact and
+      phase-file edits are complete.
 - [ ] The selected review-thread resolution policy and critique-loop
       profile are recorded, and any non-default phase-file
       customizations are complete.
