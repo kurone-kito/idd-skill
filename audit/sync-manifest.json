@@ -373,7 +373,7 @@
       "files": [
         ".github/instructions/idd-work.instructions.md"
       ],
-      "limitBytes": 41400
+      "limitBytes": 41900
     },
     {
       "id": "bundle-work-lite",
@@ -614,6 +614,14 @@
         "limitBytes": 23600,
         "issue": 5661,
         "reason": "Measured on 2026-12-21 for issue #5661: bundle-review-snapshot-lite measures 22,479 bytes with the generated banner removed, as the documentation audit reports it. That is 97.73% of the earlier 23,000 limit, 61 bytes before the 98% enforcement threshold (22,540). The standing 10% budgetRaise class that repository policy enables (standingApprovals.budgetRaise, maxRaisePct 10; enabled by the operator decision of 2026-11-06 on issue #4893) permits up to 24,700 bytes for that total, and the 98% ceiling requires a limit of at least 23,000 bytes, so the limit is set to 23,600, inside both bounds: 95.25% utilization, 649 bytes before the 98% threshold (23,128). The reserve is for the quiet-window routers of roadmap #5654 (about 550 bytes from #5666 and #5671)."
+      },
+      {
+        "bundle": "bundle-work-phase",
+        "standingClass": "budgetRaise",
+        "ceilingPct": 10,
+        "limitBytes": 41900,
+        "issue": 5680,
+        "reason": "Re-measured for issue #5680: bundle-work-phase measures 40,799 bytes with the generated banner removed, as the documentation audit reports it, after the C-phase evidence rule and two-pass cap (40,452 bytes at main before them). That is 98.55% of the earlier 41,400 limit, above the 98% enforcement ceiling (40,572). The standing 10% budgetRaise class that repository policy enables (standingApprovals.budgetRaise, maxRaisePct 10; enabled by the operator decision of 2026-11-06 on issue #4893) permits up to 44,800 bytes for that total, and the 98% ceiling requires a limit of at least 41,700 bytes, so the limit is set to 41,900, inside both bounds: 97.37% utilization. It supersedes the manual record for this bundle from issue #4893 (41,400), which stays in the file."
       }
     ]
   },
