@@ -572,7 +572,8 @@ telemetry record.
 2. If the floor still has not passed and there are no accepted issues, stop
    and ask.
 3. Fix the accepted issues.
-4. Rerun `fix-validate`, judged the same way.
+4. Rerun `fix-validate`, judged the same way. If it fails, fix what it
+   reports and rerun it; if it cannot pass, stop and ask.
 5. If anything changed, commit atomically.
 
 ### C6 — Return to C1

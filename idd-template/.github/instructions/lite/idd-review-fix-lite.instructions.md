@@ -152,10 +152,11 @@ self-critique and record risk.
    stop; do not treat it as zero issues and do not continue to E11. A
    successful empty list, or a failed delegate that still emitted a
    readable list, is a genuine result.
-3. If the critique pass reports zero issues, continue to E11.
-4. If it reports additional issues, first check the step 8 cap. If it
-   applies, take its close-out route instead of fixing. Otherwise fix them,
-   run `fix-validate`, commit atomically, and run E10 again.
+3. If the critique pass leaves no Accepted finding (a rejected finding does
+   not count), continue to E11.
+4. If it leaves additional Accepted findings, first check the step 8 cap. If
+   it applies, take its close-out route instead of fixing. Otherwise fix
+   them, run `fix-validate`, commit atomically, and run E10 again.
 5. Count "meaningful progress" as a pass whose Accepted findings are
    not all among the prior pass's (compared by the E5 fingerprint
    `file`, `rule`, `construct`), or a narrowed root cause or scope that
