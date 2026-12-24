@@ -389,9 +389,9 @@ not yet wired", `docs/idd-workflow.md`): without lite tier, hold them out.
 - [ ] The operator's selected PR review policy profile is recorded, and
       the matching edit-surface checklist in
       `docs/idd-review-policy-profiles.md` is complete.
-- [ ] If the selected PR review policy profile is non-default, the
-      matching `profiles/<profile>/README.md` artifact was applied and
-      its verification evidence is recorded.
+- [ ] If the selected PR review policy profile is other than `quiet-window`
+      and `copilot-advisory`, the matching `profiles/<profile>/README.md`
+      artifact was applied and its verification evidence is recorded.
 - [ ] The operator's selected review-thread resolution policy is
       recorded, and any non-default profile has matching phase-file
       customizations.
