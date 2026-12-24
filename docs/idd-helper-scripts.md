@@ -8583,8 +8583,29 @@ to post it is the consuming track's job.
   `allRequiredPassing`, `anyRequiredPending`, `anyRequiredFailing`,
   `anyRequiredUnknown`, `requiredCheckSourcePinned`,
   `requiredCheckSourcePinnedUnresolved`, `protectionReadsUnreadable`,
-  and a top-level `status` of
-  `success|pending|failing|missing|no-required-checks|source-pinned|unreadable`)
+  an optional `serverSideGate` (see the plan-limited bullet below), and a
+  top-level `status` of
+  `success|pending|failing|missing|no-required-checks|source-pinned|unreadable|plan-limited`)
+- **Plan-limited protection reads**: when the branch-rules or
+  branch-protection read fails with a `403` whose text contains
+  `upgrade to github pro` (case-insensitive), the repository's plan has no
+  server-side gate, so the helper reads that failure as an empty list
+  instead of ending with an error. With `ciGate.substituteRequiredChecks`
+  unset, `status` is `plan-limited` and `protectionReadsUnreadable` is
+  `true`, which holds the gate. With the list set, the checks judged are
+  the declared names together with the names the readable reads give, the
+  hold is lifted, and `status` follows those names as usual. Either way
+  `serverSideGate` is `false`. A `403` with other text (for example
+  `Resource not accessible by integration` or a rate limit) and any other
+  failure still end the helper. A `404` read that is not trusted as empty
+  (`ciGate.trustEmptyProtectionReads`) keeps `status` at `unreadable` and
+  drops `serverSideGate`, with the list ignored. `serverSideGate` is also
+  absent when every read is readable, and the list is then ignored.
+  `pre-merge-readiness` reports the same field on its `ci` block and, when
+  no list is declared, names the plan limit in its `ci` blocker detail.
+  With no list declared, `post-idd-marker --type watermark --from-pr`
+  refuses with a `ci-read` reason that names the plan limit and the
+  setting, because no check result can clear the hold.
 - **Source-pinned required checks**: when a ruleset `workflows` rule or an
   app/integration-pinned classic required check is in force but cannot be
   enumerated by name, `requiredCheckSourcePinned` is `true` and `status` is
@@ -8616,7 +8637,8 @@ to post it is the consuming track's job.
   `status` is `unreadable`, taking precedence over every other status
   (including `success`) so a passing subset of a possibly incomplete
   required-check set is never reported as settled. An explicit `403` on
-  either read still fails the command closed with a non-zero exit,
+  either read that is not a recognized plan `403` (see the plan-limited
+  bullet above) still fails the command closed with a non-zero exit,
   unchanged from before. This command resolves `.github/idd/config.json`
   from the PR's trusted base ref (via the same `loadTrustedIddConfig`
   `pre-merge-readiness` uses, #2373), never the PR worktree's own local

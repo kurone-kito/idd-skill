@@ -15550,6 +15550,396 @@ test('buildPreMergeReadinessSummary blocks on the ci gate with a specific detail
   assert.equal(unreadable.ready, false);
 });
 
+// Issue #5739 (roadmap #5734): a plan 403 on the branch-protection reads (the
+// repository's plan removed the server-side gate) is not a missing permission.
+// With no declared list the ci gate holds with a sentence that names the plan
+// limit, and every report says that no server-side gate exists.
+test('buildPreMergeReadinessSummary names the plan limit in the ci blocker and reports serverSideGate false when no list is declared', () => {
+  const fixture = readJson('fixtures/pre-merge-readiness/clean.json');
+  const branchRules = (fixture.input.branchRules as { type: string }[]).filter(
+    (rule) => rule.type !== 'required_status_checks',
+  );
+  const planLimited = buildPreMergeReadinessSummary(
+    { ...fixture.input, branchRules, protectionReadsUnreadable: true },
+    {
+      ...fixture.options,
+      includeDispositionEvidence: true,
+      serverSideGate: false,
+    },
+  );
+  const ci = planLimited.ci as Record<string, unknown>;
+  assert.equal(ci.serverSideGate, false);
+  assert.equal(ci.protectionReadsUnreadable, true);
+  assert.equal(ci.noRequiredChecksConfigured, false);
+  // The schema accepts the new optional field.
+  assert.deepEqual(validate(planLimited, readinessSchema), []);
+  assert.deepEqual(
+    planLimited.blockers,
+    computePreMergeReadinessBlockers(planLimited),
+  );
+  const ciBlocker = (
+    planLimited.blockers as { gate: string; detail: string }[]
+  ).find((blocker) => blocker.gate === 'ci');
+  assert.equal(
+    ciBlocker?.detail,
+    'cannot determine required checks: protection/ruleset reads are plan-limited (no server-side gate)',
+  );
+  assert.equal(planLimited.ready, false);
+
+  // The same unreadable read without the plan-limit verdict keeps today's
+  // sentence and reports no serverSideGate.
+  const unreadable = buildPreMergeReadinessSummary(
+    { ...fixture.input, branchRules, protectionReadsUnreadable: true },
+    { ...fixture.options, includeDispositionEvidence: true },
+  );
+  assert.equal('serverSideGate' in (unreadable.ci as object), false);
+  assert.equal(
+    (unreadable.blockers as { gate: string; detail: string }[]).find(
+      (blocker) => blocker.gate === 'ci',
+    )?.detail,
+    'cannot determine required checks: protection/ruleset unreadable',
+  );
+});
+
+test('buildPreMergeReadinessSummary judges a plan-limited read from the declared list plus the readable required names', () => {
+  const fixture = readJson('fixtures/pre-merge-readiness/clean.json');
+  // `lint` is readable and passing; `local/ci` is declared and passing too.
+  const withList = buildPreMergeReadinessSummary(
+    {
+      ...fixture.input,
+      checks: [
+        ...(fixture.input.checks as unknown[]),
+        {
+          name: 'local/ci',
+          state: 'SUCCESS',
+          completedAt: '2026-05-11T23:58:00Z',
+        },
+      ],
+    },
+    {
+      ...fixture.options,
+      includeDispositionEvidence: true,
+      substituteRequiredCheckNames: ['local/ci'],
+      serverSideGate: false,
+    },
+  );
+  const ci = withList.ci as Record<string, unknown>;
+  assert.deepEqual(ci.requiredCheckNames, ['lint', 'local/ci']);
+  assert.equal(ci.status, 'success');
+  assert.equal(ci.serverSideGate, false);
+  assert.equal(ci.protectionReadsUnreadable, false);
+  assert.ok(
+    !(withList.blockers as { gate: string }[]).some(
+      (blocker) => blocker.gate === 'ci',
+    ),
+  );
+
+  // A declared name with no run keeps the gate closed, as a required check
+  // with no run does today.
+  const missing = buildPreMergeReadinessSummary(
+    { ...fixture.input },
+    {
+      ...fixture.options,
+      includeDispositionEvidence: true,
+      substituteRequiredCheckNames: ['local/ci'],
+      serverSideGate: false,
+    },
+  );
+  const missingCi = missing.ci as Record<string, unknown>;
+  assert.deepEqual(missingCi.missingRequiredCheckNames, ['local/ci']);
+  assert.ok(
+    (missing.blockers as { gate: string }[]).some(
+      (blocker) => blocker.gate === 'ci',
+    ),
+  );
+  assert.equal(missing.ready, false);
+
+  // With nothing passed, the report carries no serverSideGate and the list is
+  // not consulted: the same input as `withList` minus the options.
+  const plain = buildPreMergeReadinessSummary(
+    { ...fixture.input },
+    { ...fixture.options, includeDispositionEvidence: true },
+  );
+  assert.equal('serverSideGate' in (plain.ci as object), false);
+  assert.deepEqual((plain.ci as Record<string, unknown>).requiredCheckNames, [
+    'lint',
+  ]);
+});
+
+// Issue #5739 (roadmap #5734): the collector recognizes a plan 403 on the
+// branch-rules and branch-protection reads, through the real closures that
+// `collectPreMergeReadiness` passes to `fetchGovernanceJson`.
+const PLAN_403_TEXT =
+  'gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)';
+const PLAN_READ_FAILURES: Record<string, string> = {
+  plan: PLAN_403_TEXT,
+  'rate-limit': 'gh: API rate limit exceeded for user ID 1. (HTTP 403)',
+  permission: 'gh: Resource not accessible by integration (HTTP 403)',
+  'server-error': 'gh: Internal Server Error (HTTP 500)',
+};
+type PlanReadKind =
+  | 'ok'
+  | 'plan'
+  | 'not-found'
+  | 'rate-limit'
+  | 'permission'
+  | 'server-error';
+
+function collectWithPlanLimitedReads(options: {
+  rules: PlanReadKind;
+  protection: PlanReadKind;
+  /** Adds a rule that points at ruleset 1, so a detail read happens. */
+  rulesetDetail?: PlanReadKind;
+  ciGate?: Record<string, unknown>;
+  checks?: string[];
+}) {
+  const cwdRoot = mkdtempSync(join(tmpdir(), 'idd-pre-merge-plan-limit-'));
+  const originalCwd = process.cwd();
+  try {
+    // Hermetic, like the other fake-provider collector tests: no policy read
+    // from this repository's own config.
+    process.chdir(cwdRoot);
+    const rule = {
+      type: 'required_status_checks',
+      ...(options.rulesetDetail ? { ruleset_id: 1 } : {}),
+      parameters: { required_status_checks: [{ context: 'lint' }] },
+    };
+    const base = createFakeProviderAdapter({
+      changeRequestReadinessSnapshots: {
+        42: {
+          headSha: 'a'.repeat(40),
+          baseRefName: 'main',
+          url: 'https://github.com/o/r/pull/42',
+          authorLogin: 'author-user',
+          reviewDecision: null,
+          statusCheckRollup: (options.checks ?? ['lint']).map((name) => ({
+            __typename: 'CheckRun',
+            name,
+            status: 'COMPLETED',
+            conclusion: 'SUCCESS',
+            completedAt: '2026-08-01T00:00:00Z',
+            workflowName: 'CI',
+          })),
+          mergeable: 'MERGEABLE',
+          mergeStateStatus: 'CLEAN',
+          closingIssuesReferences: [],
+        },
+      },
+      ...(options.rules === 'ok'
+        ? { branchRules: { 'o/r/main': [rule] } }
+        : {}),
+      ...(options.protection === 'ok'
+        ? { branchProtection: { 'o/r/main': {} } }
+        : {}),
+      reviewThreadsWithComments: { 42: [] },
+      reviewsWithHeadCommitDate: {
+        42: { reviews: [], headCommittedAt: '2026-07-31T23:00:00Z' },
+      },
+    });
+    const port = {
+      ...base,
+      listBranchRules: (...args: Parameters<typeof base.listBranchRules>) => {
+        if (options.rules in PLAN_READ_FAILURES) {
+          throw ghHttpFailure(PLAN_READ_FAILURES[options.rules]);
+        }
+        return base.listBranchRules(...args);
+      },
+      getBranchProtection: (
+        ...args: Parameters<typeof base.getBranchProtection>
+      ) => {
+        if (options.protection in PLAN_READ_FAILURES) {
+          throw ghHttpFailure(PLAN_READ_FAILURES[options.protection]);
+        }
+        return base.getBranchProtection(...args);
+      },
+      getRepositoryRulesetDetail: (path: string) => {
+        if (
+          options.rulesetDetail &&
+          options.rulesetDetail in PLAN_READ_FAILURES
+        ) {
+          throw ghHttpFailure(PLAN_READ_FAILURES[options.rulesetDetail]);
+        }
+        return options.rulesetDetail === 'ok'
+          ? { outcome: 'ok' as const, value: { id: 1, rules: [] } }
+          : base.getRepositoryRulesetDetail(path);
+      },
+    };
+    return collectPreMergeReadiness(
+      [
+        '--pr',
+        '42',
+        '--claimless',
+        '--owner',
+        'o',
+        '--repo',
+        'r',
+        '--now',
+        '2026-08-01T00:00:00Z',
+      ],
+      () => port,
+      () => ({ ciGate: options.ciGate ?? {} }) as never,
+    );
+  } finally {
+    process.chdir(originalCwd);
+    rmSync(cwdRoot, { recursive: true, force: true });
+  }
+}
+
+const ghHttpFailure = (text: string) =>
+  Object.assign(new Error('Command failed'), { status: 1, stderr: text });
+
+function ciOf(report: object) {
+  return (report as { ci: Record<string, unknown> }).ci;
+}
+function ciBlockerDetail(report: object) {
+  return (
+    report as { blockers: { gate: string; detail: string }[] }
+  ).blockers.find((blocker) => blocker.gate === 'ci')?.detail;
+}
+
+test('collectPreMergeReadiness: a plan 403 with no declared list holds with the plan-limit sentence and serverSideGate false', () => {
+  for (const [rules, protection] of [
+    ['plan', 'plan'],
+    ['plan', 'ok'],
+    ['ok', 'plan'],
+  ] as const) {
+    const report = collectWithPlanLimitedReads({ rules, protection });
+    assert.equal(report.ready, false, `${rules}/${protection}`);
+    assert.equal(ciOf(report).serverSideGate, false);
+    assert.equal(ciOf(report).protectionReadsUnreadable, true);
+    assert.equal(ciOf(report).noRequiredChecksConfigured, false);
+    assert.equal(
+      ciBlockerDetail(report),
+      'cannot determine required checks: protection/ruleset reads are plan-limited (no server-side gate)',
+    );
+  }
+});
+
+test('collectPreMergeReadiness: a plan 403 with a declared list judges from the list plus the readable names', () => {
+  const ciGate = { substituteRequiredChecks: ['local/ci'] };
+  const passing = collectWithPlanLimitedReads({
+    rules: 'ok',
+    protection: 'plan',
+    ciGate,
+    checks: ['lint', 'local/ci'],
+  });
+  assert.equal(ciOf(passing).serverSideGate, false);
+  assert.equal(ciOf(passing).protectionReadsUnreadable, false);
+  assert.deepEqual(ciOf(passing).requiredCheckNames, ['lint', 'local/ci']);
+  assert.equal(ciOf(passing).status, 'success');
+  assert.equal(ciBlockerDetail(passing), undefined);
+
+  const listOnly = collectWithPlanLimitedReads({
+    rules: 'plan',
+    protection: 'plan',
+    ciGate,
+    checks: ['local/ci'],
+  });
+  assert.deepEqual(ciOf(listOnly).requiredCheckNames, ['local/ci']);
+  assert.equal(ciOf(listOnly).status, 'success');
+  assert.equal(ciBlockerDetail(listOnly), undefined);
+
+  // A declared name with no run is `missing`, as a required check with no run.
+  const missing = collectWithPlanLimitedReads({
+    rules: 'plan',
+    protection: 'plan',
+    ciGate,
+    checks: ['lint'],
+  });
+  assert.deepEqual(ciOf(missing).missingRequiredCheckNames, ['local/ci']);
+  assert.equal(missing.ready, false);
+});
+
+test('collectPreMergeReadiness: an untrusted 404 beside a plan 403 stays unreadable and drops serverSideGate, in either order', () => {
+  for (const ciGate of [{}, { substituteRequiredChecks: ['local/ci'] }]) {
+    for (const [rules, protection] of [
+      ['plan', 'not-found'],
+      ['not-found', 'plan'],
+    ] as const) {
+      const report = collectWithPlanLimitedReads({ rules, protection, ciGate });
+      assert.equal(report.ready, false);
+      assert.equal(ciOf(report).protectionReadsUnreadable, true);
+      assert.equal('serverSideGate' in ciOf(report), false);
+      assert.equal(
+        ciBlockerDetail(report),
+        'cannot determine required checks: protection/ruleset unreadable',
+      );
+    }
+  }
+});
+
+test('collectPreMergeReadiness: an untrusted 404 on a ruleset detail read beside a plan 403 drops serverSideGate only', () => {
+  const report = collectWithPlanLimitedReads({
+    rules: 'ok',
+    protection: 'plan',
+    rulesetDetail: 'not-found',
+    ciGate: { substituteRequiredChecks: ['local/ci'] },
+    checks: ['lint', 'local/ci'],
+  });
+  assert.equal('serverSideGate' in ciOf(report), false);
+  assert.equal(ciOf(report).protectionReadsUnreadable, false);
+  assert.equal(ciOf(report).status, 'success');
+});
+
+test('collectPreMergeReadiness: any other failure still ends the helper, also beside a plan 403 and on a ruleset detail read', () => {
+  for (const other of ['rate-limit', 'permission', 'server-error'] as const) {
+    for (const [rules, protection] of [
+      [other, 'ok'],
+      ['ok', other],
+      [other, 'plan'],
+      ['plan', other],
+    ] as const) {
+      assert.throws(
+        () => collectWithPlanLimitedReads({ rules, protection }),
+        (error: unknown) =>
+          (error as { stderr?: string }).stderr === PLAN_READ_FAILURES[other],
+        `${rules}/${protection}`,
+      );
+    }
+  }
+  // A plan 403 on a ruleset detail read is not recognized: it ends the helper.
+  assert.throws(
+    () =>
+      collectWithPlanLimitedReads({
+        rules: 'ok',
+        protection: 'ok',
+        rulesetDetail: 'plan',
+      }),
+    (error: unknown) =>
+      String((error as { stderr?: unknown }).stderr).includes(
+        'Upgrade to GitHub Pro',
+      ),
+  );
+});
+
+test('collectPreMergeReadiness: with every read readable the declared list is ignored and serverSideGate is absent', () => {
+  const report = collectWithPlanLimitedReads({
+    rules: 'ok',
+    protection: 'ok',
+    ciGate: { substituteRequiredChecks: ['local/ci'] },
+  });
+  assert.deepEqual(ciOf(report).requiredCheckNames, ['lint']);
+  assert.equal('serverSideGate' in ciOf(report), false);
+  assert.equal(ciOf(report).protectionReadsUnreadable, false);
+});
+
+test('fetchGovernanceJson called with its default arguments still rethrows a plan 403', () => {
+  const planError = ghHttpFailure(PLAN_403_TEXT);
+  assert.throws(
+    () =>
+      fetchGovernanceJson(
+        'repos/o/r/rules/branches/main',
+        true,
+        false,
+        [],
+        () => {
+          throw planError;
+        },
+      ),
+    (error: unknown) => error === planError,
+  );
+});
+
 // #1689: a required check whose ruleset entry carries an `app_id` (source-
 // pinned) must block the ci gate with a detail naming that specific cause
 // -- not the generic "CI is not all-passing" message -- and the

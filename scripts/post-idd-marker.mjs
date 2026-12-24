@@ -767,6 +767,27 @@ export function runOperationLocalSnapshotWatermark(input) {
       cause: error,
     };
   }
+  if (agreement.planLimitedHold === true) {
+    // Issue #5739: the plan has no server-side branch protection and no
+    // `ciGate.substituteRequiredChecks` list is declared, so no check result
+    // can ever clear this hold. Before the plan 403 was recognized it ended
+    // the read as a `ci-read` refusal; keep that refusal, and name the cause
+    // instead of the "re-run once they pass" deferral below.
+    return {
+      snapshot,
+      watermarkFields,
+      warnings,
+      decision: 'refuse',
+      reasonCode: 'ci-read',
+      reason:
+        `refusing to post watermark: could not read required-check state ` +
+        `for PR ${input.prNumber}: the repository's plan has no server-side ` +
+        `branch protection, so no required check can be named. No check ` +
+        `result clears this hold. Declare ciGate.substituteRequiredChecks ` +
+        `in .github/idd/config.json on the base branch (the helper reads it ` +
+        `from the PR's base ref), then re-run --from-pr.`,
+    };
+  }
   const expected = input.expectedHeadSha ?? '';
   if (expected && liveHeadSha.toLowerCase() !== expected.toLowerCase()) {
     return {
