@@ -144,7 +144,7 @@ needs-decision, blocked-by-human, and out-of-scope.
    readiness bucket ([Disposition](references/contract.md#disposition)).
    Wording-only edits do not start another review. A finding counts only
    with evidence, and a draft gets one review round plus at most two scoped
-   verifications
+   verifications, unless the operator allows one more
    ([Round cap](references/contract.md#completed-draft-adversarial-review)).
    Audit every revised body before
    publication. A roadmap shell may be reviewed

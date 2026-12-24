@@ -1542,10 +1542,11 @@ answered; a draft gets at most two such verification reviews. A verification
 review may reopen a dispositioned finding when new evidence shows that the
 disposition no longer holds, or when the revision does not fix a finding
 marked `fixed`. A repeat of a rejected finding that passes the carry-forward
-repeat test is not reopened without new evidence. When the second
-verification still leaves a finding that breaks an acceptance criterion or a
-safety invariant, stop and ask the operator before publishing; the
-operator's answer decides whether one more scoped verification review runs.
+repeat test is not reopened without new evidence. After both verification
+reviews are used, stop and ask the operator before publishing if a finding
+that breaks an acceptance criterion or a safety invariant remains, or if a
+revision changes more than wording; the operator's answer decides whether
+one more scoped verification review runs.
 Every other finding left after the cap becomes a separate follow-up issue or
 a needs-decision item, and it is not added to the draft's body. The review of
 a roadmap body revised only by writing child numbers into `## Tracks` covers
