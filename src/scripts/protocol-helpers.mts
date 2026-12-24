@@ -10686,6 +10686,71 @@ export function summarizeBranchCurrency(
   };
 }
 
+/**
+ * Issue #5739 (roadmap #5734): the shared verdict that `ci-wait-state` and
+ * `pre-merge-readiness` reach after the branch-rules read, the
+ * branch-protection read, and (for `pre-merge-readiness`) the ruleset detail
+ * reads. A repository whose plan removed rulesets and branch protection
+ * answers the first two with a plan 403 (`isPlanLimitedGovernanceError`).
+ * That is not an unreadable read: no server-side gate exists, so the
+ * required checks come from the list the repository declares in
+ * `ciGate.substituteRequiredChecks`, or the gate holds when there is none.
+ *
+ * - `planLimited`: a plan 403 was recognized on the branch-rules or the
+ *   branch-protection read.
+ * - `untrustedNotFound`: one of those two reads came back as a `404` that the
+ *   repository does not trust as genuinely empty. It always wins: the status
+ *   stays `unreadable`, the declared list is ignored, and `serverSideGate` is
+ *   absent, because the helper cannot say that no server-side gate exists
+ *   when another read failed for another reason.
+ * - `rulesetDetailUnreadable`: an untrusted `404` on a ruleset detail read
+ *   (`pre-merge-readiness` only). It does not change
+ *   `protectionReadsUnreadable`, as before, but it suppresses
+ *   `serverSideGate` (the fail-safe direction).
+ * - `substituteRequiredChecks`: the normalized `ciGate` list; empty means
+ *   unset.
+ *
+ * Returns `protectionReadsUnreadable` (true for an untrusted `404`, and for a
+ * plan-limited read with no declared list: the hold case),
+ * `substituteRequiredCheckNames` (the declared list, only for a plan-limited
+ * read with no untrusted `404`; with every read readable the list is
+ * ignored), `planLimitedHold` (the hold case alone, which
+ * `ci-wait-state` reports as status `plan-limited`) and `serverSideGate`
+ * (`false` only when a plan 403 was recognized and no other read is
+ * unreadable; absent otherwise). A plan 403 on a ruleset detail read, a 403
+ * with other text, and any other failure never reach this function: the
+ * callers rethrow them as before.
+ */
+export function resolvePlanLimitedRequiredChecks(input: {
+  planLimited: boolean;
+  untrustedNotFound: boolean;
+  rulesetDetailUnreadable?: boolean;
+  substituteRequiredChecks?: readonly string[] | null;
+}): {
+  protectionReadsUnreadable: boolean;
+  substituteRequiredCheckNames: string[];
+  planLimitedHold: boolean;
+  serverSideGate?: false;
+} {
+  const declared = [
+    ...new Set(
+      (input.substituteRequiredChecks ?? [])
+        .map((name) => String(name ?? '').trim())
+        .filter(Boolean),
+    ),
+  ];
+  const planLimitedOnly = input.planLimited && !input.untrustedNotFound;
+  const planLimitedHold = planLimitedOnly && declared.length === 0;
+  return {
+    protectionReadsUnreadable: input.untrustedNotFound || planLimitedHold,
+    substituteRequiredCheckNames: planLimitedOnly ? declared : [],
+    planLimitedHold,
+    ...(planLimitedOnly && input.rulesetDetailUnreadable !== true
+      ? { serverSideGate: false as const }
+      : {}),
+  };
+}
+
 export function summarizeRequiredChecks(
   checks: CheckLike[] = [],
   branchRules: BranchRuleLike[] = [],
@@ -10702,6 +10767,8 @@ export function summarizeRequiredChecks(
     treatAsCoveredByWaiverSince = null,
     identityUnresolvedCheckNames = null,
     nonTargetEventCheckNames = null,
+    substituteRequiredCheckNames = null,
+    serverSideGate = null,
   }: {
     waivers?: {
       valid?: { checkSelector?: unknown; createdAt?: unknown }[] | null;
@@ -10844,6 +10911,18 @@ export function summarizeRequiredChecks(
     // this option) downgrades nothing.
     nonTargetEventCheckNames?: string[] | null;
     ignoredRequiredCheckNames?: string[] | null;
+    // Issue #5739 (roadmap #5734): the declared `ciGate.substituteRequiredChecks`
+    // names, passed only for a plan-limited read (see
+    // `resolvePlanLimitedRequiredChecks`). They join the required set below,
+    // before the global-only ignore filter, so a declared name is handled as
+    // any other required name: a name with no run reports `missing`.
+    // `null`/omitted adds nothing, unchanged behavior.
+    substituteRequiredCheckNames?: readonly string[] | null;
+    // Issue #5739: `false` only when a plan 403 was recognized and no other
+    // read is unreadable (see `resolvePlanLimitedRequiredChecks`); it is
+    // reported on the result as `serverSideGate: false`. `null`/omitted
+    // leaves the field absent.
+    serverSideGate?: false | null;
   } = {},
 ) {
   const branchReviewRequirements = summarizeBranchReviewRequirements(
@@ -10857,7 +10936,12 @@ export function summarizeRequiredChecks(
   const sourcePinnedNameSet = new Set(
     branchReviewRequirements.requiredCheckSourcePinnedNames,
   );
-  const requiredCheckNames = branchReviewRequirements.requiredCheckNames.filter(
+  const requiredCheckNames = [
+    ...new Set([
+      ...branchReviewRequirements.requiredCheckNames,
+      ...(substituteRequiredCheckNames ?? []),
+    ]),
+  ].filter(
     (name) => !ignoredRequiredNames.has(name) || sourcePinnedNameSet.has(name),
   );
   const requiredCheckNameSet = new Set(requiredCheckNames);
@@ -11178,6 +11262,7 @@ export function summarizeRequiredChecks(
     // message can name the unreadable-read cause specifically instead of a
     // generic "CI is not all-passing".
     protectionReadsUnreadable,
+    ...(serverSideGate === false ? { serverSideGate: false as const } : {}),
     presentRunConclusion: resolvePresentRunConclusion(
       normalizedChecks,
       // kurone-kito/idd-skill#3256: unioned with `nonTargetEventNameSet` --
@@ -13618,7 +13703,13 @@ export function computePreMergeReadinessBlockers(
     )}, presentRunConclusion="${String(ci.presentRunConclusion ?? '')}")`;
     let detail =
       ci.protectionReadsUnreadable === true
-        ? 'cannot determine required checks: protection/ruleset unreadable'
+        ? // Issue #5739 (decision 4 of roadmap #5734): `serverSideGate: false`
+          // beside an unreadable read means every unreadable read was a plan
+          // 403 and no declared list exists, so the sentence names the plan
+          // limit instead of a missing permission.
+          ci.serverSideGate === false
+          ? 'cannot determine required checks: protection/ruleset reads are plan-limited (no server-side gate)'
+          : 'cannot determine required checks: protection/ruleset unreadable'
         : [
             sourcePinnedDetail,
             identityUnresolvedDetail,
@@ -14276,6 +14367,15 @@ export function buildPreMergeReadinessSummary(
     // to `summarizeRequiredChecks` unchanged. Omitted by unit callers
     // (default `false`, unchanged pre-#1689 conservative behavior).
     trustSourcePinnedRequiredChecks?: boolean;
+    // Issue #5739 (roadmap #5734): the plan-limit verdict of
+    // `resolvePlanLimitedRequiredChecks`, forwarded to `summarizeRequiredChecks`.
+    // `substituteRequiredCheckNames` are the declared
+    // `ciGate.substituteRequiredChecks` names for a plan-limited read;
+    // `serverSideGate: false` is reported on `ci` only when a plan 403 was
+    // recognized and no other read is unreadable. Omitted by unit callers
+    // (nothing added, field absent: unchanged behavior).
+    substituteRequiredCheckNames?: readonly string[] | null;
+    serverSideGate?: false | null;
     // #1570: the caller-precomputed `#1572` terminal Copilot-unavailability
     // verdict (`buildCopilotRecoverySummary(...).state === 'COPILOT_UNAVAILABLE'`
     // in advisory-wait-state.mts). Computed by the CALLER, not here: this
@@ -14938,6 +15038,8 @@ export function buildPreMergeReadinessSummary(
     protectionReadsUnreadable,
     trustSourcePinnedRequiredChecks:
       options.trustSourcePinnedRequiredChecks === true,
+    substituteRequiredCheckNames: options.substituteRequiredCheckNames ?? null,
+    serverSideGate: options.serverSideGate ?? null,
     ignoredRequiredCheckNames: options.ignoredRequiredCheckNames ?? null,
     excludeFromWaiverCoverage: (name) =>
       name === DEFAULT_ADVISORY_CONVERGENCE_CHECK_SELECTOR &&

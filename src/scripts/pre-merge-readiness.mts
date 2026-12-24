@@ -56,7 +56,10 @@ import {
   normalizeAuthorityEvidence,
   resolveCollaboratorAuthority,
 } from './external-check-waiver.mts';
-import { deriveGhHttpStatus } from './gh-http-status.mts';
+import {
+  deriveGhHttpStatus,
+  isPlanLimitedGovernanceError,
+} from './gh-http-status.mts';
 import {
   GLOBAL_ONLY_ABSENT_PATHS,
   resolveGlobalOnlyIgnoredCheckNames,
@@ -124,6 +127,7 @@ import {
   resolveClosingIssueNumbersForClassifier,
   resolveCodeownersForFiles,
   resolveCopilotPendingChecked,
+  resolvePlanLimitedRequiredChecks,
   resolvePrFirstCommitAt,
   resolveRulesetDetailPath,
   resolveTrustedMarkerActors,
@@ -1745,13 +1749,30 @@ export function collectPreMergeReadiness(
   }
 
   const trustEmptyProtectionReads = readTrustEmptyProtectionReads(iddConfig);
+  // Issue #5739 (roadmap #5734): a plan 403 on the branch-rules or the
+  // branch-protection read means the repository's plan removed the
+  // server-side gate. The two closures below record it and return the empty
+  // shape; every other failure still rethrows from `fetchGovernanceJson`
+  // unchanged, and so does a plan 403 on a ruleset detail read.
+  let planLimitedRead = false;
   const branchRulesRead = fetchGovernanceJson<BranchRulePayload[]>(
     `repos/${owner}/${repo}/rules/branches/${encodedBaseRefName}`,
     true,
     trustEmptyProtectionReads,
     [],
-    () =>
-      unwrapGovernanceOutcome(port.listBranchRules(owner, repo, baseRefName)),
+    () => {
+      try {
+        return unwrapGovernanceOutcome(
+          port.listBranchRules(owner, repo, baseRefName),
+        );
+      } catch (error) {
+        if (!isPlanLimitedGovernanceError(error)) {
+          throw error;
+        }
+        planLimitedRead = true;
+        return [];
+      }
+    },
   );
   const branchRules = branchRulesRead.value;
   const branchRulesetsRead = fetchBranchRulesets(
@@ -1771,18 +1792,41 @@ export function collectPreMergeReadiness(
     false,
     trustEmptyProtectionReads,
     {},
-    () =>
-      unwrapGovernanceOutcome(
-        port.getBranchProtection(owner, repo, baseRefName),
-      ),
+    () => {
+      try {
+        return unwrapGovernanceOutcome(
+          port.getBranchProtection(owner, repo, baseRefName),
+        );
+      } catch (error) {
+        if (!isPlanLimitedGovernanceError(error)) {
+          throw error;
+        }
+        planLimitedRead = true;
+        return {};
+      }
+    },
   );
   const branchProtection = branchProtectionRead.value;
   // #1377: a masked-403-as-404 on either read means the required-check set
   // this call collected cannot be trusted as complete, so the F2/F3 CI gate
   // must not fall through to `noRequiredChecksConfigured` on it (see
   // `summarizeRequiredChecks` in protocol-helpers.mts).
+  //
+  // Issue #5739: `resolvePlanLimitedRequiredChecks` adds the plan-limit case
+  // (a recognized plan 403 with no declared list holds as unreadable, and an
+  // untrusted `404` still wins over it). The ruleset detail reads feed only
+  // `serverSideGate`, so a ruleset-detail `404` suppresses that field without
+  // changing `protectionReadsUnreadable`, as before.
+  const planLimitedVerdict = resolvePlanLimitedRequiredChecks({
+    planLimited: planLimitedRead,
+    untrustedNotFound:
+      branchRulesRead.unreadable || branchProtectionRead.unreadable,
+    rulesetDetailUnreadable: branchRulesetsRead.unreadable,
+    substituteRequiredChecks:
+      normalizePolicyConfig(iddConfig).ciGate.substituteRequiredChecks,
+  });
   const protectionReadsUnreadable =
-    branchRulesRead.unreadable || branchProtectionRead.unreadable;
+    planLimitedVerdict.protectionReadsUnreadable;
   // #1380: a masked-403-as-404 on a ruleset's *detail* read is a distinct
   // surface from the required-check reads above -- `branchRulesets` only
   // feeds `summarizeReviewerStates`'s ruleset-bypass/CODEOWNER detection,
@@ -2978,6 +3022,9 @@ export function collectPreMergeReadiness(
       ): ExternalCheckWaiverAuthorityLookup =>
         port.getCollaboratorPermission(login),
       trustSourcePinnedRequiredChecks,
+      substituteRequiredCheckNames:
+        planLimitedVerdict.substituteRequiredCheckNames,
+      serverSideGate: planLimitedVerdict.serverSideGate ?? null,
       ignoredRequiredCheckNames,
       allowNoRequiredChecksInGlobalOnly,
       staleAgeMs,

@@ -149,7 +149,6 @@ export function isPlanLimitedGovernanceRead(httpStatus, errorText) {
  * the status comes from {@link deriveGhHttpStatus} (it reads `(HTTP 403)`
  * from the error text) and the text from {@link ghErrorText}.
  */
-// audit:ignore-dead-export: first production caller lands in a later child of #5734
 export function isPlanLimitedGovernanceError(error) {
   return isPlanLimitedGovernanceRead(
     deriveGhHttpStatus(error),

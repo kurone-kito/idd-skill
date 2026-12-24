@@ -3573,3 +3573,24 @@ test('compile-time key-exhaustiveness witnesses hold', () => {
     assert.equal(witness, true, `${name}: exhaustiveness witness must hold`);
   }
 });
+
+test('ci.serverSideGate is an optional boolean in the pre-merge-readiness schema (#5739)', () => {
+  const schema = loadJson('schemas/pre-merge-readiness.schema.json') as {
+    properties: {
+      ci: {
+        required: string[];
+        properties: Record<string, { type?: string }>;
+      };
+    };
+  };
+  const ci = schema.properties.ci;
+  assert.equal(ci.properties.serverSideGate?.type, 'boolean');
+  assert.equal(ci.required.includes('serverSideGate'), false);
+  const withField = (value: unknown) => ({
+    ...preMergeReadinessFixture,
+    ci: { ...preMergeReadinessFixture.ci, serverSideGate: value },
+  });
+  assert.deepEqual(validate(preMergeReadinessFixture, schema), []);
+  assert.deepEqual(validate(withField(false), schema), []);
+  assert.notDeepEqual(validate(withField('no'), schema), []);
+});

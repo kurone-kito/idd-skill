@@ -10,6 +10,7 @@ import {
   isProtectionReadUnreadable,
   latestPassingCompletedAt,
   parseArgs,
+  readGovernanceOrPlanLimit,
   requiredCiHeadAgreementFromSummary,
   selectLatestCheckEntry,
 } from '../src/scripts/ci-wait-state.mts';
@@ -2527,4 +2528,286 @@ test('#4401: latestPassingCompletedAt still uppercases a lowercase state', () =>
     >[0];
   assert.equal(latestPassingCompletedAt(summaryOf('success')), completedAt);
   assert.equal(latestPassingCompletedAt(summaryOf('cancelled')), 'none');
+});
+
+// --- Issue #5739 (roadmap #5734): a plan 403 on a governance read ----------
+
+const PLAN_LIMIT_ERROR_TEXT =
+  'gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)';
+
+/** The shape of a real `gh` failure: exit status 1 and the text on stderr. */
+function ghFailure(text: string) {
+  return Object.assign(new Error('Command failed'), {
+    status: 1,
+    stderr: text,
+  });
+}
+
+type PlanLimitReadKind =
+  | 'ok'
+  | 'plan'
+  | 'not-found'
+  | 'rate-limit'
+  | 'permission'
+  | 'server-error';
+
+const PLAN_LIMIT_FAILURES: Record<string, string> = {
+  plan: PLAN_LIMIT_ERROR_TEXT,
+  'rate-limit': 'gh: API rate limit exceeded for user ID 1. (HTTP 403)',
+  permission: 'gh: Resource not accessible by integration (HTTP 403)',
+  'server-error': 'gh: Internal Server Error (HTTP 500)',
+};
+
+interface PlanLimitPortOptions {
+  rules: PlanLimitReadKind;
+  protection: PlanLimitReadKind;
+  /** Required names the readable reads give; default `['lint']`. */
+  readableRequired?: string[];
+  rollup?: unknown[];
+  /** Plants the root listings that let the global-only profile resolve active. */
+  globalOnly?: boolean;
+}
+
+function planLimitPort(options: PlanLimitPortOptions) {
+  const base = createFakeProviderAdapter({
+    changeRequestBranchAndChecks: {
+      42: {
+        headSha: GLOBAL_ONLY_HEAD,
+        baseRefName: 'main',
+        statusCheckRollup: options.rollup ?? [checkRun({ name: 'lint' })],
+      },
+    },
+    // An absent fixture key reads back as `not-found`.
+    ...(options.rules === 'ok' || options.rules === 'plan'
+      ? {
+          branchRules: {
+            'o/r/main': (options.readableRequired ?? ['lint']).length
+              ? [
+                  {
+                    type: 'required_status_checks',
+                    parameters: {
+                      required_status_checks: (
+                        options.readableRequired ?? ['lint']
+                      ).map((context) => ({ context })),
+                    },
+                  },
+                ]
+              : [],
+          },
+        }
+      : {}),
+    ...(options.protection === 'ok' || options.protection === 'plan'
+      ? { branchProtection: { 'o/r/main': {} } }
+      : {}),
+    ...(options.globalOnly
+      ? {
+          repositoryContentAtRef: {
+            'o/r/@main': [],
+            [`o/r/@${GLOBAL_ONLY_HEAD}`]: [],
+          },
+        }
+      : {}),
+  });
+  return {
+    ...base,
+    listBranchRules: (...args: Parameters<typeof base.listBranchRules>) => {
+      if (options.rules in PLAN_LIMIT_FAILURES) {
+        throw ghFailure(PLAN_LIMIT_FAILURES[options.rules]);
+      }
+      return base.listBranchRules(...args);
+    },
+    getBranchProtection: (
+      ...args: Parameters<typeof base.getBranchProtection>
+    ) => {
+      if (options.protection in PLAN_LIMIT_FAILURES) {
+        throw ghFailure(PLAN_LIMIT_FAILURES[options.protection]);
+      }
+      return base.getBranchProtection(...args);
+    },
+  };
+}
+
+function collectPlanLimited(
+  options: PlanLimitPortOptions,
+  ciGate: Record<string, unknown> = {},
+  extraArgs: string[] = [],
+) {
+  return collectCiWaitState(
+    ['--pr', '42', '--owner', 'o', '--repo', 'r', ...extraArgs],
+    () => planLimitPort(options),
+    () => ({ ciGate }),
+  );
+}
+
+test('#5739: readGovernanceOrPlanLimit records a plan 403 and rethrows every other failure', () => {
+  const planned = readGovernanceOrPlanLimit(() => {
+    throw ghFailure(PLAN_LIMIT_ERROR_TEXT);
+  }, [] as string[]);
+  assert.equal(planned.planLimited, true);
+  assert.deepEqual(planned.outcome, { outcome: 'ok', value: [] });
+
+  const readable = readGovernanceOrPlanLimit(
+    () => ({ outcome: 'ok' as const, value: ['x'] }),
+    [] as string[],
+  );
+  assert.equal(readable.planLimited, false);
+  assert.deepEqual(readable.outcome, { outcome: 'ok', value: ['x'] });
+
+  const notFound = readGovernanceOrPlanLimit(
+    () => ({ outcome: 'not-found' as const }),
+    [] as string[],
+  );
+  assert.equal(notFound.planLimited, false);
+  assert.deepEqual(notFound.outcome, { outcome: 'not-found' });
+
+  for (const text of Object.values(PLAN_LIMIT_FAILURES).slice(1)) {
+    const boom = ghFailure(text);
+    assert.throws(
+      () =>
+        readGovernanceOrPlanLimit(() => {
+          throw boom;
+        }, [] as string[]),
+      (error: unknown) => error === boom,
+    );
+  }
+});
+
+test('#5739: a plan 403 with no declared list holds as plan-limited and reports serverSideGate false', () => {
+  for (const [rules, protection] of [
+    ['plan', 'plan'],
+    ['plan', 'ok'],
+    ['ok', 'plan'],
+  ] as const) {
+    const summary = collectPlanLimited({ rules, protection });
+    assert.equal(summary.requiredChecks.status, 'plan-limited', rules);
+    assert.equal(summary.requiredChecks.protectionReadsUnreadable, true);
+    assert.equal(summary.requiredChecks.serverSideGate, false);
+    assert.equal(ciWaitSummaryIsPreMergeCiPassing(summary), false);
+  }
+});
+
+test('#5739: a plan 403 with a declared list judges from the union of the list and the readable reads', () => {
+  const ciGate = { substituteRequiredChecks: ['local/ci'] };
+  // The readable rules name `lint`; the list adds `local/ci`.
+  const missing = collectPlanLimited(
+    { rules: 'ok', protection: 'plan' },
+    ciGate,
+  );
+  assert.deepEqual(missing.requiredChecks.names, ['lint', 'local/ci']);
+  assert.equal(missing.requiredChecks.status, 'missing');
+  assert.deepEqual(missing.requiredChecks.missingNames, ['local/ci']);
+  assert.equal(missing.requiredChecks.protectionReadsUnreadable, false);
+  assert.equal(missing.requiredChecks.serverSideGate, false);
+
+  const passing = collectPlanLimited(
+    {
+      rules: 'ok',
+      protection: 'plan',
+      rollup: [checkRun({ name: 'lint' }), checkRun({ name: 'local/ci' })],
+    },
+    ciGate,
+  );
+  assert.equal(passing.requiredChecks.status, 'success');
+  assert.equal(passing.requiredChecks.serverSideGate, false);
+  assert.equal(ciWaitSummaryIsPreMergeCiPassing(passing), true);
+
+  // Both reads plan-limited: the list alone names the required checks.
+  const listOnly = collectPlanLimited(
+    {
+      rules: 'plan',
+      protection: 'plan',
+      rollup: [checkRun({ name: 'local/ci' })],
+    },
+    ciGate,
+  );
+  assert.deepEqual(listOnly.requiredChecks.names, ['local/ci']);
+  assert.equal(listOnly.requiredChecks.status, 'success');
+  assert.equal(listOnly.requiredChecks.protectionReadsUnreadable, false);
+});
+
+test('#5739: an untrusted 404 beside a plan 403 stays unreadable, with the list set or unset and in either order', () => {
+  for (const ciGate of [{}, { substituteRequiredChecks: ['local/ci'] }]) {
+    for (const [rules, protection] of [
+      ['plan', 'not-found'],
+      ['not-found', 'plan'],
+    ] as const) {
+      const summary = collectPlanLimited({ rules, protection }, ciGate);
+      assert.equal(summary.requiredChecks.status, 'unreadable');
+      assert.equal(summary.requiredChecks.protectionReadsUnreadable, true);
+      assert.equal('serverSideGate' in summary.requiredChecks, false);
+    }
+  }
+});
+
+test('#5739: a trusted 404 beside a plan 403 is genuinely empty, so the plan limit decides', () => {
+  const summary = collectPlanLimited(
+    { rules: 'plan', protection: 'not-found' },
+    { trustEmptyProtectionReads: true },
+  );
+  assert.equal(summary.requiredChecks.status, 'plan-limited');
+  assert.equal(summary.requiredChecks.serverSideGate, false);
+});
+
+test('#5739: any other failure still ends the helper, also when the other read is a plan 403', () => {
+  for (const other of ['rate-limit', 'permission', 'server-error'] as const) {
+    for (const [rules, protection] of [
+      [other, 'ok'],
+      ['ok', other],
+      [other, 'plan'],
+      ['plan', other],
+    ] as const) {
+      assert.throws(
+        () => collectPlanLimited({ rules, protection }),
+        (error: unknown) =>
+          (error as { stderr?: string }).stderr === PLAN_LIMIT_FAILURES[other],
+        `${rules}/${protection}`,
+      );
+    }
+  }
+});
+
+test('#5739: with every read readable the declared list is ignored and serverSideGate is absent', () => {
+  const summary = collectPlanLimited(
+    { rules: 'ok', protection: 'ok' },
+    { substituteRequiredChecks: ['local/ci'] },
+  );
+  assert.deepEqual(summary.requiredChecks.names, ['lint']);
+  assert.equal(summary.requiredChecks.status, 'success');
+  assert.equal('serverSideGate' in summary.requiredChecks, false);
+});
+
+test('#5739: a declared name survives the global-only re-filter', () => {
+  const run = (substituteRequiredChecks: string[]) =>
+    collectCiWaitState(
+      ['--pr', '42', '--owner', 'o', '--repo', 'r', '--global-only'],
+      () =>
+        planLimitPort({
+          rules: 'ok',
+          protection: 'plan',
+          readableRequired: [ADVISORY_CHECK],
+          rollup: [],
+          globalOnly: true,
+        }),
+      () => ({
+        ciGate: {
+          allowNoRequiredChecksInGlobalOnly: true,
+          substituteRequiredChecks,
+        },
+      }),
+      () => GLOBAL_ONLY_ACTIVE,
+    );
+  const summary = run(['local/ci']);
+  // The profile is active and no run is present, so the re-filter ran: it
+  // dropped the advisory name and kept the declared one.
+  assert.equal(summary.globalOnlyPolicy?.globalOnlyActive, true);
+  assert.equal(summary.checks.length, 0);
+  assert.deepEqual(summary.requiredChecks.names, ['local/ci']);
+  assert.equal(summary.requiredChecks.status, 'missing');
+  assert.equal(summary.requiredChecks.serverSideGate, false);
+  // The same run with no list: the advisory name is the only required one, the
+  // re-filter empties the set, and the hold stays plan-limited.
+  const unset = run([]);
+  assert.equal(unset.globalOnlyPolicy?.globalOnlyActive, true);
+  assert.deepEqual(unset.requiredChecks.names, []);
+  assert.equal(unset.requiredChecks.status, 'plan-limited');
 });
