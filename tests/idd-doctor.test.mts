@@ -3726,7 +3726,7 @@ test('checkDeprecatedConfigUses skips an absent or malformed config file', () =>
   }
 });
 
-test('checkDeprecatedConfigUses adds nothing for the live policy schema, which marks nothing deprecated yet', () => {
+test('checkDeprecatedConfigUses warns once for each deprecated advisory key and value in the live policy schema (#5676)', () => {
   const dir = mkdtempSync(join(tmpdir(), 'idd-doctor-deprecated-live-'));
   try {
     mkdirSync(join(dir, '.github/idd'), { recursive: true });
@@ -3739,12 +3739,34 @@ test('checkDeprecatedConfigUses adds nothing for the live policy schema, which m
     );
     const report = emptyReport(dir);
     checkDeprecatedConfigUses(dir, report);
-    assert.deepEqual(report.warnings, []);
+    assert.equal(report.warnings.length, 2);
+    assert.ok(
+      report.warnings.some((warning) =>
+        warning.includes('"advisoryWait" is deprecated'),
+      ),
+    );
+    assert.ok(
+      report.warnings.some((warning) =>
+        warning.includes(
+          '"reviewPolicy" value "copilot-advisory" is deprecated',
+        ),
+      ),
+    );
     assert.deepEqual(report.errors, []);
     assert.deepEqual(report.passes, []);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('collectDeprecatedConfigUses reports nothing for the distributed template config (#5676)', () => {
+  assert.deepEqual(
+    collectDeprecatedConfigUses(
+      loadJson('idd-template/.github/idd/config.json'),
+      loadJson('schemas/policy.schema.json'),
+    ),
+    [],
+  );
 });
 
 test('checkPolicySignals recognizes the quiet-window review policy value', () => {
