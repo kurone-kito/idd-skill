@@ -2236,8 +2236,10 @@ change the distributed defaults for adopters.
   Copilot review counts, the same count `critiqueLoop.deferAfterRounds`
   uses, at which `severity-tiered` relaxes: a pull request's step is the
   number of thresholds at or below its count, and each step raises the
-  highest urgency a tier may still defer at. It has an effect only when
-  `critiqueLoop.deferByUrgency` is `severity-tiered`, and an invalid
+  highest urgency a tier may still defer at. Under
+  `reviewPolicy: quiet-window`, the count covers counted reviews from any
+  login instead. It has an effect only when `critiqueLoop.deferByUrgency`
+  is `severity-tiered`, and an invalid
   value means off, so a mistyped value never relaxes the rule. See
   [the wave-gradient section](idd-review-policy-profiles.md#wave-gradient-urgency-defer)
   of the review policy profiles for the steps, the never-deferred rows
@@ -2249,8 +2251,9 @@ change the distributed defaults for adopters.
   the default. At or above this many PR-wide
   Copilot review counts, under `severity-tiered` and without `--lite`,
   every scored PATH A finding that no block reason holds defers at any
-  step, except a safety-class finding, which never defers. An invalid
-  value means off. The cap acts whether or not
+  step, except a safety-class finding, which never defers. Under
+  `reviewPolicy: quiet-window`, the count covers counted reviews from any
+  login instead. An invalid value means off. The cap acts whether or not
   `critiqueLoop.deferRelaxAtRounds` is set. See
   [the review-count cap](idd-review-policy-profiles.md#wave-gradient-urgency-defer)
   of the review policy profiles for the exclusions and the adopt-now

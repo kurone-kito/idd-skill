@@ -689,7 +689,8 @@
   //   "e10SkipOnAdvisoryConvergence": false,
   //   // From this pull-request-wide Copilot review count, a wording-only Low
   //   // finding that is not adopt-now goes to a follow-up issue instead of
-  //   // being fixed.
+  //   // being fixed. Under `reviewPolicy: quiet-window`, the count covers
+  //   // counted reviews from any login instead.
   //   "deferAfterRounds": 12,
   //   // An urgency-based defer rule that applies from the first round.
   //   // - "off": the rule is off.
