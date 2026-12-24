@@ -82,7 +82,8 @@ interpreting `gh pr checks` output.
    list means step 2 is skipped, not called with an empty result.) A
    `403` on any of the three reads means the read itself failed — the
    token lacks permission — not that no required checks exist; never
-   substitute an empty array/object for it. Record it as **unreadable**.
+   substitute an empty array/object for it. Record it as **unreadable**
+   (except the plan limit below).
 
    **Treat every `404` on these reads exactly like a `403` by
    default.** None of the three endpoints documents `403` as a possible
@@ -98,8 +99,24 @@ interpreting `gh pr checks` output.
    check of the caller's token scope. Absent or `false` keeps the
    fail-closed default.
 
-   If any of the three reads is **unreadable** (a confirmed `403`, or
-   an untrusted `404` per above), **fail closed**: do not fall through
+   **Plan limit** (observed 2026-12-24). A `403` on step 1 or 3 whose
+   error text contains `Upgrade to GitHub Pro` (any case) is a plan
+   limit, not a missing permission: the plan has no server-side
+   required checks. It applies only when every other read that runs is
+   readable (a `200`, a trusted `404`, or itself a plan `403` on step 1
+   or 3; a skipped step 2 counts).
+   Do not record it as unreadable: with a declared list in
+   `ciGate.substituteRequiredChecks` (read from the PR's base ref, never
+   the PR head), step 5 uses it; with none, post a hold comment stating
+   "cannot determine required checks: protection/ruleset reads are
+   plan-limited (no server-side gate)" and stop. Either way no
+   server-side gate exists: note that wherever the caller records the CI
+   result. A plan `403` on step 2 stays unreadable.
+
+   If any of the three reads is **unreadable** (a confirmed `403` other
+   than that plan limit, or an untrusted `404` per above), **fail
+   closed**, also for a plan `403` beside it (another read is
+   unreadable, so the list is ignored): do not fall through
    to step 6 below. Post a hold comment stating "cannot determine
    required checks: protection/ruleset unreadable" and stop. This is
    distinct from the genuine `noRequiredChecksConfigured` case in step
@@ -109,13 +126,15 @@ interpreting `gh pr checks` output.
 
 5. Build the required-check set as the union of enforcing-ruleset checks
    and branch-protection checks, using only the genuine (readable, not
-   unreadable) results from step 4. Keep expected check source metadata
-   (GitHub App/integration) when configured.
+   unreadable) results from step 4, plus the declared list after a plan
+   limit (with every read readable it is ignored). Keep expected check
+   source metadata (GitHub App/integration) when configured.
 
-6. If neither source yields a required-check set, and step 4 found no
-   unreadable result: **not** automatically a hold — it's the same
-   `noRequiredChecksConfigured: true` state F2's CI gate already
-   interprets (`idd-pre-merge.instructions.md`). Reuse
+6. If step 5 yields no required-check set (no source named one and no
+   declared list applied), and step 4 found no unreadable result: **not**
+   automatically a hold — it's the same `noRequiredChecksConfigured: true`
+   state F2's CI gate already interprets
+   (`idd-pre-merge.instructions.md`). Reuse
    `pre-merge-readiness`'s `ci.presentRunConclusion` when available;
    otherwise derive the equivalent from actual runs at the head SHA.
    Route that result as F2's `ci.presentRunConclusion` routing does,
@@ -370,7 +389,8 @@ See [REST](../../docs/idd-helper-scripts.md#rest).
   checks reported" message even while real CI is still running —
   block with
   the bare `gh pr checks <pr-number> --watch` (no `--required`)
-  instead. That bare form returns once every visible check
+  instead, also with a declared list in use (step 5 applied it; the
+  server has no required check). That bare form returns once every visible check
   reaches a terminal GitHub state, which is not the same as "safe to
   proceed" — a lone `CANCELLED` check with no same-producer successor
   is one such terminal-but-`pending` case (#2714). None of the three
