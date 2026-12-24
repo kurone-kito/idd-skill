@@ -641,6 +641,17 @@
         "allowNoRequiredChecksInGlobalOnly": {
           "type": "boolean",
           "description": "Opt-in toggle (issue #4011) that lets a global-only run with zero required checks pass the CI gate (default false; absent means false). Default `false` keeps the gate fail-closed: a repository with no required checks and no present check runs is held as `noRequiredChecksConfigured`. The toggle passes that state only when the global-only profile is active (`pre-merge-readiness --global-only` with the activation and base/head workflow checks of docs/global-only-profile.md) AND no present check run exists (`presentRunConclusion` is `none`). A pending or failing present run still holds the gate, and so does an unprotected run outside the global-only profile. The readiness output names this setting when it is the reason the gate passed. Set `true` only when the repository operator has recorded that this profile may merge with no required check; this is a git-committed, human-authorized decision, not a runtime check."
+        },
+        "substituteRequiredChecks": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S",
+            "description": "The exact name of a check run or commit status, for example `local/ci`. Each entry must contain a non-whitespace character; there is no glob and no match mode."
+          },
+          "description": "Optional list of required check names (exact, no glob) that the CI gate uses when the server-side required checks cannot be read because the repository's plan removed rulesets and branch protection. It counts only in that plan-limited case, a repository whose protection reads succeed ignores it, and it never replaces a readable required-check set. Absent means unset; an empty array, a non-array, or an entry that is empty or whitespace-only normalizes to unset."
         }
       },
       "description": "Container for repo-external CI-check classification and the maintainer-authorized external-check waiver policy. Optional; omitting it keeps no external overrides and disabled waivers."

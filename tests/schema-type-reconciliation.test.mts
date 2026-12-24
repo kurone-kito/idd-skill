@@ -375,6 +375,7 @@ interface PolicyConfigFile {
     trustEmptyProtectionReads?: boolean;
     trustSourcePinnedRequiredChecks?: boolean;
     allowNoRequiredChecksInGlobalOnly?: boolean;
+    substituteRequiredChecks?: string[];
   };
   discover?: {
     activeClaimPreScanBatchSize?: number;
@@ -1986,6 +1987,7 @@ const policyConfigFixture = {
     trustEmptyProtectionReads: true,
     trustSourcePinnedRequiredChecks: true,
     allowNoRequiredChecksInGlobalOnly: true,
+    substituteRequiredChecks: ['local/ci'],
   },
   discover: {
     activeClaimPreScanBatchSize: 10,
