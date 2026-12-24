@@ -954,9 +954,10 @@ publication.
 Review and audit a roadmap shell while its `## Tracks` list may still
 be empty, then publish and acquire that shell. Review and audit each
 child before that child's publication. Writing the real child numbers
-into `## Tracks` revises the roadmap: review that revised body, then
-run the linter again, before saving the edit. Do not hold child
-publication until the parent task list is final.
+into `## Tracks` revises the roadmap: review that revised body (that
+review covers only `## Tracks` and is not counted by the **Round cap.**
+rule), then run the linter again, before saving the edit. Do not hold
+child publication until the parent task list is final.
 
 The reviewer receives the exact candidate title and body, plus only
 this packet:
@@ -966,6 +967,10 @@ this packet:
 - relevant evidence or file references
 - relationship context for a multi-issue set
 - the issue-authoring critique checklist below
+
+Tell the reviewer to report only problems it can show with evidence (see
+the finding-evidence rule below), and that an empty findings list is a
+correct result, not a failed review.
 
 For a multi-issue set, map each hard edge in `relationships` to its
 producer output and blocked work, and use `evidence` to support that
@@ -1130,8 +1135,9 @@ transmit the supplied draft and evidence packet.
 Record an explicit author disposition for every finding before
 publication. When a disposition changes the title or body, run
 `audit-authored-issue` on the revised text. When that revision changes
-more than wording, run this review once more on the revised draft
-before the linter. That includes a change to acceptance criteria,
+more than wording, run the scoped verification review that **Round cap.**
+describes on the revised draft before the linter. That includes a change to
+acceptance criteria,
 candidate files, dependency edges, roadmap task-list or relationship
 wiring, scope or the proposed change, or the readiness bucket.
 Wording-only edits do not start another review. The body that enters
@@ -1211,16 +1217,22 @@ finding reopens as a new finding.
 - A deferred entry stays open until the author decides, and a draft with an
   open deferred entry is not published.
 
-**Round cap.** A draft gets at most two completed-draft review rounds. A
-verification review that the Disposition rule requires after a substantive
-revision is not counted as a round. It may reopen a dispositioned finding when
-new evidence shows that the disposition no longer holds, or when the revision
-does not fix a finding marked `fixed`. A repeat of a rejected finding that
-passes the carry-forward repeat test is not reopened without new evidence.
-Within the counted rounds, after round two, a finding that breaks an acceptance
-criterion or a safety invariant is fixed in the draft. Every other finding
-becomes a separate follow-up issue or a needs-decision item, and it is not
-added to the draft's body.
+**Round cap.** A draft gets one completed-draft review round. After a
+substantive revision, the Disposition rule calls for a verification review
+that covers only the changed sections and the findings that the revision
+answered; a draft gets at most two such verification reviews. A verification
+review may reopen a dispositioned finding when new evidence shows that the
+disposition no longer holds, or when the revision does not fix a finding
+marked `fixed`. A repeat of a rejected finding that passes the carry-forward
+repeat test is not reopened without new evidence. After both verification
+reviews are used, stop and ask the operator before publishing if a finding
+that breaks an acceptance criterion or a safety invariant remains, or if a
+revision changes more than wording; the operator's answer decides whether
+one more scoped verification review runs.
+Every other finding left after the cap becomes a separate follow-up issue or
+a needs-decision item, and it is not added to the draft's body. The review of
+a roadmap body revised only by writing child numbers into `## Tracks` covers
+only `## Tracks` and does not count toward this cap.
 
 **Premise check.** Before a finding, or a residual that depends on a test
 result, is recorded, reproduce the result with the test command that the
@@ -1229,6 +1241,13 @@ repository documents for its own tests. In the source repository that is the
 An installed copy in another repository uses that repository's own test
 command. A result from any other invocation is not evidence. A finding that
 does not depend on a test result needs no reproduction.
+
+**Finding evidence.** Each finding names its evidence: a quoted line with its
+`path:line` in the current tree, a command with its output, a live GitHub
+record, or a concrete case that contradicts an acceptance criterion. For a
+finding without evidence, the author runs a quick check. If the check shows
+the problem, the author fixes it. Otherwise the author records the finding
+as `rejected`, with the check's command and output as its evidence.
 
 #### Ledger storage
 
