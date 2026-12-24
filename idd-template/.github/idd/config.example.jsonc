@@ -520,7 +520,14 @@
   //   // A global-only run with no required checks and no check runs.
   //   // - false (default): the CI gate holds.
   //   // - true: the CI gate passes, only in that global-only case.
-  //   "allowNoRequiredChecksInGlobalOnly": false
+  //   "allowNoRequiredChecksInGlobalOnly": false,
+  //   // Exact check names to require when the server cannot say which checks
+  //   // are required because the repository's plan removed rulesets and
+  //   // branch protection. Default: omitted (no list).
+  //   // - It counts only in that plan-limited case, never when the protection
+  //   //   reads succeed, and it never replaces a readable required-check set.
+  //   // - An empty array, a non-array, or an empty entry is treated as unset.
+  //   "substituteRequiredChecks": ["local/ci"]
   // },
 
   // Outage relief: a repository-scoped declaration while a provider service

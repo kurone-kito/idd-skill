@@ -953,6 +953,7 @@ test('policy normalization provides default-safe values and supports aliases', (
       trustEmptyProtectionReads: false,
       trustSourcePinnedRequiredChecks: false,
       allowNoRequiredChecksInGlobalOnly: false,
+      substituteRequiredChecks: [],
     },
     discover: {
       activeClaimPreScanBatchSize: 10,
@@ -1097,6 +1098,7 @@ test('policy normalization provides default-safe values and supports aliases', (
         trustEmptyProtectionReads: true,
         trustSourcePinnedRequiredChecks: true,
         allowNoRequiredChecksInGlobalOnly: false,
+        substituteRequiredChecks: [' local/ci ', 'local/idd-doctor'],
       },
       discover: {
         activeClaimPreScanBatchSize: 11,
@@ -1207,6 +1209,7 @@ test('policy normalization provides default-safe values and supports aliases', (
         trustEmptyProtectionReads: true,
         trustSourcePinnedRequiredChecks: true,
         allowNoRequiredChecksInGlobalOnly: false,
+        substituteRequiredChecks: ['local/ci', 'local/idd-doctor'],
       },
       discover: {
         activeClaimPreScanBatchSize: 11,
@@ -1382,6 +1385,7 @@ test('policy normalization provides default-safe values and supports aliases', (
       trustEmptyProtectionReads: false,
       trustSourcePinnedRequiredChecks: false,
       allowNoRequiredChecksInGlobalOnly: false,
+      substituteRequiredChecks: [],
     },
   );
 
@@ -1444,6 +1448,39 @@ test('policy normalization provides default-safe values and supports aliases', (
       ciGate: { allowNoRequiredChecksInGlobalOnly: true },
     }).ciGate.allowNoRequiredChecksInGlobalOnly,
     true,
+  );
+});
+
+// Issue #5738 (roadmap #5734): a declared list is trimmed and kept; anything
+// that is not a non-empty list of non-blank strings normalizes to the unset
+// (empty) default, so an invalid list never counts as declared.
+test('normalizePolicyConfig keeps a valid ciGate.substituteRequiredChecks list and treats every invalid shape as unset', () => {
+  assert.deepEqual(
+    normalizePolicyConfig({
+      ciGate: {
+        substituteRequiredChecks: [' local/ci ', 'local/idd-doctor'],
+      },
+    }).ciGate.substituteRequiredChecks,
+    ['local/ci', 'local/idd-doctor'],
+  );
+  for (const value of [
+    [],
+    'local/ci',
+    ['local/ci', ''],
+    ['local/ci', ' '],
+    ['local/ci', 3],
+    null,
+  ]) {
+    assert.deepEqual(
+      normalizePolicyConfig({ ciGate: { substituteRequiredChecks: value } })
+        .ciGate.substituteRequiredChecks,
+      [],
+      `unset for ${JSON.stringify(value)}`,
+    );
+  }
+  assert.deepEqual(
+    normalizePolicyConfig({}).ciGate.substituteRequiredChecks,
+    [],
   );
 });
 
