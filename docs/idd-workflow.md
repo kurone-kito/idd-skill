@@ -3579,32 +3579,33 @@ for each helper's phase role.
 The execution loop is cross-agent, while PR review policy is a
 repository choice. See
 [IDD review policy profiles](idd-review-policy-profiles.md) before
-customizing the default Copilot advisory behavior.
+customizing the default review policy.
 
-## Default PR policy: Copilot advisory review
+## Default PR policy: quiet-window review wait
 
-The core IDD flow is cross-agent, but this repository's distributed
-default PR policy still includes a GitHub Copilot advisory review step
-in later PR phases.
+The core IDD flow is cross-agent, and the distributed default PR policy,
+`quiet-window`, does not depend on any one review bot. In later PR phases it
+waits for reviews from any bot or person until a quiet window passes with
+no new review activity (see the
+[quiet-window profile](idd-review-policy-profiles.md#quiet-window-profile)).
 
-- `idd-review-fix.instructions.md` can request a GitHub Copilot
-  re-review for the current PR head.
+- Configured reviewers (`reviewWait.requestReviewers`) are requested, and
+  every review that arrives is triaged.
 - `idd-merge.instructions.md` can wait or hold based on that GitHub
   review state.
-- This dependency is on GitHub's review integration, not on every local
-  agent using Copilot as its CLI.
-- Adopters who do not want that default PR policy should choose another
-  review policy profile, apply the matching
-  `profiles/<profile>/README.md` artifact, and follow the PR review
+- The `copilot-advisory` profile still works; it keeps the GitHub Copilot
+  advisory wait and re-review request.
+- Adopters who want a profile other than `quiet-window` and
+  `copilot-advisory` should choose another review policy profile, apply the
+  matching `profiles/<profile>/README.md` artifact, and follow the PR review
   profile edit-surface checklist in
   [IDD review policy profiles](idd-review-policy-profiles.md).
-- Expect non-default profile changes to cover review-fix, advisory-wait,
+- Expect those profile changes to cover review-fix, advisory-wait,
   pre-merge, merge, review-snapshot, and review-triage surfaces; the
   exact edits vary by profile.
 
-Non-Copilot agents can still drive the workflow end to end, but they
-should expect those later phases to interact with Copilot as a GitHub
-reviewer because that is part of this repository's current PR policy.
+Non-Copilot agents can drive the workflow end to end under `quiet-window`:
+its review wait does not depend on any one review bot.
 
 ## Maintainer-Authorized External-Check Waivers
 

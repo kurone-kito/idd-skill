@@ -1,7 +1,7 @@
 ---
 type: guide
 title: IDD Review Policy Profiles
-description: Names the supported PR review policy profiles and the instruction files an adopter must edit to select one other than the Copilot-advisory default.
+description: Names the supported PR review policy profiles and the instruction files an adopter must edit to select one other than the quiet-window or copilot-advisory profiles.
 tags: [review-policy, profiles]
 ---
 
