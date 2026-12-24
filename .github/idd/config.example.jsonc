@@ -680,7 +680,8 @@
   // keeps its default.
   // "critiqueLoop": {
   //   // After this many C-phase loops, the remaining Low-severity accepted
-  //   // findings may be skipped once fix-validate passes.
+  //   // findings may be skipped once fix-validate passes. Since the C phase
+  //   // runs at most two critique passes, only the value 1 has an effect.
   //   "cPhaseLowSeveritySkipAfter": 2,
   //   // Consecutive E10 passes without progress before the loop stops: a
   //   // recurring Medium or High finding holds for a maintainer, and Low-only
