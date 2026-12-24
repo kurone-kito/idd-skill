@@ -8,9 +8,9 @@ tags: [review-policy, profiles]
 # IDD Review Policy Profiles
 
 IDD separates the execution loop from the pull request review policy as
-much as possible. The default template still ships with a GitHub Copilot
-advisory review step, but adopters should choose a profile explicitly
-before they treat the imported workflow as final.
+much as possible. The default template ships with the `quiet-window`
+review policy, which works with any reviewer, but adopters should choose
+a profile explicitly before they treat the imported workflow as final.
 
 This page names the supported policy shapes and the instruction files
 that need customization when a repository does not use the default.
@@ -19,16 +19,18 @@ that need customization when a repository does not use the default.
 
 | Profile            | Use when                                                                                      | Review signal                                                                                                                                                                                                                                                                                           | Merge gate                                                                                            |
 | ------------------ | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `copilot-advisory` | The repository wants the distributed default.                                                 | GitHub Copilot is requested after review-fix pushes and before merge freshness checks, unless the head is settled by the low-risk tier: the convergence verdict's lowRiskTier.tier is "low-risk", AND the helper outcome is SATISFIED, AND copilotPending is false, AND sameHeadMarkerPresent is false. | CI, human/required reviewer states, unresolved conversations, and the Copilot advisory wait.          |
+| `quiet-window`     | The repository wants the distributed default: reviews from any bot or person.                 | Configured reviewers are requested; every review that arrives is triaged.                                                                                                                                                                                                                               | CI, human/required reviewer states, unresolved conversations, and the quiet-window review wait.       |
+| `copilot-advisory` | The repository wants GitHub Copilot as its advisory reviewer.                                 | GitHub Copilot is requested after review-fix pushes and before merge freshness checks, unless the head is settled by the low-risk tier: the convergence verdict's lowRiskTier.tier is "low-risk", AND the helper outcome is SATISFIED, AND copilotPending is false, AND sameHeadMarkerPresent is false. | CI, human/required reviewer states, unresolved conversations, and the Copilot advisory wait.          |
 | `human-required`   | A maintainer, CODEOWNER, or required reviewer must approve every PR.                          | Human review is the authoritative review signal.                                                                                                                                                                                                                                                        | CI, branch protection, required reviewer approval, and unresolved conversations.                      |
 | `no-advisory`      | The repository intentionally relies on CI and branch protection without an advisory reviewer. | No bot advisory reviewer is requested by IDD.                                                                                                                                                                                                                                                           | CI, branch protection, human review only when configured outside IDD, and unresolved conversations.   |
 | `external-bot`     | The repository wants a non-Copilot advisory bot.                                              | A named review bot provides advisory feedback with a stable completion signal.                                                                                                                                                                                                                          | CI, human/required reviewer states, unresolved conversations, and the external bot's advisory signal. |
-| `quiet-window`     | The repository wants reviews from any bot or person without depending on one bot.             | Configured reviewers are requested; every review that arrives is triaged.                                                                                                                                                                                                                               | CI, human/required reviewer states, unresolved conversations, and the quiet-window review wait.       |
 
 ## Default Profile
 
-`copilot-advisory` is the only profile implemented directly by the
-distributed template. It keeps the current behavior:
+`quiet-window` is the distributed default. The phase files implement it
+directly, so it needs no edits; see
+[Quiet-Window Profile](#quiet-window-profile). `copilot-advisory` keeps
+working unchanged, with this behavior:
 
 - E14 can request a Copilot re-review for the current PR head.
 - F2 and F3 can wait or hold based on Copilot advisory state.
@@ -36,7 +38,7 @@ distributed template. It keeps the current behavior:
   comments and CI advisory comments are handled as PATH B feedback
   during review triage.
 
-Use this profile when GitHub Copilot pull request review is available
+Use `copilot-advisory` when GitHub Copilot pull request review is available
 and the operator accepts it as an advisory signal rather than a required
 human approval.
 
@@ -279,12 +281,28 @@ Apply these shared checks for every profile:
 - Run the repository's documented validation commands after editing
   docs or phase instructions.
 
+### `quiet-window` Edit Surface
+
+Use the distributed template behavior when reviews may come from any bot or
+person.
+
+- Documentation: record that the repository uses `quiet-window`.
+- Phase instructions: no edits. The imported phase files route to
+  [Quiet-Window Profile](#quiet-window-profile) when `reviewPolicy` is
+  `quiet-window`.
+- Policy values: set `"reviewPolicy": "quiet-window"`, and record whether the
+  repository keeps or tunes the `reviewWait` keys listed in
+  [IDD policy constants](policy-constants.md#review-wait-defaults).
+- Verification evidence: confirm that a pull request reaches F2 with no
+  `review-quiet-window` blocker once the quiet window has elapsed.
+
 ### `copilot-advisory` Edit Surface
 
-Use the distributed template behavior when Copilot advisory review is
-available and desired.
+Use the Copilot advisory behavior when Copilot advisory review is available
+and desired.
 
-- Documentation: record that the repository keeps `copilot-advisory`.
+- Documentation: record that the repository uses `copilot-advisory`, and set
+  `reviewPolicy` to that value in `.github/idd/config.json`.
 - Phase instructions: keep
   `.github/instructions/idd-advisory-wait.instructions.md`,
   `.github/instructions/idd-review-fix.instructions.md`,
@@ -292,7 +310,7 @@ available and desired.
   `.github/instructions/idd-merge.instructions.md`,
   `.github/instructions/idd-review-snapshot.instructions.md`, and
   `.github/instructions/idd-review-triage.instructions.md` aligned with
-  the imported default.
+  the imported phase files.
 - Policy values: record whether the repository keeps or customizes the
   advisory wait and request-cap defaults listed in
   [IDD policy constants](policy-constants.md).
@@ -437,10 +455,10 @@ warning.
   from the companion `idd-advisory-convergence-comment.yml`
   workflow. Ordinary human prose does not create or cancel the
   required check.
-- **`reviewPolicy`.** `human-required` and `no-advisory` make
-  `advisory-convergence` `not_applicable` (ready without Copilot
-  clauses). `copilot-advisory`, `external-bot`, absent, or an
-  invalid value keep today's primary-bot applicability. Do not
+- **`reviewPolicy`.** `quiet-window`, `human-required`, and
+  `no-advisory` make `advisory-convergence` `not_applicable` (ready
+  without Copilot clauses). `copilot-advisory`, `external-bot`, absent,
+  or an invalid value keep today's primary-bot applicability. Do not
   register the check as required unless the chosen policy actually
   wants an advisory-bot gate.
 
@@ -866,23 +884,26 @@ whether or not it is a regression.
 Before considering onboarding complete, record the selected profile in
 the target repository's local documentation or onboarding notes.
 
-- Choose `copilot-advisory` when the default GitHub Copilot advisory
-  path is available and desired.
+- Choose `quiet-window` (the distributed default) when reviews may come
+  from any bot or person and the wait should end on a quiet window.
+- Choose `copilot-advisory` when the GitHub Copilot advisory path is
+  available and desired.
 - Choose `human-required` when human approval is mandatory.
 - Choose `no-advisory` only after confirming the repository accepts CI
   and branch protection as sufficient gates.
 - Choose `external-bot` only after proving the bot's reviewer identity,
   current-head coverage signal, and wait/timeout behavior.
-- For any non-default PR review profile, apply the matching artifact
-  from `profiles/` and record its verification evidence.
+- For any profile other than `quiet-window` and `copilot-advisory`,
+  apply the matching artifact from `profiles/` and record its
+  verification evidence.
 - Record the review-thread resolution profile separately. Keep
   `fast-agent-resolve` for the distributed default, or customize the
   phase files listed above before choosing `hybrid-reviewer-ack` or
   `strict-reviewer-resolve`.
 - Complete the matching PR review profile edit-surface checklist before
   marking onboarding done. Documentation-only recording is sufficient
-  only for `copilot-advisory` when the imported default remains
-  unchanged.
+  only for `quiet-window` or `copilot-advisory` when the imported phase
+  files remain unchanged.
 
 Changing the profile is a workflow change, not only a documentation
 change. Update the phase files that enforce review and merge behavior in
