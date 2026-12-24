@@ -30,7 +30,11 @@ import {
 } from './autopilot-suitability.mts';
 import { parseCliArgs } from './cli-args.mts';
 import { extractRoadmapMarkerId } from './discover-roadmap-graph.mts';
-import { deriveGhHttpStatus, ghErrorText } from './gh-http-status.mts';
+import {
+  deriveGhHttpStatus,
+  ghErrorText,
+  isPlanLimitedGovernanceRead,
+} from './gh-http-status.mts';
 import type { HelperCliResult } from './helper-cli-runner.mts';
 import {
   applyHelperCliOutcomeWhenDisabled,
@@ -4567,6 +4571,11 @@ export function isBranchProtectionUnreadable(
  *   no masking happened here, so the message must not claim GitHub
  *   "returned a 404 instead of a 403" when a 403 (or 401) is exactly what
  *   it returned (C1 self-review, idd-skill#3075).
+ * - `'plan-limited'`: the caught error is a `403` that
+ *   {@link isPlanLimitedGovernanceRead} recognizes: the repository's plan
+ *   removed rulesets and branch protection. No permission fixes it, so the
+ *   warning names the plan limit and skips the `administration: read`
+ *   remedy (observed 2026-12-24, issue `#5734`).
  * - `'other'`: every other catch-block cause (network failure, `5xx`,
  *   timeout, or a status `deriveGhHttpStatus` could not determine) --
  *   unrelated to `administration: read`, so it gets a generic diagnostic
@@ -4575,11 +4584,12 @@ export function isBranchProtectionUnreadable(
 export type BranchProtectionUnreadableCause =
   | 'ambiguous-404'
   | 'explicit-permission-denied'
+  | 'plan-limited'
   | 'other';
 
 /**
  * Classify a `checkGithubReadiness` catch-block error's derived HTTP status
- * (and raw error text) into the two catch-block-only
+ * (and raw error text) into the catch-block-only
  * {@link BranchProtectionUnreadableCause} values. Extracted as its own pure
  * function -- mirroring this file's existing "pure so testable without
  * mocking `gh`" pattern ({@link isBranchProtectionUnreadable},
@@ -4594,12 +4604,17 @@ export type BranchProtectionUnreadableCause =
  * genuine permission denial uses (C1 self-review, idd-skill#3075): a `403`
  * alone cannot tell the two apart, and reporting a token-permission gap for
  * a transient rate limit would be as misleading as this function's original
- * unconditional `GITHUB_TOKEN` claim.
+ * unconditional `GITHUB_TOKEN` claim. A `403` that
+ * {@link isPlanLimitedGovernanceRead} recognizes is `'plan-limited'`, checked
+ * first so it never reads as a permission gap.
  */
 export function classifyBranchProtectionUnreadableCatchCause(
   httpStatus: number | null,
   errorText: string,
 ): Exclude<BranchProtectionUnreadableCause, 'ambiguous-404'> {
+  if (isPlanLimitedGovernanceRead(httpStatus, errorText)) {
+    return 'plan-limited';
+  }
   const isPermissionStatus = httpStatus === 401 || httpStatus === 403;
   return isPermissionStatus && !/rate limit/i.test(errorText)
     ? 'explicit-permission-denied'
@@ -4665,6 +4680,15 @@ export function formatBranchProtectionUnreadableWarning(
       `status) -- ` +
       `check gh's own error output, network connectivity, and \`gh auth ` +
       `status\` before assuming a token-permission gap`
+    );
+  }
+  if (cause === 'plan-limited') {
+    return (
+      `branch protection not readable for ${identifier}: GitHub answered ` +
+      `with a 403 that names the repository's plan limit (rulesets and ` +
+      `branch protection are not available on this plan for a private ` +
+      `repository), not a missing permission -- no credential change fixes ` +
+      `it; upgrade the plan or make the repository public`
     );
   }
   const remedy =

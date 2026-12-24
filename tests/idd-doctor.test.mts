@@ -5547,6 +5547,55 @@ test('classifyBranchProtectionUnreadableCatchCause classifies 401 and 403 as exp
   );
 });
 
+test('classifyBranchProtectionUnreadableCatchCause classifies a plan-limit 403 as plan-limited and leaves the other results unchanged', () => {
+  assert.equal(
+    classifyBranchProtectionUnreadableCatchCause(
+      403,
+      'gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)',
+    ),
+    'plan-limited',
+  );
+  assert.equal(
+    classifyBranchProtectionUnreadableCatchCause(
+      403,
+      'gh: API rate limit exceeded (HTTP 403)',
+    ),
+    'other',
+  );
+  assert.equal(
+    classifyBranchProtectionUnreadableCatchCause(
+      403,
+      'gh: Resource not accessible by integration (HTTP 403)',
+    ),
+    'explicit-permission-denied',
+  );
+  assert.equal(
+    classifyBranchProtectionUnreadableCatchCause(
+      401,
+      'gh: Bad credentials (HTTP 401)',
+    ),
+    'explicit-permission-denied',
+  );
+  assert.equal(classifyBranchProtectionUnreadableCatchCause(500, ''), 'other');
+});
+
+test("formatBranchProtectionUnreadableWarning('plan-limited') names the plan limit and the upgrade, and does not send the reader to administration: read", () => {
+  const message = formatBranchProtectionUnreadableWarning(
+    'example-owner',
+    'example-repo',
+    'master',
+    'plan-limited',
+  );
+  assert.match(
+    message,
+    /^branch protection not readable for example-owner\/example-repo:master/,
+  );
+  assert.match(message, /plan limit/);
+  assert.match(message, /upgrade/i);
+  assert.doesNotMatch(message, /administration: read/);
+  assert.doesNotMatch(message, /GITHUB_TOKEN/);
+});
+
 test('classifyBranchProtectionUnreadableCatchCause classifies every other status (and null) as other', () => {
   assert.equal(
     classifyBranchProtectionUnreadableCatchCause(
