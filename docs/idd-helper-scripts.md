@@ -8637,7 +8637,8 @@ to post it is the consuming track's job.
   `status` is `unreadable`, taking precedence over every other status
   (including `success`) so a passing subset of a possibly incomplete
   required-check set is never reported as settled. An explicit `403` on
-  either read still fails the command closed with a non-zero exit,
+  either read that is not a recognized plan `403` (see the plan-limited
+  bullet above) still fails the command closed with a non-zero exit,
   unchanged from before. This command resolves `.github/idd/config.json`
   from the PR's trusted base ref (via the same `loadTrustedIddConfig`
   `pre-merge-readiness` uses, #2373), never the PR worktree's own local
