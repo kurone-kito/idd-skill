@@ -1544,9 +1544,10 @@ disposition no longer holds, or when the revision does not fix a finding
 marked `fixed`. A repeat of a rejected finding that passes the carry-forward
 repeat test is not reopened without new evidence. When the second
 verification still leaves a finding that breaks an acceptance criterion or a
-safety invariant, stop and ask the operator before publishing. Every other
-finding left after the cap becomes a separate follow-up issue or a
-needs-decision item, and it is not added to the draft's body. The review of
+safety invariant, stop and ask the operator before publishing; the
+operator's answer decides whether one more scoped verification review runs.
+Every other finding left after the cap becomes a separate follow-up issue or
+a needs-decision item, and it is not added to the draft's body. The review of
 a roadmap body revised only by writing child numbers into `## Tracks` covers
 only `## Tracks` and does not count toward this cap.
 
