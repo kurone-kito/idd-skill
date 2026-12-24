@@ -99,9 +99,13 @@ the failure outcome, and the activation rules.
 
 ## 2. Choose the Review Policy
 
-Before the first full loop, decide whether the default Copilot advisory
-review policy applies. If it does not, choose another profile from
-`docs/idd-review-policy-profiles.md`, apply the matching
+Before the first full loop, decide whether the default `quiet-window` review
+policy applies. It accepts reviews from any bot or person, ends its review
+wait after `reviewWait.quietWindow` (default 30 minutes) passes with no new
+review activity, and needs no phase-file edits; see the
+[quiet-window profile](idd-review-policy-profiles.md#quiet-window-profile).
+If you choose a profile other than `quiet-window` and `copilot-advisory`,
+choose it from `docs/idd-review-policy-profiles.md`, apply the matching
 `profiles/<profile>/README.md` artifact, and capture its verification
 evidence before agents reach PR review and merge phases.
 

@@ -13,8 +13,8 @@ multi-agent GitHub automation.
    import to the first IDD loop.
 5. Read `docs/customization.md` before changing review, merge, CI, or
    discovery policy.
-6. Choose a PR review policy profile. If it is non-default, apply the
-   matching profile artifact from `profiles/`.
+6. Choose a PR review policy profile. If it is neither `quiet-window` nor
+   `copilot-advisory`, apply the matching profile artifact from `profiles/`.
 7. Choose and record a merge policy in repository documentation while
    reviewing `docs/permissions.md` before granting credentials to
    unattended or merge-capable agents.
@@ -56,13 +56,16 @@ issues through the normal IDD loop.
 
 ## Default PR policy note
 
-The distributed template is cross-agent for execution, but its later PR
-phases include a GitHub Copilot advisory review step by default. If an
-adopter does not want that PR policy, they should choose a profile in
-`docs/idd-review-policy-profiles.md` and apply the matching artifact
-from `profiles/`. The artifact records the complete edit surface,
-adopter-owned values, and verification evidence for the selected
-non-default profile.
+The distributed template is cross-agent for execution. Its later PR
+phases use the `quiet-window` review policy by default: reviews from any
+bot or person count, the review wait ends after `reviewWait.quietWindow`
+(default 30 minutes) passes with no new review activity, and no phase-file
+edits are needed. The `copilot-advisory` and `external-bot` profiles still
+work. If an adopter wants a profile other than `quiet-window` and
+`copilot-advisory`, they should choose it in
+`docs/idd-review-policy-profiles.md` and apply the matching artifact from
+`profiles/`. The artifact records the complete edit surface, adopter-owned
+values, and verification evidence for the selected profile.
 
 ## Merge credential policy note
 
@@ -220,7 +223,7 @@ skills/idd-spec-audit/references/report-template.md
 
 See `docs/idd-workflow.md` for the distinction between cross-agent
 execution and PR review policy, and
-`docs/idd-review-policy-profiles.md` for the default Copilot-backed
+`docs/idd-review-policy-profiles.md` for the default `quiet-window`
 policy plus alternatives.
 
 When maintaining the idd-skill source repository, keep `skills/issue-authoring/`
