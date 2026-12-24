@@ -143,6 +143,45 @@ export function classifyInaccessibleIssueLookup(
 }
 
 /**
+ * Wording GitHub puts in the body of the `403` it returns for the branch
+ * protection and ruleset reads of a private repository whose plan does not
+ * include them: "Upgrade to GitHub Pro or make this repository public to
+ * enable this feature." Compared case-insensitively. This is the one place
+ * the phrase lives; callers use {@link isPlanLimitedGovernanceRead} instead
+ * of repeating it (observed 2026-12-24, issue `#5734`).
+ */
+const PLAN_LIMITED_403_WORDING = /upgrade to github pro/i;
+
+/**
+ * Whether a failed governance read (branch protection, branch rules or
+ * ruleset) was refused because the repository's plan removed the feature,
+ * rather than because the credential lacks a permission. Only a `403` whose
+ * text carries the plan-limit wording counts: a `403` with any other text (a
+ * missing permission, a rate limit) and any other status, even one whose text
+ * quotes the phrase, return `false`. Pure over a status and a text so
+ * `idd-doctor`'s classifier, which already holds both, can call it.
+ */
+export function isPlanLimitedGovernanceRead(
+  httpStatus: number | null,
+  errorText: string,
+): boolean {
+  return httpStatus === 403 && PLAN_LIMITED_403_WORDING.test(errorText);
+}
+
+/**
+ * {@link isPlanLimitedGovernanceRead} for a failed `gh` invocation error:
+ * the status comes from {@link deriveGhHttpStatus} (it reads `(HTTP 403)`
+ * from the error text) and the text from {@link ghErrorText}.
+ */
+// audit:ignore-dead-export: first production caller lands in a later child of #5734
+export function isPlanLimitedGovernanceError(error: unknown): boolean {
+  return isPlanLimitedGovernanceRead(
+    deriveGhHttpStatus(error),
+    ghErrorText(error),
+  );
+}
+
+/**
  * Extract the most useful diagnostic text from a failed `gh` invocation (an
  * `execFileSync`-shaped error): stderr first (where `gh` writes most error
  * explanations), then stdout, then the generic Error message, joined so a
