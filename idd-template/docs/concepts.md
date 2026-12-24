@@ -100,16 +100,19 @@ for scoring, disposition, and marker requirements.
 
 ## Advisory Review Waits
 
-The distributed default PR policy includes GitHub Copilot as an
-advisory reviewer. Advisory review can lag behind CI or human review, so
-IDD has a wait protocol that decides when to keep waiting, request a
-re-review, proceed, or hold.
+The distributed default PR policy, `quiet-window`, waits for reviews from any
+bot or person. The wait ends after `reviewWait.quietWindow` (default 30
+minutes) passes with no new review activity, and it needs no phase-file edits.
+Review can lag behind CI or human review, so IDD has a wait protocol that
+decides when to keep waiting, request a re-review, proceed, or hold.
 
 This is a policy choice, not a requirement of the core issue and claim
-model. Repositories that do not want the default Copilot advisory policy
-can choose another review profile and update the listed phase files.
+model. Repositories that want a different review policy can choose another
+review profile and update the listed phase files. The `copilot-advisory`
+and `external-bot` profiles still work.
 
-See [review policy profiles](idd-review-policy-profiles.md) and the
+See [review policy profiles](idd-review-policy-profiles.md#quiet-window-profile)
+and the
 [advisory wait protocol](../.github/instructions/idd-advisory-wait.instructions.md).
 
 ## Merge Freshness Gates

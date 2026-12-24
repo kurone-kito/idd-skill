@@ -237,9 +237,10 @@ not soften.
 
 ## Advisory Review Defaults
 
-The distributed PR policy is `copilot-advisory`. These values apply to
-that profile and remain policy defaults until the relevant instruction
-files are edited.
+The distributed PR policy is `quiet-window`; its keys are listed under
+[Review Wait Defaults](#review-wait-defaults). These values apply to the
+`copilot-advisory` and `external-bot` profiles, which still work, and remain
+policy defaults until the relevant instruction files are edited.
 
 The current policy schema and helper runtime now support
 `.github/idd/config.json` `advisoryWait.requestCap`,
