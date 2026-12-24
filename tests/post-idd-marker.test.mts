@@ -7900,6 +7900,109 @@ test('operation-local CI agreement failure keeps the capture and does not publis
   );
 });
 
+// Issue #5739: a plan-limited required-check read with no declared
+// `ciGate.substituteRequiredChecks` list is a permanent hold. The watermark
+// refuses it as a `ci-read` refusal that names the cause, as the plan 403 did
+// before it was recognized, instead of deferring "until checks pass".
+const PLAN_LIMIT_403 = Object.assign(new Error('Command failed'), {
+  status: 1,
+  stderr:
+    'gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)',
+});
+
+function planLimitedWatermarkPort(checkNames: string[]) {
+  const base = createFakeProviderAdapter({
+    changeRequestBranchAndChecks: {
+      3592: {
+        headSha: OPERATION_LOCAL_SHA,
+        baseRefName: 'main',
+        statusCheckRollup: checkNames.map((name) => ({
+          __typename: 'CheckRun',
+          name,
+          status: 'COMPLETED',
+          conclusion: 'SUCCESS',
+          workflowName: 'push',
+          detailsUrl: 'https://example/run',
+          startedAt: '2026-06-25T10:55:00Z',
+          completedAt: '2026-06-25T11:00:00Z',
+        })),
+      },
+    },
+  });
+  return {
+    ...base,
+    listBranchRules: () => {
+      throw PLAN_LIMIT_403;
+    },
+    getBranchProtection: () => {
+      throw PLAN_LIMIT_403;
+    },
+  };
+}
+
+function planLimitedWatermarkDecision(
+  checkNames: string[],
+  ciGate: Record<string, unknown>,
+) {
+  const agreement = readWatermarkRequiredCiAgreement({
+    prNumber: 3592,
+    owner: 'o',
+    repo: 'r',
+    globalOnly: false,
+    createPort: () => planLimitedWatermarkPort(checkNames),
+    loadTrustedConfig: () => ({ ciGate }),
+  });
+  return runOperationLocalSnapshotWatermark({
+    prNumber: 3592,
+    expectedHeadSha: OPERATION_LOCAL_SHA,
+    collectRichActivity: () => operationLocalSnapshot(),
+    readRequiredCiAgreement: () => agreement,
+  });
+}
+
+test('#5739: a plan-limited read with no declared list refuses the watermark as a ci-read refusal that names the cause', () => {
+  // Every check is green and still no result can clear the hold.
+  const result = planLimitedWatermarkDecision(['lint'], {});
+  assert.equal(result.decision, 'refuse');
+  assert.equal(result.reasonCode, 'ci-read');
+  assert.match(result.reason ?? '', /could not read required-check state/);
+  assert.match(result.reason ?? '', /no server-side branch protection/);
+  assert.match(result.reason ?? '', /ciGate\.substituteRequiredChecks/);
+  assert.match(result.reason ?? '', /on the base branch/);
+  assert.doesNotMatch(result.reason ?? '', /once they pass/);
+  assert.equal(
+    (result.snapshot as { headSha: string }).headSha,
+    OPERATION_LOCAL_SHA,
+  );
+});
+
+test('#5739: a plan-limited read with a declared list judges the declared names as usual', () => {
+  const ciGate = { substituteRequiredChecks: ['local/ci'] };
+  // The declared check has no run yet: the ordinary deferral.
+  const waiting = planLimitedWatermarkDecision(['lint'], ciGate);
+  assert.equal(waiting.decision, 'defer');
+  assert.equal(waiting.reasonCode, 'required-checks');
+  // The declared check passed: the watermark publishes.
+  const passing = planLimitedWatermarkDecision(['local/ci'], ciGate);
+  assert.equal(passing.decision, 'publish');
+  assert.equal(passing.reasonCode, 'publish');
+});
+
+test('#5739: the planLimitedHold refusal ranks with the required-check read, ahead of the head and base checks', () => {
+  const result = runOperationLocalSnapshotWatermark({
+    prNumber: 3592,
+    expectedHeadSha: 'b'.repeat(40),
+    collectRichActivity: () => operationLocalSnapshot(),
+    readRequiredCiAgreement: () => ({
+      ...passingAgreement(),
+      requiredChecksPassing: false,
+      planLimitedHold: true,
+    }),
+  });
+  assert.equal(result.decision, 'refuse');
+  assert.equal(result.reasonCode, 'ci-read');
+});
+
 // #3655: the one-command watermark path must not refuse a courtesy ack that
 // only follows a cosmetic in-place edit of an advisory-bot comment. The
 // timestamps sit before the stub's passing check (2026-06-25T11:00:00Z).

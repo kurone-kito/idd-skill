@@ -1254,6 +1254,14 @@ export interface RequiredCiHeadAgreement {
    * returned; the base-ref guard treats both as a mismatch.
    */
   baseRefName?: string;
+  /**
+   * Issue #5739: `true` when the required-check read was plan-limited and no
+   * `ciGate.substituteRequiredChecks` list is declared (the rollup status is
+   * `plan-limited`). No check result can clear that hold, so a watermark
+   * refuses and names the cause instead of deferring until checks pass.
+   * Absent in every other case.
+   */
+  planLimitedHold?: true;
 }
 
 /** Project a CI-wait summary onto {@link RequiredCiHeadAgreement}. */
@@ -1276,6 +1284,9 @@ export function requiredCiHeadAgreementFromSummary(
       : [],
     latestPassingCompletedAt: latestPassingCompletedAt(summary),
     baseRefName: (summary.baseRefName ?? '').trim(),
+    ...(summary.requiredChecks.status === 'plan-limited'
+      ? { planLimitedHold: true as const }
+      : {}),
   };
 }
 

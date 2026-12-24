@@ -8603,6 +8603,9 @@ to post it is the consuming track's job.
   absent when every read is readable, and the list is then ignored.
   `pre-merge-readiness` reports the same field on its `ci` block and, when
   no list is declared, names the plan limit in its `ci` blocker detail.
+  With no list declared, `post-idd-marker --type watermark --from-pr`
+  refuses with a `ci-read` reason that names the plan limit and the
+  setting, because no check result can clear the hold.
 - **Source-pinned required checks**: when a ruleset `workflows` rule or an
   app/integration-pinned classic required check is in force but cannot be
   enumerated by name, `requiredCheckSourcePinned` is `true` and `status` is

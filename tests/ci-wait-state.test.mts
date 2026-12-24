@@ -2811,3 +2811,38 @@ test('#5739: a declared name survives the global-only re-filter', () => {
   assert.deepEqual(unset.requiredChecks.names, []);
   assert.equal(unset.requiredChecks.status, 'plan-limited');
 });
+
+test('#5739: requiredCiHeadAgreementFromSummary carries planLimitedHold only for the plan-limited hold', () => {
+  const hold = requiredCiHeadAgreementFromSummary(
+    collectPlanLimited({ rules: 'plan', protection: 'plan' }),
+  );
+  assert.equal(hold.planLimitedHold, true);
+  assert.equal(hold.requiredChecksPassing, false);
+
+  // With the list declared the hold is lifted, so the flag is absent and the
+  // verdict follows the declared names.
+  const declared = requiredCiHeadAgreementFromSummary(
+    collectPlanLimited(
+      {
+        rules: 'plan',
+        protection: 'plan',
+        rollup: [checkRun({ name: 'local/ci' })],
+      },
+      { substituteRequiredChecks: ['local/ci'] },
+    ),
+  );
+  assert.equal('planLimitedHold' in declared, false);
+  assert.equal(declared.requiredChecksPassing, true);
+
+  // An untrusted 404 beside a plan 403 stays `unreadable`: no flag.
+  const unreadable = requiredCiHeadAgreementFromSummary(
+    collectPlanLimited({ rules: 'plan', protection: 'not-found' }),
+  );
+  assert.equal('planLimitedHold' in unreadable, false);
+
+  // Readable reads: no flag.
+  const readable = requiredCiHeadAgreementFromSummary(
+    collectPlanLimited({ rules: 'ok', protection: 'ok' }),
+  );
+  assert.equal('planLimitedHold' in readable, false);
+});

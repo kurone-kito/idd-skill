@@ -894,6 +894,9 @@ export function requiredCiHeadAgreementFromSummary(summary) {
       : [],
     latestPassingCompletedAt: latestPassingCompletedAt(summary),
     baseRefName: (summary.baseRefName ?? '').trim(),
+    ...(summary.requiredChecks.status === 'plan-limited'
+      ? { planLimitedHold: true }
+      : {}),
   };
 }
 /**
