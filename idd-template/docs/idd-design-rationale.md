@@ -1357,15 +1357,16 @@ kurone-kito/idd-skill#2552).
 
 ### C1/E10 — Evidence-grounded self-review with a round cap
 
-The operator asked on 2026-12-20 (roadmap `#5655`) whether adversarial
-self-review costs more quality than it adds. The repository records and the
-published research both give a mixed answer, so the rules bound and ground
-self-review instead of removing it.
+The operator asked on 2026-12-20 (roadmap `kurone-kito/idd-skill#5655`)
+whether adversarial self-review costs more quality than it adds. The
+idd-skill repository records and the published research both give a mixed
+answer, so the rules bound and ground self-review instead of removing it.
 
-**What the repository recorded.** Observed 2026-10-13 in issue `#4101`:
-repeated authoring findings cost about 100,000 reviewer tokens per round.
-Issue `#3943` (2026-10-09) recorded that about ten E10 passes on issue
-`#3878` handled wording-level Low findings before
+**What the idd-skill repository recorded.** Observed 2026-10-13 in issue
+`kurone-kito/idd-skill#4101`: repeated authoring findings cost about
+100,000 reviewer tokens per round. Issue `kurone-kito/idd-skill#3943`
+(2026-10-09) recorded that about ten E10 passes on issue
+`kurone-kito/idd-skill#3878` handled wording-level Low findings before
 `critiqueLoop.e10MaxPasses` existed.
 
 **What research reports.** Each claim carries its source type, because the
