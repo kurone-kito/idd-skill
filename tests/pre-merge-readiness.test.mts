@@ -25801,6 +25801,15 @@ function tierFixture(options: TierFixtureOptions = {}): FakeProviderFixture {
       },
     },
     changeRequestHeadShas: { [TIER_PR]: options.headSha ?? TIER_HEAD },
+    // The advisory-wait CLI state also reads the base ref its policy is
+    // loaded at (issue #5753).
+    changeRequestHeadShaAndAuthor: {
+      [TIER_PR]: {
+        headSha: options.headSha ?? TIER_HEAD,
+        authorLogin: 'author',
+        baseRefName: 'main',
+      },
+    },
     comments: {
       [TIER_PR]:
         options.markerAgeMinutes === undefined ||
@@ -25978,6 +25987,7 @@ function tierCliState(
         now: TIER_NOW,
         clock: () => TIER_NOW_MS,
         readChangedFilesRecord: reader,
+        loadTrustedConfig: () => null,
       }),
     ),
   );

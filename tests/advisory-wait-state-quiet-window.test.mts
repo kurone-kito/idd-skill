@@ -4,12 +4,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { resolveReviewWaitPolicy } from '../src/scripts/advisory-wait-policy.mts';
+import {
+  resolveAdvisoryWaitPolicy,
+  resolveReviewWaitPolicy,
+} from '../src/scripts/advisory-wait-policy.mts';
 import {
   type AdvisoryWaitStateReport,
   readAdvisoryWaitState,
   readReviewQuietWindow,
 } from '../src/scripts/advisory-wait-state.mts';
+import type {
+  IddConfig,
+  loadTrustedIddConfig,
+} from '../src/scripts/idd-config.mts';
 import {
   renderReviewAckMarker,
   renderReviewWaitSkipMarker,
@@ -27,8 +34,10 @@ import { loadJson, validate } from '../src/scripts/validate-schemas.mts';
 
 // Roadmap #5654 / issue #5663: `readAdvisoryWaitState` adds a `reviewWait`
 // block under the `quiet-window` review policy and only then. Every case
-// builds its port with the in-memory fake provider adapter and writes the
-// policy config to a temporary working directory, so no real `gh` call is made.
+// builds its port with the in-memory fake provider adapter and injects the
+// policy config through `loadTrustedConfig` (issue #5753: the helper reads it
+// at the pull request's base ref, never from the working tree), so no real
+// `gh` call is made.
 
 const advisoryWaitStateSchema = loadJson(
   'schemas/advisory-wait-state.schema.json',
@@ -69,6 +78,9 @@ function fixture(overrides: Partial<FakeProviderFixture>): FakeProviderFixture {
   return {
     viewerLogin: 'idd-bot',
     changeRequestHeadShas: { [PR]: SHA },
+    changeRequestHeadShaAndAuthor: {
+      [PR]: { headSha: SHA, authorLogin: 'author', baseRefName: 'main' },
+    },
     reviews: { [PR]: [CODERABBIT_REVIEW] },
     comments: { [PR]: [] },
     headObservedAtByChangeRequest: { [PR]: HEAD_OBSERVED_AT },
@@ -100,14 +112,20 @@ function withConfigCwd<T>(config: Record<string, unknown>, run: () => T): T {
   }
 }
 
+/** A loader that returns `config` whatever the arguments. */
+function loaderOf(config: Record<string, unknown> | null) {
+  return (() => config) as typeof loadTrustedIddConfig;
+}
+
 function readReport(
   config: Record<string, unknown>,
   overrides: Partial<FakeProviderFixture> = {},
   input: typeof INPUT = INPUT,
 ): AdvisoryWaitStateReport {
-  return withConfigCwd(config, () =>
-    readAdvisoryWaitState(createFakeProviderAdapter(fixture(overrides)), input),
-  );
+  return readAdvisoryWaitState(createFakeProviderAdapter(fixture(overrides)), {
+    ...input,
+    loadTrustedConfig: loaderOf(config),
+  });
 }
 
 const QUIET_WINDOW = { reviewPolicy: 'quiet-window' };
@@ -150,9 +168,10 @@ function recordingPort(overrides: Partial<FakeProviderFixture> = {}): {
 
 test('under copilot-advisory the report has no reviewWait key and makes no extra read', () => {
   const { port, calls } = recordingPort();
-  const report = withConfigCwd({ reviewPolicy: 'copilot-advisory' }, () =>
-    readAdvisoryWaitState(port, INPUT),
-  );
+  const report = readAdvisoryWaitState(port, {
+    ...INPUT,
+    loadTrustedConfig: loaderOf({ reviewPolicy: 'copilot-advisory' }),
+  });
   // Positive control: the recorder sees the reads the helper does make.
   assert.ok(calls.includes('listReviews'));
   assert.equal('reviewWait' in report, false);
@@ -472,4 +491,110 @@ test('a skip comment for another head, by an untrusted author, or edited leaves 
     });
     assert.equal(report.reviewWait?.outcome, 'WAIT', name);
   }
+});
+
+// Issue #5753: the policy comes from the pull request's base ref, loaded once
+// per read, and never from the working tree.
+
+/** A loader that records every argument list it receives. */
+function recordingLoader(result: Record<string, unknown> | null | Error): {
+  load: typeof loadTrustedIddConfig;
+  calls: unknown[][];
+} {
+  const calls: unknown[][] = [];
+  const load = ((...args: unknown[]) => {
+    calls.push(args);
+    if (result instanceof Error) throw result;
+    return result as IddConfig | null;
+  }) as typeof loadTrustedIddConfig;
+  return { load, calls };
+}
+
+/** The config the working tree holds: it must never reach a report. */
+const WORKING_TREE_CONFIG = {
+  reviewPolicy: 'quiet-window',
+  reviewWait: { quietWindow: 'PT1M' },
+  trustedMarkerActors: ['working-tree-actor'],
+  advisoryWait: { requestCap: 7 },
+};
+
+test('the report follows the loader, not the working tree, for the quiet window and the trusted actors', () => {
+  const { load, calls } = recordingLoader({
+    reviewPolicy: 'quiet-window',
+    reviewWait: { quietWindow: 'PT45M' },
+    trustedMarkerActors: ['loader-actor'],
+  });
+  const report = withConfigCwd(WORKING_TREE_CONFIG, () =>
+    readAdvisoryWaitState(
+      createFakeProviderAdapter(
+        fixture({ comments: { [PR]: [ackComment('loader-actor')] } }),
+      ),
+      { ...INPUT, loadTrustedConfig: load },
+    ),
+  );
+  // The window is the loader's PT45M, not the working tree's PT1M.
+  assert.equal(report.reviewWait?.quietWindowMinutes, 45);
+  // The ack by the loader's actor is trusted, so it leaves the anchor on the
+  // review; a working-tree read would leave that actor untrusted and move it.
+  assert.equal(report.reviewWait?.anchorAt, REVIEW_AT);
+  assert.deepEqual(calls, [['o', 'r', 'main']]);
+});
+
+test('a loader that returns null gives the distributed defaults, not the working tree', () => {
+  const { load, calls } = recordingLoader(null);
+  const report = withConfigCwd(WORKING_TREE_CONFIG, () =>
+    readAdvisoryWaitState(createFakeProviderAdapter(fixture({})), {
+      ...INPUT,
+      loadTrustedConfig: load,
+    }),
+  );
+  // The default policy is copilot-advisory, so there is no `reviewWait` key,
+  // and `requestCap` is the default, not the working tree's 7.
+  assert.equal('reviewWait' in report, false);
+  assert.equal(report.requestCap, resolveAdvisoryWaitPolicy({}).requestCap);
+  assert.notEqual(report.requestCap, 7);
+  assert.deepEqual(calls, [['o', 'r', 'main']]);
+});
+
+test('a loader that throws fails the read and no report carries the working-tree values', () => {
+  const { load, calls } = recordingLoader(
+    new Error('cannot confirm .github/idd/config.json at main'),
+  );
+  assert.throws(
+    () =>
+      withConfigCwd(WORKING_TREE_CONFIG, () =>
+        readAdvisoryWaitState(createFakeProviderAdapter(fixture({})), {
+          ...INPUT,
+          loadTrustedConfig: load,
+        }),
+      ),
+    /cannot confirm \.github\/idd\/config\.json at main/,
+  );
+  assert.deepEqual(calls, [['o', 'r', 'main']]);
+});
+
+test('the ref is the base ref, then the default branch, and both empty is an error', () => {
+  const refFor = (
+    baseRefName: string,
+    repositoryDefaultBranch: string | null,
+  ) => {
+    const { load, calls } = recordingLoader(null);
+    readAdvisoryWaitState(
+      createFakeProviderAdapter({
+        ...fixture({}),
+        changeRequestHeadShaAndAuthor: {
+          [PR]: { headSha: SHA, authorLogin: 'author', baseRefName },
+        },
+        repositoryDefaultBranch,
+      }),
+      { ...INPUT, loadTrustedConfig: load },
+    );
+    return calls;
+  };
+  assert.deepEqual(refFor('release/1', 'trunk'), [['o', 'r', 'release/1']]);
+  assert.deepEqual(refFor('', 'trunk'), [['o', 'r', 'trunk']]);
+  assert.throws(
+    () => refFor('', null),
+    /cannot resolve a trusted ref for \.github\/idd\/config\.json: PR #5663 has no baseRefName and the repository's live default branch could not be determined/,
+  );
 });

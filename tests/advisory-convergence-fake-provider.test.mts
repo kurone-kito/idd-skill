@@ -2243,8 +2243,21 @@ for (const gateCase of GATE_CASES) {
       collectWithChangedFiles(collected.port, () =>
         changedFilesRecord(['docs/guide.md']),
       );
+      // Only readAdvisoryWaitState reads the base ref its policy is loaded at
+      // (issue #5753). The collector's fixture stays as it was, because a
+      // `changeRequestHeadShaAndAuthor` entry would also let its second head
+      // read succeed and change the GraphQL count this test compares.
       const waitState = countGraphqlReads(
-        createFakeProviderAdapter(gateFixture),
+        createFakeProviderAdapter({
+          ...gateFixture,
+          changeRequestHeadShaAndAuthor: {
+            [PR_NUMBER]: {
+              headSha: HEAD_SHA,
+              authorLogin: 'author-user',
+              baseRefName: 'main',
+            },
+          },
+        }),
       );
       readAdvisoryWaitState(waitState.port, {
         prNumber: PR_NUMBER,
@@ -2255,6 +2268,7 @@ for (const gateCase of GATE_CASES) {
         agentId: '',
         now: '',
         clock: () => Date.parse('2026-08-01T00:00:00Z'),
+        loadTrustedConfig: () => null,
       });
       assert.equal(collected.graphqlReads(), gateCase.graphqlReads);
       assert.equal(waitState.graphqlReads(), gateCase.graphqlReads);
