@@ -2440,13 +2440,18 @@ test('F3 requires claim-bound stale recovery evidence before allowing a merge', 
 
 // --- #5525: the settled low-risk tier flag ----------------------------------
 
-/** A changed-file record as the production reader returns it. */
+/**
+ * A changed-file record as the production reader returns it. A `complete`
+ * record names the head it was read at, which is the head of the fixtures
+ * ({@link WAIT_SHA}) unless a test passes another one (kurone-kito/idd-skill#5589).
+ */
 function changedRecord(
   paths: string[],
   previousPaths: string[] = [],
   state: 'complete' | 'files-unknown' = 'complete',
+  headRefOid: string | null = state === 'complete' ? WAIT_SHA : null,
 ): ChangedFilesRecord {
-  return { number: WAIT_PR, state, paths, previousPaths };
+  return { number: WAIT_PR, state, paths, previousPaths, headRefOid };
 }
 
 const LOW_RISK_RECORD = changedRecord(['docs/guide.md']);
@@ -2572,6 +2577,76 @@ test('#5525 flag: a settled head with no Copilot review and no same-head marker 
   assert.equal(report.secondaryRequestNeeded, false);
   assert.deepEqual(stub.calls, [['o', 'r', WAIT_PR]]);
   assert.deepEqual(validate(report, advisoryWaitStateSchema), []);
+});
+
+// --- kurone-kito/idd-skill#5589: the files must be bound to the head -------
+
+test('#5589 flag: files read at another head give no exemption, though every head check returns the captured head (A to B to A)', () => {
+  // The captured head is WAIT_SHA (A). The record describes B's docs-only list,
+  // the independent read agrees with it, and the head read after both returns A.
+  const stub = readerStub(
+    changedRecord(['docs/guide.md'], [], 'complete', WAIT_OTHER_SHA),
+  );
+  const report = withEmptyCwd(() =>
+    readAdvisoryWaitState(meteredPort(settledFixture()).port, {
+      ...WAIT_READ,
+      readChangedFilesRecord: stub.reader,
+    }),
+  );
+  assert.equal(report.outcome, 'REQUEST_NEEDED');
+  assert.equal(stub.calls.length, 1);
+});
+
+for (const [name, record] of [
+  ['no head', changedRecord(['docs/guide.md'], [], 'complete', null)],
+  [
+    'a head that is not a commit name',
+    changedRecord(['docs/guide.md'], [], 'complete', 'not-a-commit'),
+  ],
+] as const) {
+  test(`#5589 flag: a record with ${name} gives no exemption`, () => {
+    const stub = readerStub(record);
+    const report = withEmptyCwd(() =>
+      readAdvisoryWaitState(meteredPort(settledFixture()).port, {
+        ...WAIT_READ,
+        readChangedFilesRecord: stub.reader,
+      }),
+    );
+    assert.equal(report.outcome, 'REQUEST_NEEDED');
+  });
+}
+
+test('#5589 flag: a record at the captured head in another letter case still settles the head', () => {
+  // WAIT_SHA is made of digits, so its upper-case form is the same string.
+  // This head holds letters, so the two spellings differ and the case-blind
+  // comparison at the wait site is what lets the record bind.
+  const lettered = 'ab'.repeat(20);
+  assert.notEqual(lettered.toUpperCase(), lettered);
+  const fixture = {
+    ...settledFixture(),
+    changeRequestHeadShas: { [WAIT_PR]: lettered },
+  };
+  const stub = readerStub(
+    changedRecord(['docs/guide.md'], [], 'complete', lettered.toUpperCase()),
+  );
+  const report = withEmptyCwd(() =>
+    readAdvisoryWaitState(meteredPort(fixture).port, {
+      ...WAIT_READ,
+      readChangedFilesRecord: stub.reader,
+    }),
+  );
+  assert.equal(report.outcome, 'SATISFIED');
+  // Control: the same head with a record at another head is refused.
+  const other = readerStub(
+    changedRecord(['docs/guide.md'], [], 'complete', 'cd'.repeat(20)),
+  );
+  const refused = withEmptyCwd(() =>
+    readAdvisoryWaitState(meteredPort(fixture).port, {
+      ...WAIT_READ,
+      readChangedFilesRecord: other.reader,
+    }),
+  );
+  assert.equal(refused.outcome, 'REQUEST_NEEDED');
 });
 
 for (const [name, record] of [
@@ -3085,7 +3160,7 @@ for (const method of [
   });
 }
 
-test('#5525 second read: agreeing paths and renamed-from paths keep the flag, so the outcome is SATISFIED', () => {
+test('#5525 second read: agreeing paths and renamed-from paths no longer keep the flag, because a renamed file is refused the exemption (#5589)', () => {
   const fixture = {
     ...settledFixture(),
     changedFiles: { [WAIT_PR]: ['docs/new.md'] },
@@ -3098,7 +3173,9 @@ test('#5525 second read: agreeing paths and renamed-from paths keep the flag, so
       readChangedFilesRecord: stub.reader,
     }),
   );
-  assert.equal(report.outcome, 'SATISFIED');
+  // The rename sources come from a read that names no head, so the record is
+  // not bound to the head and the docs-only rename loses the exemption.
+  assert.equal(report.outcome, 'REQUEST_NEEDED');
   assert.deepEqual(stub.calls, [['o', 'r', WAIT_PR]]);
 });
 

@@ -1789,11 +1789,17 @@ test('#3998: advisory convergence does not read linked PRs for an issue-plus-PR 
 
 const COPILOT_BOT = 'copilot-pull-request-reviewer[bot]';
 
+/**
+ * A `complete` record names the head it was read at, which is the head of
+ * `noReviewFixture` unless a test passes another one (kurone-kito/idd-skill#5589).
+ */
 function changedFilesRecord(
   paths: string[],
   state: 'complete' | 'files-unknown' = 'complete',
+  headRefOid: string | null = state === 'complete' ? 'a'.repeat(40) : null,
+  previousPaths: string[] = [],
 ): ChangedFilesRecord {
-  return { number: PR_NUMBER, state, paths, previousPaths: [] };
+  return { number: PR_NUMBER, state, paths, previousPaths, headRefOid };
 }
 
 function noReviewFixture(extra: Record<string, unknown> = {}) {
@@ -2410,6 +2416,58 @@ test('#5524: a second read that lists a safety path keeps the check pending and 
           ADVISORY_CONVERGENCE_NEXT_ACTION_TOKEN.REQUEST_REVIEW,
       ),
     );
+  });
+});
+
+test('#5589: files read at another head give no tier, though both file reads agree and every head check returns the captured head (A to B to A)', () => {
+  withHermeticCwd(() => {
+    // The captured head is `a`*40 (A) and every head check returns A. The
+    // first read describes B's docs-only list and the REST pair agrees with it.
+    const { inputs, independentReads } = collectWithChangedFiles(
+      noReviewFixture(),
+      () => changedFilesRecord(['docs/guide.md'], 'complete', 'b'.repeat(40)),
+      () => ({ paths: ['docs/guide.md'], previousPaths: [] }),
+    );
+    assert.equal(inputs.lowRiskTier?.tier, 'review-required');
+    assert.equal(
+      inputs.lowRiskTier?.reason,
+      'the changed-file list is unknown',
+    );
+    // The record is dropped before the second read, so no REST pair call runs.
+    assert.equal(independentReads(), 0);
+  });
+});
+
+for (const [name, record] of [
+  ['no head', changedFilesRecord(['docs/guide.md'], 'complete', null)],
+  [
+    'a head that is not a commit name',
+    changedFilesRecord(['docs/guide.md'], 'complete', 'not-a-commit'),
+  ],
+  [
+    'a renamed file at the captured head',
+    changedFilesRecord(['docs/new.md'], 'complete', 'a'.repeat(40), [
+      'docs/old.md',
+    ]),
+  ],
+] as const) {
+  test(`#5589: a record with ${name} gives no tier`, () => {
+    withHermeticCwd(() => {
+      const { inputs } = collectWithChangedFiles(
+        noReviewFixture(),
+        () => record,
+      );
+      assert.equal(inputs.lowRiskTier?.tier, 'review-required');
+    });
+  });
+}
+
+test('#5589: a record read at the captured head in another letter case still gives the low-risk tier', () => {
+  withHermeticCwd(() => {
+    const { inputs } = collectWithChangedFiles(noReviewFixture(), () =>
+      changedFilesRecord(['docs/guide.md'], 'complete', 'A'.repeat(40)),
+    );
+    assert.equal(inputs.lowRiskTier?.tier, 'low-risk');
   });
 });
 

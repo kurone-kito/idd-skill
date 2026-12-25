@@ -6,7 +6,10 @@ import type {
   ChangedFilesDeps,
   ChangedFilesRecord,
 } from '../src/scripts/low-risk-tier-files.mts';
-import { readChangedFilesForWindow } from '../src/scripts/low-risk-tier-files.mts';
+import {
+  changedFilesBoundToHead,
+  readChangedFilesForWindow,
+} from '../src/scripts/low-risk-tier-files.mts';
 import type { ChangeRequestRenameFiles } from '../src/scripts/provider-adapter-github.mts';
 import {
   createGithubProviderAdapter,
@@ -15,6 +18,11 @@ import {
 
 const OWNER = 'example-owner';
 const REPO = 'example-repo';
+
+/** The head commit every fixture reports unless a test says otherwise. */
+const HEAD_A = 'a'.repeat(40);
+/** Another head commit, for a head that moved while the pages were read. */
+const HEAD_B = 'b'.repeat(40);
 
 interface FixtureFile {
   path: string;
@@ -26,6 +34,10 @@ interface FixturePullRequest {
   pages: FixtureFile[][];
   /** Defaults to the total number of files across the pages. */
   changedFiles?: number;
+  /** The head every page reports; defaults to {@link HEAD_A}. */
+  headRefOid?: unknown;
+  /** Per-page heads that override `headRefOid`, indexed by page. */
+  pageHeads?: unknown[];
 }
 
 interface GraphqlCall {
@@ -65,6 +77,8 @@ function createFakeGraphql(
       }
       const total = fixture.pages.reduce((sum, page) => sum + page.length, 0);
       repository[`pr${number}`] = {
+        headRefOid:
+          fixture.pageHeads?.[pageIndex] ?? fixture.headRefOid ?? HEAD_A,
         changedFiles: fixture.changedFiles ?? total,
         files: {
           pageInfo: {
@@ -110,12 +124,19 @@ function complete(
   number: number,
   paths: string[],
   previousPaths: string[] = [],
+  headRefOid: string | null = HEAD_A,
 ): ChangedFilesRecord {
-  return { number, state: 'complete', paths, previousPaths };
+  return { number, state: 'complete', paths, previousPaths, headRefOid };
 }
 
 function unknown(number: number): ChangedFilesRecord {
-  return { number, state: 'files-unknown', paths: [], previousPaths: [] };
+  return {
+    number,
+    state: 'files-unknown',
+    paths: [],
+    previousPaths: [],
+    headRefOid: null,
+  };
 }
 
 /** `count` REST rows, the first of them a rename from `docs/old.md`. */
@@ -603,12 +624,103 @@ test('more paths than changedFiles is files-unknown', () => {
   assert.deepEqual(result, [unknown(5001)]);
 });
 
+test('every query, continuation pages included, selects headRefOid, and the record carries it in lower case', () => {
+  const upper = 'AB'.repeat(20);
+  const fake = createFakeGraphql({
+    5001: {
+      pages: [[{ path: 'docs/a.md' }], [{ path: 'docs/b.md' }]],
+      headRefOid: upper,
+    },
+  });
+  const rest = createRenamedStub();
+  const [record] = readChangedFilesForWindow(OWNER, REPO, [5001], {
+    graphql: fake.graphql,
+    renamedFiles: rest.renamedFiles,
+  });
+  // One query for the first page and one for the continuation page.
+  assert.equal(fake.calls.length, 2);
+  for (const call of fake.calls) {
+    assert.match(
+      call.query,
+      /pr5001: pullRequest\(number: 5001\) \{ headRefOid changedFiles /,
+    );
+  }
+  assert.deepEqual(
+    record,
+    complete(5001, ['docs/a.md', 'docs/b.md'], [], upper.toLowerCase()),
+  );
+});
+
+test('a page that reports another head than the first page is files-unknown', () => {
+  const fake = createFakeGraphql({
+    5001: {
+      pages: [[{ path: 'docs/a.md' }], [{ path: 'docs/b.md' }]],
+      pageHeads: [HEAD_A, HEAD_B],
+    },
+  });
+  const rest = createRenamedStub();
+  const result = readChangedFilesForWindow(OWNER, REPO, [5001], {
+    graphql: fake.graphql,
+    renamedFiles: rest.renamedFiles,
+  });
+  assert.deepEqual(result, [unknown(5001)]);
+});
+
+test('pages that all report one head are complete with that head', () => {
+  const fake = createFakeGraphql({
+    5001: {
+      pages: [[{ path: 'docs/a.md' }], [{ path: 'docs/b.md' }]],
+      headRefOid: HEAD_B,
+    },
+  });
+  const rest = createRenamedStub();
+  const result = readChangedFilesForWindow(OWNER, REPO, [5001], {
+    graphql: fake.graphql,
+    renamedFiles: rest.renamedFiles,
+  });
+  assert.deepEqual(result, [
+    complete(5001, ['docs/a.md', 'docs/b.md'], [], HEAD_B),
+  ]);
+});
+
+test('changedFilesBoundToHead accepts only a complete record read at the expected head with no rename', () => {
+  const record = complete(5001, ['docs/a.md']);
+  assert.equal(changedFilesBoundToHead(record, HEAD_A), true);
+  assert.equal(
+    changedFilesBoundToHead(record, ` ${HEAD_A.toUpperCase()}\n`),
+    true,
+  );
+  assert.equal(
+    changedFilesBoundToHead(
+      complete(5001, [], [], HEAD_A.toUpperCase()),
+      HEAD_A,
+    ),
+    true,
+  );
+  assert.equal(changedFilesBoundToHead(record, HEAD_B), false);
+  assert.equal(changedFilesBoundToHead(null, HEAD_A), false);
+  assert.equal(changedFilesBoundToHead(unknown(5001), HEAD_A), false);
+  assert.equal(
+    changedFilesBoundToHead(complete(5001, ['docs/a.md'], [], null), HEAD_A),
+    false,
+  );
+  assert.equal(changedFilesBoundToHead(record, ''), false);
+  assert.equal(changedFilesBoundToHead(record, 'abc123'), false);
+  assert.equal(changedFilesBoundToHead(record, HEAD_A.slice(1)), false);
+});
+
+test('changedFilesBoundToHead refuses a record that holds a renamed file, even a docs-only one', () => {
+  const renamed = complete(5001, ['docs/new.md'], ['docs/old.md']);
+  assert.equal(changedFilesBoundToHead(renamed, HEAD_A), false);
+});
+
 /** A well-formed `pr<number>` value, with `overrides` laid over it. */
 function cleanPullRequestNode(
   overrides: Record<string, unknown> = {},
   filesOverrides: Record<string, unknown> = {},
 ): Record<string, unknown> {
   return {
+    headRefOid: HEAD_A,
     changedFiles: 1,
     files: {
       pageInfo: { hasNextPage: false, endCursor: 'c1' },
@@ -621,6 +733,14 @@ function cleanPullRequestNode(
 
 test('a malformed pull request value is files-unknown, and a clean one with an empty errors array is complete', () => {
   const malformed: [string, Record<string, unknown>][] = [
+    ['no headRefOid', cleanPullRequestNode({ headRefOid: undefined })],
+    ['a null headRefOid', cleanPullRequestNode({ headRefOid: null })],
+    ['a numeric headRefOid', cleanPullRequestNode({ headRefOid: 5 })],
+    ['a short headRefOid', cleanPullRequestNode({ headRefOid: 'abc123' })],
+    [
+      'a headRefOid with a non-hex digit',
+      cleanPullRequestNode({ headRefOid: `${'a'.repeat(39)}g` }),
+    ],
     ['no changedFiles', cleanPullRequestNode({ changedFiles: undefined })],
     ['a negative changedFiles', cleanPullRequestNode({ changedFiles: -1 })],
     ['a fractional changedFiles', cleanPullRequestNode({ changedFiles: 1.5 })],

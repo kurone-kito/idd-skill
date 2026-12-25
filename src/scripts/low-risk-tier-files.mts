@@ -14,6 +14,12 @@
 // path, so only a pull request that contains a rename is read through REST as
 // well. The reader returns one record per pull request, never a silent gap:
 // either its complete list of changed paths or the state `files-unknown`.
+//
+// Each record also names the head commit its files were read at
+// (kurone-kito/idd-skill#5589). A caller that decides a low-risk exemption for
+// one head must check that the record was read at that head, with
+// `changedFilesBoundToHead`; two matching head reads around the file reads do
+// not prove it.
 
 import { ghGraphql } from './gh-exec.mts';
 import type { ChangeRequestRenameFiles } from './provider-adapter-github.mts';
@@ -25,13 +31,18 @@ export type ChangedFilesState = 'complete' | 'files-unknown';
 /**
  * One pull request's changed files. `paths` are the new paths and
  * `previousPaths` holds the previous path of each renamed file. A
- * `files-unknown` record has both set to empty arrays.
+ * `files-unknown` record has both set to empty arrays. `headRefOid` is the
+ * head commit (lowercase 40 hex digits) that every GraphQL page of the files
+ * reported, or `null` for a `files-unknown` record. The rename sources of a
+ * `previousPaths` come from a REST read that names no head, so they are not
+ * bound to `headRefOid`.
  */
 export interface ChangedFilesRecord {
   number: number;
   state: ChangedFilesState;
   paths: string[];
   previousPaths: string[];
+  headRefOid: string | null;
 }
 
 /** The two reads the reader performs; a test passes stubs for each. */
@@ -86,6 +97,9 @@ const CHANGE_TYPES: ReadonlySet<string> = new Set([
  */
 const NAME_PATTERN = /^(?!\.{1,2}$)[A-Za-z0-9_.-]+$/;
 
+/** A full commit object name, as GraphQL's `headRefOid` reports it. */
+const HEAD_OID_PATTERN = /^[0-9a-f]{40}$/i;
+
 interface ChangedFileNode {
   path: string;
   changeType: string;
@@ -93,6 +107,7 @@ interface ChangedFileNode {
 
 /** One page of one pull request's files, as the GraphQL response gives it. */
 interface FilesPage {
+  headRefOid: string;
   changedFiles: number;
   files: ChangedFileNode[];
   hasNextPage: boolean;
@@ -112,7 +127,7 @@ function buildQuery(numbers: readonly number[], continuation: boolean): string {
   const filesArguments = continuation
     ? 'first: 100, after: $after'
     : 'first: 100';
-  const selection = `changedFiles files(${filesArguments}) { pageInfo { hasNextPage endCursor } nodes { path changeType } }`;
+  const selection = `headRefOid changedFiles files(${filesArguments}) { pageInfo { hasNextPage endCursor } nodes { path changeType } }`;
   const aliases = numbers
     .map(
       (number) =>
@@ -130,7 +145,10 @@ function parseFilesPage(node: unknown): FilesPage | null {
   if (!isRecord(node)) {
     return null;
   }
-  const { changedFiles, files } = node;
+  const { changedFiles, files, headRefOid } = node;
+  if (typeof headRefOid !== 'string' || !HEAD_OID_PATTERN.test(headRefOid)) {
+    return null;
+  }
   if (
     typeof changedFiles !== 'number' ||
     !Number.isSafeInteger(changedFiles) ||
@@ -170,6 +188,7 @@ function parseFilesPage(node: unknown): FilesPage | null {
     nodes.push({ path: entry.path, changeType: entry.changeType });
   }
   return {
+    headRefOid: headRefOid.toLowerCase(),
     changedFiles,
     files: nodes,
     hasNextPage,
@@ -228,7 +247,9 @@ function queryPages(
  * Reads the remaining pages of one pull request until the last one. Returns
  * null when the chain cannot be followed to its end: a page that fails or is
  * malformed, `hasNextPage` without a usable cursor, a cursor that does not
- * advance, or more than {@link MAX_FILE_PAGES} pages. It never returns a
+ * advance, more than {@link MAX_FILE_PAGES} pages, or a page that reports a
+ * different head commit than the first page (the head moved while the pages
+ * were read, so the pages describe different commits). It never returns a
  * partial list.
  */
 function collectFiles(
@@ -251,7 +272,7 @@ function collectFiles(
     }
     cursors.add(cursor);
     const next = readPage(cursor);
-    if (next === null) {
+    if (next === null || next.headRefOid !== first.headRefOid) {
       return null;
     }
     files.push(...next.files);
@@ -271,7 +292,13 @@ function collectFiles(
 }
 
 function filesUnknown(number: number): ChangedFilesRecord {
-  return { number, state: 'files-unknown', paths: [], previousPaths: [] };
+  return {
+    number,
+    state: 'files-unknown',
+    paths: [],
+    previousPaths: [],
+    headRefOid: null,
+  };
 }
 
 function isRenameResult(value: unknown): value is ChangeRequestRenameFiles {
@@ -314,6 +341,8 @@ function assertReadable(
  * once, and each of its entries gets its own copy of the record. A record is
  * `complete` with its new `paths` and the `previousPaths` of its renames, or
  * `files-unknown` with both empty; no pull request is missing from the result.
+ * A `complete` record carries the head commit its files were read at, and it
+ * is `files-unknown` when its pages do not all report the same head.
  *
  * The GraphQL data is read 50 pull requests per query. A query that fails as
  * a whole is retried one pull request at a time, and a pull request whose own
@@ -359,8 +388,15 @@ export function readChangedFilesForWindow(
     const renamedCount = files.filter(
       (file) => file.changeType === 'RENAMED',
     ).length;
+    const { headRefOid } = first;
     if (renamedCount === 0) {
-      return { number, state: 'complete', paths, previousPaths: [] };
+      return {
+        number,
+        state: 'complete',
+        paths,
+        previousPaths: [],
+        headRefOid,
+      };
     }
     let renames: unknown;
     try {
@@ -380,6 +416,7 @@ export function readChangedFilesForWindow(
       state: 'complete',
       paths,
       previousPaths: [...renames.previousFilenames],
+      headRefOid,
     };
   };
 
@@ -404,4 +441,38 @@ export function readChangedFilesForWindow(
       previousPaths: [...record.previousPaths],
     };
   });
+}
+
+/**
+ * kurone-kito/idd-skill#5589: whether `record` may feed a low-risk exemption
+ * for the head `expectedHead`. It is true only for a `complete` record whose
+ * files were read at exactly that head and that holds no renamed file. Two
+ * matching head reads around the file reads do not prove the files describe
+ * the head, so a caller checks the record itself.
+ *
+ * A record with a renamed file is refused: its `previousPaths` come from a
+ * REST read that names no head, so no unbound read may feed an exemption.
+ * A pull request that renames a file therefore loses the exemption, a
+ * docs-only rename included. A missing record, a `files-unknown` record, a
+ * record without a head, and an `expectedHead` that is not a full commit
+ * object name all return false.
+ */
+export function changedFilesBoundToHead(
+  record: ChangedFilesRecord | null,
+  expectedHead: string,
+): boolean {
+  if (record === null || record.state !== 'complete') {
+    return false;
+  }
+  if (typeof record.headRefOid !== 'string') {
+    return false;
+  }
+  const expected = typeof expectedHead === 'string' ? expectedHead.trim() : '';
+  if (!HEAD_OID_PATTERN.test(expected)) {
+    return false;
+  }
+  return (
+    record.headRefOid.toLowerCase() === expected.toLowerCase() &&
+    record.previousPaths.length === 0
+  );
 }

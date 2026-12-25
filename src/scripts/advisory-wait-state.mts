@@ -40,6 +40,7 @@ import {
 } from './low-risk-tier.mts';
 import {
   type ChangedFilesRecord,
+  changedFilesBoundToHead,
   readChangedFilesForWindow,
 } from './low-risk-tier-files.mts';
 import {
@@ -1190,6 +1191,12 @@ export function readChangedFilesRecordForPr(
  * only after that re-read passes. When a changed-file record exists, the
  * independent lists are read through the port in one try, and a failed read
  * leaves the flag false.
+ *
+ * kurone-kito/idd-skill#5589: the record counts only when it names the head
+ * this state was read for and holds no renamed file
+ * (`changedFilesBoundToHead`); any other record is treated as unread. The head
+ * read after the file reads stays as a second guard, but two equal head reads
+ * do not prove that the files describe the head.
  */
 function readLowRiskTierSettled(
   port: ProviderPort,
@@ -1229,6 +1236,14 @@ function readLowRiskTierSettled(
       input.prNumber,
     );
   } catch {
+    changed = null;
+  }
+  // kurone-kito/idd-skill#5589: the record must name the head it was read at,
+  // and that head must be the one this state was read for. A record that does
+  // not (no head, another head, or a renamed file) is treated as unread, so it
+  // cannot feed an exemption. The head reads below stay as a second guard,
+  // but they are not proof that these files describe the head.
+  if (!changedFilesBoundToHead(changed, prHeadSha)) {
     changed = null;
   }
   let independent: { paths: string[]; previousPaths: string[] } | null = null;

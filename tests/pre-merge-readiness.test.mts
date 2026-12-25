@@ -25720,6 +25720,7 @@ const TIER_DOCS_RECORD: ChangedFilesRecord = {
   state: 'complete',
   paths: ['docs/guide.md'],
   previousPaths: [],
+  headRefOid: TIER_HEAD,
 };
 
 type TierReviewsRead = ReturnType<
@@ -26113,6 +26114,7 @@ test('#5527 report: a null or files-unknown record keeps REQUEST_NEEDED, as in t
         state: 'files-unknown',
         paths: [],
         previousPaths: [],
+        headRefOid: null,
       } satisfies ChangedFilesRecord,
     ],
   ] as const) {
@@ -26120,6 +26122,47 @@ test('#5527 report: a null or files-unknown record keeps REQUEST_NEEDED, as in t
     assert.equal(report.advisoryWait.outcome, 'REQUEST_NEEDED', name);
     assert.equal(report.advisoryWait.outcome, cli.outcome, name);
     assert.equal(reportReader.calls.length, 1, name);
+  }
+});
+
+test('#5589 report: files read at another head keep REQUEST_NEEDED, though both file reads agree and every head check returns the report head (A to B to A)', () => {
+  // The report head is TIER_HEAD (A). The record describes B's docs-only list,
+  // the fixture's independent lists agree with it, and the head read after both
+  // returns A. Only the head named by the record tells the two heads apart.
+  const { report, cli } = tierBoth(
+    {},
+    { ...TIER_DOCS_RECORD, headRefOid: TIER_OTHER_HEAD },
+  );
+  assert.equal(report.advisoryWait.outcome, 'REQUEST_NEEDED');
+  assert.equal(report.advisoryWait.outcome, cli.outcome);
+  // Control: the same fixture with the record at the report head settles.
+  const control = tierBoth({});
+  assert.equal(control.report.advisoryWait.outcome, 'SATISFIED');
+  assert.equal(control.report.advisoryWait.outcome, control.cli.outcome);
+});
+
+test('#5589 report: a record with no head, a head that is not a commit name, or a renamed file keeps REQUEST_NEEDED, as in the CLI', () => {
+  const cases: [string, TierFixtureOptions, ChangedFilesRecord][] = [
+    ['no head', {}, { ...TIER_DOCS_RECORD, headRefOid: null }],
+    [
+      'a head that is not a commit name',
+      {},
+      { ...TIER_DOCS_RECORD, headRefOid: 'not-a-commit' },
+    ],
+    [
+      'a renamed file at the report head',
+      { changedFiles: ['docs/new.md'], renamedFromPaths: ['docs/old.md'] },
+      {
+        ...TIER_DOCS_RECORD,
+        paths: ['docs/new.md'],
+        previousPaths: ['docs/old.md'],
+      },
+    ],
+  ];
+  for (const [name, options, record] of cases) {
+    const { report, cli } = tierBoth(options, record);
+    assert.equal(report.advisoryWait.outcome, 'REQUEST_NEEDED', name);
+    assert.equal(report.advisoryWait.outcome, cli.outcome, name);
   }
 });
 

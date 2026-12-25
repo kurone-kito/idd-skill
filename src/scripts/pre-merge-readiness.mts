@@ -75,7 +75,10 @@ import {
 import { type ActivationResult, computeActivation } from './idd-activation.mts';
 import { type IddConfig, loadTrustedIddConfig } from './idd-config.mts';
 import { lowRiskTierHead } from './low-risk-tier.mts';
-import type { ChangedFilesRecord } from './low-risk-tier-files.mts';
+import {
+  type ChangedFilesRecord,
+  changedFilesBoundToHead,
+} from './low-risk-tier-files.mts';
 import { maskMarkdownForScan } from './markdown-code.mts';
 import {
   normalizeMarkerPrefix,
@@ -2840,7 +2843,14 @@ export function collectPreMergeReadiness(
         port,
       );
       if (!hasAnyPrimaryBotReview(rereadReviews, primaryBotLogin)) {
-        const changed = changedFilesRecord(owner, repo, args.prNumber);
+        const read = changedFilesRecord(owner, repo, args.prNumber);
+        // kurone-kito/idd-skill#5589: the record must name the head it was read
+        // at, and that head must be the one this report was read for. A record
+        // that does not (no head, another head, or a renamed file) is treated
+        // as unread, so it cannot feed an exemption. The head read below stays
+        // as a second guard, but it is not proof that these files describe the
+        // head.
+        const changed = changedFilesBoundToHead(read, prHeadSha) ? read : null;
         // The independent read of `lowRiskTierHeadFlag` (the #5524 cross-check),
         // made as `readAdvisoryWaitState` makes it: through the port, only for a
         // first record that classifies as low risk, so other heads make no extra
