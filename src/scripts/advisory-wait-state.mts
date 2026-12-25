@@ -11,10 +11,10 @@ import {
   DEFAULT_ADVISORY_RECOVERY_CYCLE_CAP,
   DEFAULT_ADVISORY_TERMINAL_WINDOW_MINUTES,
   isQuietWindowPolicy,
-  readAdvisoryPrimaryBotLogin,
-  readAdvisoryRecoveryCycleCap,
-  readAdvisorySecondaryBotLogins,
-  readAdvisoryWaitPolicy,
+  resolveAdvisoryPrimaryBotLogin,
+  resolveAdvisoryRecoveryCycleCap,
+  resolveAdvisorySecondaryBotLogins,
+  resolveAdvisoryWaitPolicy,
   resolveEffectiveAdvisoryTerminalWindowMinutes,
   resolveProviderOutageTerminalWindowMinutes,
   resolveReviewWaitPolicy,
@@ -32,7 +32,7 @@ import {
   markCliUsageError,
   runHelperCli,
 } from './helper-cli-runner.mts';
-import { loadIddConfig } from './idd-config.mts';
+import { type IddConfig, loadTrustedIddConfig } from './idd-config.mts';
 import {
   crossCheckLowRiskTier,
   lowRiskTierHead,
@@ -1306,6 +1306,12 @@ export interface AdvisoryWaitStateReadInput {
     repo: string,
     prNumber: number,
   ) => ChangedFilesRecord | null;
+  /**
+   * kurone-kito/idd-skill#5753: the loader for `.github/idd/config.json` at
+   * the pull request's base ref. It defaults to `loadTrustedIddConfig`. A test
+   * injects a stub, so no real `gh` call is made.
+   */
+  loadTrustedConfig?: typeof loadTrustedIddConfig;
 }
 
 /** What {@link readReviewQuietWindow} needs besides the port. */
@@ -1448,6 +1454,33 @@ export function readReviewQuietWindow(
 }
 
 /**
+ * kurone-kito/idd-skill#5753: the policy config one read of the state judges
+ * by, loaded once from the pull request's base ref and never from the working
+ * tree, so a PR branch cannot edit its own trusted actors, bot logins or
+ * windows and then be judged by them. An empty base ref falls back to the
+ * repository's live default branch, as `pre-merge-readiness` does. A file
+ * confirmed absent at that ref is `null`, and a loader error propagates with
+ * no working-tree fallback.
+ */
+function readTrustedPolicyConfig(
+  port: ProviderPort,
+  input: AdvisoryWaitStateReadInput,
+): IddConfig | null {
+  const baseRefName = port.getChangeRequestHeadShaAndAuthor(
+    input.prNumber,
+  ).baseRefName;
+  const ref =
+    baseRefName || port.getRepositoryDefaultBranch(input.owner, input.repo);
+  if (!ref) {
+    throw new Error(
+      `cannot resolve a trusted ref for .github/idd/config.json: PR #${input.prNumber} has no baseRefName and the repository's live default branch could not be determined`,
+    );
+  }
+  const load = input.loadTrustedConfig ?? loadTrustedIddConfig;
+  return load(input.owner, input.repo, ref);
+}
+
+/**
  * One full read of the advisory-wait state: every provider read the helper
  * makes, then the summary, the terminal-recovery state and the stale-request
  * recovery verdict. Read-only; the CLI prints its result once.
@@ -1457,11 +1490,18 @@ export function readAdvisoryWaitState(
   input: AdvisoryWaitStateReadInput,
 ): AdvisoryWaitStateReport {
   const viewerLogin = port.resolveViewerLoginSafe().viewerLogin;
+  const iddConfig = readTrustedPolicyConfig(port, input);
+  // Schema-validated once, as every `advisoryWait` reader did on its own: an
+  // `advisoryWait` section invalid for an unrelated reason falls back to every
+  // distributed default, not just one key.
+  const validatedAdvisoryWaitConfig = advisoryWaitSectionIsValid(iddConfig)
+    ? iddConfig
+    : {};
   const { actors: configuredTrustedActors, source: trustedMarkerActorsSource } =
     resolveTrustedMarkerActors({
       flagValue: input.trustedMarkerLogins,
       envValue: process.env.IDD_TRUSTED_MARKER_ACTORS,
-      config: loadIddConfig(),
+      config: iddConfig,
     });
 
   const prHeadSha = port.getChangeRequestHeadSha(input.prNumber);
@@ -1493,9 +1533,15 @@ export function readAdvisoryWaitState(
       ? resolveTrustedCollaboratorMarkerLogins(port, comments)
       : []),
   ]);
-  const advisoryWaitPolicy = readAdvisoryWaitPolicy();
-  const primaryBotLogin = readAdvisoryPrimaryBotLogin();
-  const secondaryBotLogins = readAdvisorySecondaryBotLogins();
+  const advisoryWaitPolicy = resolveAdvisoryWaitPolicy(
+    validatedAdvisoryWaitConfig,
+  );
+  const primaryBotLogin = resolveAdvisoryPrimaryBotLogin(
+    validatedAdvisoryWaitConfig,
+  );
+  const secondaryBotLogins = resolveAdvisorySecondaryBotLogins(
+    validatedAdvisoryWaitConfig,
+  );
 
   // #2167: only pay for the optional GraphQL reviewRequests call when the
   // cheaper REST + timeline signals are both inconclusive -- mirrors
@@ -1579,26 +1625,19 @@ export function readAdvisoryWaitState(
   // declarationActive, so the live outage-declaration fetch would be pure
   // overhead for a repository that never configured this feature
   // (matching pre-merge-readiness.mts's own skip-when-unconfigured guard).
-  // Schema-validated first, matching pre-merge-readiness.mts's and
-  // advisory-convergence.mts's own validate-or-default gate: an
-  // `advisoryWait` section invalid for an unrelated reason must fall back
-  // to every distributed default, not just this one key.
-  const iddConfigForTerminalWindow = loadIddConfig();
-  const validatedAdvisoryWaitConfigForTerminalWindow =
-    advisoryWaitSectionIsValid(iddConfigForTerminalWindow)
-      ? iddConfigForTerminalWindow
-      : {};
+  // It reads the schema-validated config (validate-or-default, like
+  // pre-merge-readiness.mts and advisory-convergence.mts): an `advisoryWait`
+  // section invalid for an unrelated reason falls back to every distributed
+  // default, not just this one key.
   const providerOutageTerminalWindowOverrideMinutes =
-    resolveProviderOutageTerminalWindowMinutes(
-      validatedAdvisoryWaitConfigForTerminalWindow,
-    );
+    resolveProviderOutageTerminalWindowMinutes(validatedAdvisoryWaitConfig);
   const outageDeclarationActiveForTerminalWindow =
     providerOutageTerminalWindowOverrideMinutes !== null
       ? resolveOutageDeclarationActiveForConvergenceSelector({
           port,
           owner: input.owner,
           repo: input.repo,
-          iddConfig: iddConfigForTerminalWindow,
+          iddConfig,
           now: summary.now,
         })
       : false;
@@ -1619,9 +1658,11 @@ export function readAdvisoryWaitState(
       trustedMarkerLogins,
       claimId: input.claimId,
       agentId: input.agentId,
-      recoveryCycleCap: readAdvisoryRecoveryCycleCap(),
+      recoveryCycleCap: resolveAdvisoryRecoveryCycleCap(
+        validatedAdvisoryWaitConfig,
+      ),
       terminalWindowMinutes: resolveEffectiveAdvisoryTerminalWindowMinutes({
-        config: validatedAdvisoryWaitConfigForTerminalWindow,
+        config: validatedAdvisoryWaitConfig,
         declarationActive: outageDeclarationActiveForTerminalWindow,
       }),
     },
@@ -1658,13 +1699,13 @@ export function readAdvisoryWaitState(
   // trusted, never-edited `review-wait-skip:` comment that names this exact
   // head. `summary.now` is the one instant the rest of the report uses, never
   // a fresh clock read.
-  const reviewWait = isQuietWindowPolicy(iddConfigForTerminalWindow)
+  const reviewWait = isQuietWindowPolicy(iddConfig)
     ? readReviewQuietWindow(port, {
         owner: input.owner,
         repo: input.repo,
         prNumber: input.prNumber,
         headSha: prHeadSha,
-        config: iddConfigForTerminalWindow,
+        config: iddConfig,
         trustedMarkerLogins,
         skipHeadSha: findTrustedReviewWaitSkipHeadSha(
           comments.map(normalizeComment),

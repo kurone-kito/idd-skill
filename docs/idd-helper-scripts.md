@@ -4225,6 +4225,11 @@ The adopted helper boundaries are intentionally narrow:
 - with `--wait`, it polls inside the helper until the state settles or a
   bound of at most `PT8M` elapses, and stays read-only (see Advisory-wait
   evidence below)
+- its policy values (trusted marker actors, advisory bot logins, the review
+  policy and the wait windows) come from `.github/idd/config.json` at the PR's
+  base ref, never from the PR branch's working tree (#5753); a policy read
+  that fails for any reason other than a missing file ends the run with an
+  `internal` failure
 
 - `ci-wait-policy.mjs` is read-only, resolves `ciWait.*` defaults from
   `.github/idd/config.json`, and can evaluate whether the current rerun
