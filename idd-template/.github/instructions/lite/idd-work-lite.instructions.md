@@ -578,6 +578,6 @@ telemetry record.
 1. Return to C1 only after the first critique pass. After the second pass's
    C5, open and follow `idd-pr-submit-lite.instructions.md` once the floor
    has passed; never run a third pass.
-2. Treat the low-issue exit from C4 step 4 as clean once the floor has
-   passed.
+2. The low-issue exit from C4 step 4 also ends the C phase once the floor
+   has passed.
 3. Do not widen scope into review triage or merge phases from this file.
