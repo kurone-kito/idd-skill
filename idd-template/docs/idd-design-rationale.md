@@ -1388,16 +1388,19 @@ sources differ in strength:
   same-model review plus one cross-model review caught more planted errors
   than two same-model reviews. It also repeats, from earlier work, a report
   that a second same-model round raised false positives by 62%.
-- A 2025 benchmark preprint (<https://arxiv.org/abs/2510.16062>):
-  self-correction helps on some reasoning tasks, so the effect depends on
-  model and task.
+- Tie et al., NeurIPS 2025 Datasets and Benchmarks Track (peer reviewed,
+  <https://arxiv.org/abs/2510.16062>): self-correction helps on some reasoning
+  tasks, so the effect depends on model and task.
 
 **Decision.** Keep evidence-grounded review and the CLI review delegates.
 Require evidence for each finding, frame the reviewer neutrally (an empty
 findings list is a correct result), and cap the rounds: one completed-draft
 review plus at most two scoped verifications in issue authoring, and at most
-two critique passes in the C phase. This takes no position that self-review
-is harmful in general.
+two critique passes in the C phase. Issue authoring has two exceptions: if a
+finding that breaks an acceptance criterion or a safety invariant remains after
+both verifications, the operator decides whether one more runs, and a roadmap
+review that only covers child numbers written into `## Tracks` does not count
+toward the cap. This takes no position that self-review is harmful in general.
 
 ## PR submit
 
