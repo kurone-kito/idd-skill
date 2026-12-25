@@ -92,14 +92,15 @@ Resolve the policy from helper output when available; otherwise read
 the PR branch's working tree (`<base-ref>` is the PR's `baseRefName`):
 
 ```sh
-gh api --method GET "repos/<owner>/<repo>/contents/.github/idd/config.json" \
-  -f ref=<base-ref> --jq .content | base64 -d
+gh api --method GET -H "Accept: application/vnd.github.raw+json" \
+  "repos/<owner>/<repo>/contents/.github/idd/config.json" -f ref=<base-ref>
 ```
 
 Omitted keys keep the distributed defaults in `docs/policy-constants.md`, as
-does a missing file (`404`); any other failure of that read cannot establish
-safe evidence: hold via AW4. The constants: `REQUEST_CAP`,
-`PENDING_WINDOW_MINUTES`, `SETTLED_WINDOW_MINUTES`,
+does a missing file (exit 1 with `HTTP 404`); any other failure of that read
+(another non-zero exit) cannot establish safe evidence: hold via AW4. Judge by
+the exit status: a failed call can still print an error body. The constants:
+`REQUEST_CAP`, `PENDING_WINDOW_MINUTES`, `SETTLED_WINDOW_MINUTES`,
 `POLL_INTERVAL_MINUTES`, `CAP_EXHAUSTED_ROUTE`.
 
 `CAP_EXHAUSTED_ROUTE` must remain fail-closed: `phase-specific`
