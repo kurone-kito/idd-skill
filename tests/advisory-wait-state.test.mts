@@ -2617,16 +2617,36 @@ for (const [name, record] of [
 }
 
 test('#5589 flag: a record at the captured head in another letter case still settles the head', () => {
+  // WAIT_SHA is made of digits, so its upper-case form is the same string.
+  // This head holds letters, so the two spellings differ and the case-blind
+  // comparison at the wait site is what lets the record bind.
+  const lettered = 'ab'.repeat(20);
+  assert.notEqual(lettered.toUpperCase(), lettered);
+  const fixture = {
+    ...settledFixture(),
+    changeRequestHeadShas: { [WAIT_PR]: lettered },
+  };
   const stub = readerStub(
-    changedRecord(['docs/guide.md'], [], 'complete', WAIT_SHA.toUpperCase()),
+    changedRecord(['docs/guide.md'], [], 'complete', lettered.toUpperCase()),
   );
   const report = withEmptyCwd(() =>
-    readAdvisoryWaitState(meteredPort(settledFixture()).port, {
+    readAdvisoryWaitState(meteredPort(fixture).port, {
       ...WAIT_READ,
       readChangedFilesRecord: stub.reader,
     }),
   );
   assert.equal(report.outcome, 'SATISFIED');
+  // Control: the same head with a record at another head is refused.
+  const other = readerStub(
+    changedRecord(['docs/guide.md'], [], 'complete', 'cd'.repeat(20)),
+  );
+  const refused = withEmptyCwd(() =>
+    readAdvisoryWaitState(meteredPort(fixture).port, {
+      ...WAIT_READ,
+      readChangedFilesRecord: other.reader,
+    }),
+  );
+  assert.equal(refused.outcome, 'REQUEST_NEEDED');
 });
 
 for (const [name, record] of [
