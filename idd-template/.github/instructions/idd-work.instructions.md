@@ -700,9 +700,10 @@ round and must not lose its record), invoke `critiqueLoop.telemetryHook`
 
 ### C3 — Score issues
 
-First, **Reject** each issue that names no evidence (a quoted `path:line`,
-a command and its output, or a failing input) unless a quick check
-reproduces it. Score only the rest.
+First, **Reject** each issue that names no evidence (a quoted line with its
+`path:line` in the current tree, a command and its output, a live GitHub
+record, or a concrete input whose result contradicts an acceptance
+criterion) unless a quick check reproduces it. Score only the rest.
 
 For each remaining issue, assess severity and relevance to PR intent:
 
