@@ -1396,11 +1396,12 @@ sources differ in strength:
 Require evidence for each finding, frame the reviewer neutrally (an empty
 findings list is a correct result), and cap the rounds: one completed-draft
 review plus at most two scoped verifications in issue authoring, and at most
-two critique passes in the C phase. Issue authoring has two exceptions: if a
-finding that breaks an acceptance criterion or a safety invariant remains after
-both verifications, the operator decides whether one more runs, and a roadmap
-review that only covers child numbers written into `## Tracks` does not count
-toward the cap. This takes no position that self-review is harmful in general.
+two critique passes in the C phase. Issue authoring has two exceptions: if,
+after both verifications, a finding that breaks an acceptance criterion or a
+safety invariant remains or a revision changes more than wording, the operator
+decides whether one more runs, and the review of a roadmap body revised only by
+writing child numbers into `## Tracks` does not count toward the cap. This
+takes no position that self-review is harmful in general.
 
 ## PR submit
 
