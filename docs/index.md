@@ -25,7 +25,7 @@ also serve as the source for a future GitHub Pages site.
 | Learn IDD vocabulary      | [Core concepts](concepts.md)                                         | Explains the loop's claims, review, merge, and cleanup terms.               |
 | Customize IDD safely      | [Customization](customization.md)                                    | Names the adopter policy surfaces and workflow edit points.                 |
 | Inspect policy defaults   | [Policy constants](policy-constants.md)                              | Inventories distributed timing, wait, and loop defaults.                    |
-| Run the IDD loop          | [IDD workflow guide](idd-workflow.md)                                | Maps agent entry points, phase files, and Copilot advisory use.             |
+| Run the IDD loop          | [IDD workflow guide](idd-workflow.md)                                | Maps agent entry points, phase files, and the review policy.                |
 | Find detailed references  | [Detailed reference](reference.md)                                   | Lists phase files and policy pages without duplicating rules.               |
 | Import IDD into a repo    | [Template onboarding][template-onboarding]                           | Explains the portable template copy and placeholder flow.                   |
 | Grant agent credentials   | [Permissions](permissions.md)                                        | Defines access profiles, forbidden scopes, and threat controls.             |

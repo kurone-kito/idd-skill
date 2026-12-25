@@ -4,8 +4,9 @@ Read after the E-phase branch-sync check confirms no sync is required,
 or when returning to merge-gate checks after a sync cycle. Covers F1
 (read-only branch-state check) and F2 (pre-merge checklist).
 
-This phase's GitHub Copilot advisory review gate depends on GitHub
-review state, not the local CLI, so follow it under any local agent.
+This phase's review gate for the selected review policy (`review-quiet-window`
+by default) depends on GitHub review state, not the local CLI, so follow it
+under any local agent.
 
 F2's merge-gate timing defaults are named in
 [IDD policy constants](../../docs/policy-constants.md) — canonical,

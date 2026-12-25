@@ -3585,16 +3585,24 @@ customizing the default review policy.
 
 The core IDD flow is cross-agent, and the distributed default PR policy,
 `quiet-window`, does not depend on any one review bot. In later PR phases it
-waits for reviews from any bot or person until a quiet window passes with
-no new review activity (see the
+waits for reviews from any bot or person. The wait ends early once a counted
+review is on the head, every expected reviewer (`reviewWait.expectedReviewers`,
+plus any login with a counted review on an earlier head) has a counted review
+on it, and nothing is pending or unresolved. Otherwise it ends when a quiet
+window passes with no new review activity, or when the operator skips it for
+that head (see the
 [quiet-window profile](idd-review-policy-profiles.md#quiet-window-profile)).
 
 - Configured reviewers (`reviewWait.requestReviewers`) are requested, and
   every review that arrives is triaged.
-- `idd-merge.instructions.md` can wait or hold based on that GitHub
-  review state.
-- The `copilot-advisory` profile still works; it keeps the GitHub Copilot
-  advisory wait and re-review request.
+- F2 in `idd-pre-merge.instructions.md` holds the wait through its
+  `review-quiet-window` gate, and F3 in `idd-merge.instructions.md` re-reads
+  the same GitHub review state before it merges.
+- The `copilot-advisory` and `external-bot` profiles still work, but both are
+  deprecated since 0.21.0 in favor of `quiet-window`. `copilot-advisory` keeps
+  the GitHub Copilot advisory wait and re-review request. Under it, the
+  dependency is on GitHub's review integration, not on the local CLI: it does
+  not matter whether the local agent uses Copilot as its CLI.
 - Adopters who want a profile other than `quiet-window` and
   `copilot-advisory` should choose another review policy profile, apply the
   matching `profiles/<profile>/README.md` artifact, and follow the PR review
