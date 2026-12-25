@@ -1021,6 +1021,10 @@ instructions.
   does not decide that the rejection still holds, and the author applies the repeat
   test (see
   [Carry-forward of rejected findings](#carry-forward-of-rejected-findings))
+- when the packet's `constraints` array carries a `verification scope:` string,
+  the review covers only the sections and changes that string names, except
+  that new evidence may reopen a dispositioned finding, and for each
+  `answered finding:` string it checks that the revision fixes that finding
 - a draft that deletes, overwrites, recursively removes, records ownership of
   a file, or writes to a path that could be a link gives each such operation
   an acceptance criterion for each of the six cases under
@@ -1248,10 +1252,13 @@ review, the caller adds two kinds of string to the packet's `constraints`
 array: one `verification scope: <heading of each changed section, separated by
 semicolons>` string, and one `answered finding: <claim> (draftSection:
 <heading>)` string for each `fixed` ledger entry that the revision answers.
-With no ledger, it sends only the scope string. Carrier re-authoring and the
-rewrite of a held body each start a new count for the draft they review. A
-review that fails or cannot finish does not use up the round or a
-verification review.
+With no ledger, it sends only the scope string. A change that no heading of
+the revised draft names, such as the title, the readiness bucket, or a removed
+section, goes in the scope string as `title`, `readiness bucket`, or
+`removed: <heading>`.
+Carrier re-authoring and the rewrite of a held body in Human-dependency
+isolation each start a new count for the draft they review. A review that
+fails or cannot finish does not use up the round or a verification review.
 
 **Premise check.** Before a finding, or a residual that depends on a test
 result, is recorded, reproduce the result with the test command that the
