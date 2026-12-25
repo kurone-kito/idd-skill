@@ -135,7 +135,10 @@ import {
 } from './helper-cli-runner.mjs';
 import { loadIddConfig } from './idd-config.mjs';
 import { crossCheckLowRiskTier, lowRiskTierHead } from './low-risk-tier.mjs';
-import { readChangedFilesForWindow } from './low-risk-tier-files.mjs';
+import {
+  changedFilesBoundToHead,
+  readChangedFilesForWindow,
+} from './low-risk-tier-files.mjs';
 import {
   digestExternalCheckWaiverMarkerBody,
   isValidIsoTimestamp,
@@ -3140,6 +3143,12 @@ function readChangedFileRecord(owner, repo, prNumber) {
  * and a thrown changed-file read makes the file list unknown, so both fail
  * closed through `lowRiskTierHead`.
  *
+ * kurone-kito/idd-skill#5589: the changed-file record counts only when it names
+ * `prHeadSha` and holds no renamed file (`changedFilesBoundToHead`); any other
+ * record makes the file list unknown. `headStillCurrent` stays as a second
+ * guard, but two equal head reads do not prove that the files describe the
+ * head.
+ *
  * kurone-kito/idd-skill#5524: a low-risk verdict is cross-checked against a
  * second read of the same changed files through the REST pair. The head check
  * runs after that read, so a head change during either read leaves the tier
@@ -3225,6 +3234,14 @@ function collectLowRiskTier(input) {
   try {
     changed = input.readChangedFiles();
   } catch {
+    changed = null;
+  }
+  // kurone-kito/idd-skill#5589: the record must name the head it was read at,
+  // and that head must be the one captured for this collection. A record that
+  // does not (no head, another head, or a renamed file) is treated as unread,
+  // so it cannot feed an exemption. `headStillCurrent` below stays as a second
+  // guard, but it is not proof that these files describe the head.
+  if (!changedFilesBoundToHead(changed, input.prHeadSha)) {
     changed = null;
   }
   const copilotInput = {

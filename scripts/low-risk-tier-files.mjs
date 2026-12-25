@@ -14,6 +14,12 @@
 // path, so only a pull request that contains a rename is read through REST as
 // well. The reader returns one record per pull request, never a silent gap:
 // either its complete list of changed paths or the state `files-unknown`.
+//
+// Each record also names the head commit its files were read at
+// (kurone-kito/idd-skill#5589). A caller that decides a low-risk exemption for
+// one head must check that the record was read at that head, with
+// `changedFilesBoundToHead`; two matching head reads around the file reads do
+// not prove it.
 import { ghGraphql } from './gh-exec.mjs';
 import { listChangeRequestFilesForRenames } from './provider-adapter-github.mjs';
 
@@ -49,6 +55,8 @@ const CHANGE_TYPES = new Set([
  * together.
  */
 const NAME_PATTERN = /^(?!\.{1,2}$)[A-Za-z0-9_.-]+$/;
+/** A full commit object name, as GraphQL's `headRefOid` reports it. */
+const HEAD_OID_PATTERN = /^[0-9a-f]{40}$/i;
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -61,7 +69,7 @@ function buildQuery(numbers, continuation) {
   const filesArguments = continuation
     ? 'first: 100, after: $after'
     : 'first: 100';
-  const selection = `changedFiles files(${filesArguments}) { pageInfo { hasNextPage endCursor } nodes { path changeType } }`;
+  const selection = `headRefOid changedFiles files(${filesArguments}) { pageInfo { hasNextPage endCursor } nodes { path changeType } }`;
   const aliases = numbers
     .map(
       (number) =>
@@ -78,7 +86,10 @@ function parseFilesPage(node) {
   if (!isRecord(node)) {
     return null;
   }
-  const { changedFiles, files } = node;
+  const { changedFiles, files, headRefOid } = node;
+  if (typeof headRefOid !== 'string' || !HEAD_OID_PATTERN.test(headRefOid)) {
+    return null;
+  }
   if (
     typeof changedFiles !== 'number' ||
     !Number.isSafeInteger(changedFiles) ||
@@ -118,6 +129,7 @@ function parseFilesPage(node) {
     nodes.push({ path: entry.path, changeType: entry.changeType });
   }
   return {
+    headRefOid: headRefOid.toLowerCase(),
     changedFiles,
     files: nodes,
     hasNextPage,
@@ -168,7 +180,9 @@ function queryPages(graphql, owner, repo, numbers, after) {
  * Reads the remaining pages of one pull request until the last one. Returns
  * null when the chain cannot be followed to its end: a page that fails or is
  * malformed, `hasNextPage` without a usable cursor, a cursor that does not
- * advance, or more than {@link MAX_FILE_PAGES} pages. It never returns a
+ * advance, more than {@link MAX_FILE_PAGES} pages, or a page that reports a
+ * different head commit than the first page (the head moved while the pages
+ * were read, so the pages describe different commits). It never returns a
  * partial list.
  */
 function collectFiles(first, readPage) {
@@ -188,7 +202,7 @@ function collectFiles(first, readPage) {
     }
     cursors.add(cursor);
     const next = readPage(cursor);
-    if (next === null) {
+    if (next === null || next.headRefOid !== first.headRefOid) {
       return null;
     }
     files.push(...next.files);
@@ -207,7 +221,13 @@ function collectFiles(first, readPage) {
   return files;
 }
 function filesUnknown(number) {
-  return { number, state: 'files-unknown', paths: [], previousPaths: [] };
+  return {
+    number,
+    state: 'files-unknown',
+    paths: [],
+    previousPaths: [],
+    headRefOid: null,
+  };
 }
 function isRenameResult(value) {
   return (
@@ -243,6 +263,8 @@ function assertReadable(owner, repo, pullNumbers) {
  * once, and each of its entries gets its own copy of the record. A record is
  * `complete` with its new `paths` and the `previousPaths` of its renames, or
  * `files-unknown` with both empty; no pull request is missing from the result.
+ * A `complete` record carries the head commit its files were read at, and it
+ * is `files-unknown` when its pages do not all report the same head.
  *
  * The GraphQL data is read 50 pull requests per query. A query that fails as
  * a whole is retried one pull request at a time, and a pull request whose own
@@ -279,8 +301,15 @@ export function readChangedFilesForWindow(owner, repo, pullNumbers, deps = {}) {
     const renamedCount = files.filter(
       (file) => file.changeType === 'RENAMED',
     ).length;
+    const { headRefOid } = first;
     if (renamedCount === 0) {
-      return { number, state: 'complete', paths, previousPaths: [] };
+      return {
+        number,
+        state: 'complete',
+        paths,
+        previousPaths: [],
+        headRefOid,
+      };
     }
     let renames;
     try {
@@ -300,6 +329,7 @@ export function readChangedFilesForWindow(owner, repo, pullNumbers, deps = {}) {
       state: 'complete',
       paths,
       previousPaths: [...renames.previousFilenames],
+      headRefOid,
     };
   };
   const recordsByNumber = new Map();
@@ -323,4 +353,34 @@ export function readChangedFilesForWindow(owner, repo, pullNumbers, deps = {}) {
       previousPaths: [...record.previousPaths],
     };
   });
+}
+/**
+ * kurone-kito/idd-skill#5589: whether `record` may feed a low-risk exemption
+ * for the head `expectedHead`. It is true only for a `complete` record whose
+ * files were read at exactly that head and that holds no renamed file. Two
+ * matching head reads around the file reads do not prove the files describe
+ * the head, so a caller checks the record itself.
+ *
+ * A record with a renamed file is refused: its `previousPaths` come from a
+ * REST read that names no head, so no unbound read may feed an exemption.
+ * A pull request that renames a file therefore loses the exemption, a
+ * docs-only rename included. A missing record, a `files-unknown` record, a
+ * record without a head, and an `expectedHead` that is not a full commit
+ * object name all return false.
+ */
+export function changedFilesBoundToHead(record, expectedHead) {
+  if (record === null || record.state !== 'complete') {
+    return false;
+  }
+  if (typeof record.headRefOid !== 'string') {
+    return false;
+  }
+  const expected = typeof expectedHead === 'string' ? expectedHead.trim() : '';
+  if (!HEAD_OID_PATTERN.test(expected)) {
+    return false;
+  }
+  return (
+    record.headRefOid.toLowerCase() === expected.toLowerCase() &&
+    record.previousPaths.length === 0
+  );
 }
