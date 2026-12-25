@@ -89,10 +89,10 @@ result. Reject a finding that names no evidence (as C3 in
 `idd-work.instructions.md` defines it) unless a quick check reproduces
 it; a rejected finding is not an unresolved finding.
 
-If the critique pass finds additional issues, first check the per-issue cap
-below. If the cap applies, take its close-out route instead of fixing.
-Otherwise fix them, run **fix-validate**, commit atomically, and run E10 again
-while the findings are converging.
+If the critique pass leaves additional Accepted findings, first check the
+per-issue cap below. If the cap applies, take its close-out route instead of
+fixing. Otherwise fix them, run **fix-validate**, commit atomically, and run
+E10 again while the findings are converging.
 
 Convergence guardrails:
 
@@ -130,7 +130,7 @@ Convergence guardrails:
 - Do not use this stop condition to bypass serious issues: unresolved
   High/Medium findings remain blockers until fixed or explicitly
   redirected by a maintainer or deferred under the needs-decision route.
-- If the critique pass reports zero issues, proceed to E11.
+- If the critique pass leaves no Accepted finding, proceed to E11.
 
 **No confidence exception.** For non-skipped batches, fix scope or
 confidence never excuses skipping this pass — always run it before E11.
