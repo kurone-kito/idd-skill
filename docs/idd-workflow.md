@@ -3585,12 +3585,12 @@ customizing the default review policy.
 
 The core IDD flow is cross-agent, and the distributed default PR policy,
 `quiet-window`, does not depend on any one review bot. In later PR phases it
-waits for reviews from any bot or person. The wait ends early once a review is
-on the head, every expected reviewer (`reviewWait.expectedReviewers`, plus any
-login that reviewed an earlier head) has reviewed it, and nothing is pending
-or unresolved. Otherwise it ends when a
-quiet window passes with no new review activity, or when the operator skips it
-for that head (see the
+waits for reviews from any bot or person. The wait ends early once a counted
+review is on the head, every expected reviewer (`reviewWait.expectedReviewers`,
+plus any login with a counted review on an earlier head) has a counted review
+on it, and nothing is pending or unresolved. Otherwise it ends when a quiet
+window passes with no new review activity, or when the operator skips it for
+that head (see the
 [quiet-window profile](idd-review-policy-profiles.md#quiet-window-profile)).
 
 - Configured reviewers (`reviewWait.requestReviewers`) are requested, and
