@@ -1134,30 +1134,33 @@ function isConcreteCommandValue(value: string | null, key: string): boolean {
 }
 
 /**
- * Per-key documented invocation segments from
- * `idd-template/docs/customization.md`'s worked-example commands table,
- * split on `&&` and trimmed. A command value's residue-token segment is
- * exempt from the warning only when it matches one of these verbatim for
- * the same key -- the same token under a different key (e.g. `dprint
- * check` under `fix-validate`, whose documented form is `dprint fmt`) is
- * not exempt.
+ * Per-key documented invocation segments: this repository's own lint chain
+ * (Biome, markdownlint, cspell), split on `&&` and trimmed, with the
+ * check-only forms for `pre-push-validate`. The coverage test in
+ * `tests/helper-runtime-profiles.test.mts` keeps them in step with
+ * `.github/idd/config.json`. A command value's residue-token segment is
+ * exempt from the warning only when it matches one of these exactly for
+ * the same key -- the same token under a different key (e.g. `npx biome
+ * check --error-on-warnings` under `fix-validate`, whose documented form
+ * adds `--write`) is not exempt.
  */
+// audit:ignore-dead-export: the self-reference in findToolchainResidueToken is hidden from the audit by its string-unaware comment stripper (issue #5749); remove this comment when that is fixed
 export const DOCUMENTED_TOOLCHAIN_SEGMENTS: Readonly<
   Record<string, readonly string[]>
 > = {
   'fix-validate': [
-    'npx dprint fmt "**/*.md"',
+    'npx biome check --write --error-on-warnings',
     'npx markdownlint-cli2 --fix "**/*.md"',
     'npx markdownlint-cli2 "**/*.md"',
     'npx cspell lint "**" --no-progress',
   ],
   'pre-push-validate': [
-    'npx dprint check "**/*.md"',
+    'npx biome check --error-on-warnings',
     'npx markdownlint-cli2 "**/*.md"',
     'npx cspell lint "**" --no-progress',
   ],
   'post-fix-validate': [
-    'npx dprint fmt "**/*.md"',
+    'npx biome check --write --error-on-warnings',
     'npx markdownlint-cli2 --fix "**/*.md"',
     'npx markdownlint-cli2 "**/*.md"',
     'npx cspell lint "**" --no-progress',
@@ -1167,7 +1170,7 @@ export const DOCUMENTED_TOOLCHAIN_SEGMENTS: Readonly<
 function findToolchainResidueToken(value: string, key: string): string | null {
   const documented = DOCUMENTED_TOOLCHAIN_SEGMENTS[key];
   const segments = value.split('&&').map((segment) => segment.trim());
-  for (const token of ['dprint', 'markdownlint-cli2', 'cspell']) {
+  for (const token of ['biome', 'dprint', 'markdownlint-cli2', 'cspell']) {
     const pattern = new RegExp(`\\b${escapeRegex(token)}\\b`, 'i');
     const matchingSegments = segments.filter((segment) =>
       pattern.test(segment),
