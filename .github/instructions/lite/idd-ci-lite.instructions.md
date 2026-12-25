@@ -206,4 +206,6 @@ insert "is it done yet?" turns. Never end a turn on a future-tense wait
 promise ("I will wait...") with no wait mechanism actually armed — arm
 one of the mechanisms above first. No wait mechanism here may poll a
 non-primary bot's review state either — see
-`idd-advisory-wait-lite.instructions.md`'s Scope boundary section.
+`idd-advisory-wait-lite.instructions.md`'s Scope boundary section. That rule
+does not apply under `reviewPolicy: quiet-window`, whose `WAIT` loop uses
+these mechanisms to re-run `advisory-wait-state`.
