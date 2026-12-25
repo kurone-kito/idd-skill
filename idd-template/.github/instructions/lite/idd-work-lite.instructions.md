@@ -538,8 +538,10 @@ Ask the pass for evidence with each issue; an empty list is a correct result.
 1. Treat high issues as safety, correctness, requirement, or CI blockers.
 2. Treat medium issues by context.
 3. Treat low issues as minor improvements unrelated to PR intent.
-4. Reject an issue that names no evidence (a quoted `path:line`, a command
-   and its output, or a failing input) unless a quick check reproduces it.
+4. Reject an issue that names no evidence (a quoted line with its `path:line`
+   in the current tree, a command and its output, a live GitHub record, or a
+   concrete input whose result contradicts an acceptance criterion) unless a
+   quick check reproduces it.
 
 ### C4 — Accept / Reject and loop check
 
