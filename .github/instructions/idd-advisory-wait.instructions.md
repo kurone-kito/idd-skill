@@ -93,7 +93,7 @@ the PR branch's working tree (`<base-ref>` is the PR's `baseRefName`):
 
 ```sh
 gh api --method GET -H "Accept: application/vnd.github.raw+json" \
-  "repos/<owner>/<repo>/contents/.github/idd/config.json" -f ref=<base-ref>
+  "repos/<owner>/<repo>/contents/.github/idd/config.json" -f "ref=<base-ref>"
 ```
 
 Omitted keys keep the distributed defaults in `docs/policy-constants.md`, as
