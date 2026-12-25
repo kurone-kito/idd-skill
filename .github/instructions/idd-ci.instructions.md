@@ -432,8 +432,10 @@ See [REST](../../docs/idd-helper-scripts.md#rest).
   second concurrent instance. No watch form above watches Copilot
   review state either — see
   `idd-advisory-wait.instructions.md`, whose Scope section covers
-  why a non-primary bot's review must not gate a custom wait either. A
-  bare `sleep` may be refused (observed 2026-09-30, issue
+  why a non-primary bot's review must not gate a custom wait either. That
+  restriction does not apply under `reviewPolicy: quiet-window`, whose `WAIT`
+  loop re-runs `advisory-wait-state` under this wake-up discipline. A bare
+  `sleep` may be refused (observed 2026-09-30, issue
   `#3673`: `sleep 30` refused, `sleep 5` ran); in such a runtime, block a CI wait
   with the `--watch` forms above. A `run_in_background` Bash task or other
   detached/backgrounded mechanism (a background until-loop included) must
