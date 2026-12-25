@@ -92,11 +92,12 @@ gh api --method GET -H "Accept: application/vnd.github.raw+json" \
 ```
 
 Omitted keys keep the distributed defaults in `docs/policy-constants.md`, as
-does a missing file (exit 1 with `HTTP 404`); any other failure of that read
-(another non-zero exit) cannot establish safe evidence: hold via AW4. Judge by
-the exit status: a failed call can still print an error body. The constants:
-`REQUEST_CAP`, `PENDING_WINDOW_MINUTES`, `SETTLED_WINDOW_MINUTES`,
-`POLL_INTERVAL_MINUTES`, `CAP_EXHAUSTED_ROUTE`.
+does a missing file (exit 1 with `HTTP 404`). Any other failure of that read
+cannot establish safe evidence: hold via AW4. That covers a non-zero exit
+without `HTTP 404` (a failed call can still print an error body) and an exit 0
+whose body is not a JSON object. The constants: `REQUEST_CAP`,
+`PENDING_WINDOW_MINUTES`, `SETTLED_WINDOW_MINUTES`, `POLL_INTERVAL_MINUTES`,
+`CAP_EXHAUSTED_ROUTE`.
 
 `CAP_EXHAUSTED_ROUTE` must remain fail-closed: `phase-specific`
 (default) — E14 skips to E15, F2/F3 hold; `hold` — E14, F2, and F3 all
