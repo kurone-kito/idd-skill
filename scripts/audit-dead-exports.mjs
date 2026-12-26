@@ -117,11 +117,30 @@ const REGEX_PRECEDING_KEYWORDS = new Set([
 ]);
 /** Words whose parenthesized header is followed by a statement, so a `/`
  * after the closing `)` opens a regex (`if (ready) /x/.test(y)`). `for` is
- * tracked on its own because `of` needs it; `switch` and `catch` are always
- * followed by a `{`, and `with` is not allowed in modules. */
+ * tracked as its own kind because `of` needs it, and its closing `)` is
+ * recorded the same way; `switch` and `catch` are always followed by a `{`,
+ * and `with` is not allowed in modules. */
 const CONTROL_HEADER_KEYWORDS = new Set(['if', 'while']);
-const IDENTIFIER_CHAR_PATTERN = /[\w$]/u;
+const IDENTIFIER_CHAR_PATTERN = /[\p{ID_Continue}$]/u;
 const STRING_END_PATTERN = /['"`]/u;
+const FOR_TARGET_END_PATTERN = /[\]})!]/u;
+/** How much of the code scanned so far `ScanState.look` keeps at most. */
+const LOOK_WINDOW = 512;
+/** Adds the code piece `text` to the window of `state`. */
+function remember(state, text) {
+  let piece = text;
+  if (piece.trim() === '') {
+    if (state.look === '' || state.look.endsWith(' ')) {
+      return;
+    }
+    piece = ' ';
+  }
+  state.look += piece;
+  state.lookTotal += piece.length;
+  if (state.look.length > 2 * LOOK_WINDOW) {
+    state.look = state.look.slice(-LOOK_WINDOW);
+  }
+}
 /** `end` moved left past any whitespace in `before`. */
 function skipWhitespaceBack(before, end) {
   let index = end;
@@ -139,29 +158,34 @@ function wordEndingAt(before, end) {
   }
   return { word: before.slice(start, end), start };
 }
-/** True when the `.` right before `end` is a property access, not the end of
- * a spread `...`. */
+/** True when the word that starts at `end` is a property name: it follows a
+ * `.` that is not the end of a spread `...`, or a `#` of a private name. */
 function followsPropertyDot(before, end) {
-  return before.charAt(end - 1) === '.' && before.charAt(end - 2) !== '.';
+  const previous = before.charAt(end - 1);
+  return (
+    previous === '#' || (previous === '.' && before.charAt(end - 2) !== '.')
+  );
 }
 /** True when `of`, which `beforeOf` precedes, is the `for ... of` operator:
- * the innermost open paren is a `for` header and a binding comes before it.
+ * the innermost open paren is a `for` header and the loop target ends right
+ * before it (a name, `]`, `}`, a parenthesized target or a `!` assertion).
  * After `=` or an operator it is a plain name (`for (let q = of / 2; ;)`). */
-function isForOfOperator(before, beforeOf, parens) {
+function isForOfOperator(before, beforeOf, state) {
   const last = before.charAt(beforeOf - 1);
   return (
-    parens.open[parens.open.length - 1] === 'for' &&
-    (IDENTIFIER_CHAR_PATTERN.test(last) || last === ']' || last === '}')
+    state.open[state.open.length - 1] === 'for' &&
+    (IDENTIFIER_CHAR_PATTERN.test(last) || FOR_TARGET_END_PATTERN.test(last))
   );
 }
 /** True when `before[0, end)` ends an operand: a closing `)` that does not end
  * a control-flow header, a closing `]`, a number, or a name that is a
  * property (`obj.return`) or not a keyword such as `return` that is followed
  * by an expression. */
-function endsOperand(before, end, parens) {
+function endsOperand(end, state) {
+  const before = state.look;
   const last = before.charAt(end - 1);
   if (last === ')') {
-    return !parens.controlCloses.has(end - 1);
+    return !state.controlCloses.has(state.lookTotal - before.length + end - 1);
   }
   if (last === ']') {
     return true;
@@ -175,7 +199,7 @@ function endsOperand(before, end, parens) {
     return true;
   }
   if (word === 'of') {
-    return !isForOfOperator(before, beforeWord, parens);
+    return !isForOfOperator(before, beforeWord, state);
   }
   return !REGEX_PRECEDING_KEYWORDS.has(word);
 }
@@ -206,7 +230,8 @@ function parenKindAfter(before) {
  * (`value!! / 2`, `'10'! / 2`); after anything else it negates
  * (`!/x/.test(y)`, `return!!/x/`, `if (ready) !/x/.test(y)`).
  */
-function regexMayStartAfter(before, parens) {
+function regexMayStartAfter(state) {
+  const before = state.look;
   const end = skipWhitespaceBack(before, before.length);
   if (end === 0) {
     return true;
@@ -221,12 +246,12 @@ function regexMayStartAfter(before, parens) {
       operandEnd = skipWhitespaceBack(before, operandEnd - 1);
     }
     return !(
-      endsOperand(before, operandEnd, parens) ||
+      endsOperand(operandEnd, state) ||
       STRING_END_PATTERN.test(before.charAt(operandEnd - 1))
     );
   }
   return !(
-    endsOperand(before, end, parens) ||
+    endsOperand(end, state) ||
     last === '}' ||
     STRING_END_PATTERN.test(last)
   );
@@ -315,7 +340,12 @@ function scanCode(text, from, inTemplateExpression) {
   let result = '';
   let index = from;
   let depth = 0;
-  const parens = { controlCloses: new Set(), open: [] };
+  const state = {
+    controlCloses: new Set(),
+    open: [],
+    look: '',
+    lookTotal: 0,
+  };
   while (index < text.length) {
     const char = text.charAt(index);
     const twoChars = text.slice(index, index + 2);
@@ -336,18 +366,18 @@ function scanCode(text, from, inTemplateExpression) {
       const template = scanTemplateLiteral(text, index);
       stop = template.next;
       kept = template.result;
-    } else if (char === '/' && regexMayStartAfter(result, parens)) {
+    } else if (char === '/' && regexMayStartAfter(state)) {
       const end = endOfRegexLiteral(text, index);
       if (end !== -1) {
         stop = end;
         kept = text.slice(index, stop);
       }
     } else if (char === '(') {
-      parens.open.push(parenKindAfter(result));
+      state.open.push(parenKindAfter(state.look));
     } else if (char === ')') {
-      const kind = parens.open.pop();
+      const kind = state.open.pop();
       if (kind === 'control' || kind === 'for') {
-        parens.controlCloses.add(result.length);
+        state.controlCloses.add(state.lookTotal);
       }
     } else if (inTemplateExpression && char === '{') {
       depth += 1;
@@ -358,6 +388,7 @@ function scanCode(text, from, inTemplateExpression) {
       depth -= 1;
     }
     result += kept;
+    remember(state, kept);
     index = stop;
   }
   return { result, next: text.length };
@@ -374,11 +405,12 @@ function scanCode(text, from, inTemplateExpression) {
  * comments, so those literals are copied through untouched: a glob such as
  * `'**\/*.md'` or a URL such as `'https://example.test/a'` never starts one
  * (issue #5749). A regex literal is told from a division by the previous
- * significant token, which is the known limit: a regex right after a `}` that
- * closes a block reads as a division. A misjudged `/` can leave a later
- * comment on that line unmasked, or hide code behind a `/*` in the regex; a
- * backtick in it opens a template that runs to the next backtick. No source
- * in this repository has such a `/`.
+ * significant token. That is a heuristic, not a parser, and its known limits
+ * are a regex right after the `}` that closes a block and one right after a
+ * prefix `++` or `--`, both of which read as a division. A misjudged `/` can
+ * leave a later comment on that line unmasked, or hide code behind a `/*` in
+ * the regex; a backtick in it opens a template that runs to the next
+ * backtick. No source in this repository has such a `/`.
  */
 function blankOutComments(text) {
   return scanCode(text, 0, false).result;
