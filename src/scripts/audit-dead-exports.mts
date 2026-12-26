@@ -584,12 +584,13 @@ function scanCode(
  * comments, so those literals are copied through untouched: a glob such as
  * `'**\/*.md'` or a URL such as `'https://example.test/a'` never starts one
  * (issue #5749). A regex literal is told from a division by the previous
- * significant token. That is a heuristic, not a parser, and its known limits
- * are a regex right after the `}` that closes a block and one right after a
- * prefix `++` or `--`, both of which read as a division. A misjudged `/` can
- * leave a later comment on that line unmasked, or hide code behind a `/*` in
- * the regex; a backtick in it opens a template that runs to the next
- * backtick. No source in this repository has such a `/`.
+ * significant token. That is a heuristic, not a parser. Its known limits
+ * include a regex right after the `}` that closes a block and one right after
+ * a prefix `++` or `--`, both of which read as a division. Issue #5769 lists
+ * rarer shapes, some of which go the other way (a division read as a regex).
+ * A misjudged `/` can leave a later comment on that line unmasked, or hide
+ * code behind a `/*` in the regex; a backtick in it opens a template that
+ * runs to the next backtick. No source in this repository has such a `/`.
  */
 function blankOutComments(text: string): string {
   return scanCode(text, 0, false).result;
