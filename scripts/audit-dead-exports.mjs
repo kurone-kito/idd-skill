@@ -103,6 +103,7 @@ function listMtsFilesRecursive(dir) {
 const REGEX_PRECEDING_KEYWORDS = new Set([
   'await',
   'case',
+  'default',
   'delete',
   'do',
   'else',
@@ -149,21 +150,39 @@ function skipWhitespaceBack(before, end) {
   }
   return index;
 }
+/** The code point that ends at `end` in `before` (empty at the start), so a
+ * character outside the Basic Multilingual Plane is read whole and not as its
+ * two surrogate halves. */
+function codePointBefore(before, end) {
+  const low = before.charCodeAt(end - 1);
+  const high = before.charCodeAt(end - 2);
+  return low >= 0xdc00 && low <= 0xdfff && high >= 0xd800 && high <= 0xdbff
+    ? before.slice(end - 2, end)
+    : before.charAt(end - 1);
+}
 /** The identifier word that ends at `end` in `before` (empty when none) and
  * where it starts. */
 function wordEndingAt(before, end) {
   let start = end;
-  while (start > 0 && IDENTIFIER_CHAR_PATTERN.test(before.charAt(start - 1))) {
-    start -= 1;
+  while (start > 0) {
+    const char = codePointBefore(before, start);
+    if (!IDENTIFIER_CHAR_PATTERN.test(char)) {
+      break;
+    }
+    start -= char.length;
   }
   return { word: before.slice(start, end), start };
 }
 /** True when the word that starts at `end` is a property name: it follows a
- * `.` that is not the end of a spread `...`, or a `#` of a private name. */
+ * `.` that is not the end of a spread `...`, or a `#` of a private name. A
+ * number such as `1.` can end in a dot, so only a run of three dots is a
+ * spread (`1..return` is a property of `1.`). */
 function followsPropertyDot(before, end) {
   const previous = before.charAt(end - 1);
   return (
-    previous === '#' || (previous === '.' && before.charAt(end - 2) !== '.')
+    previous === '#' ||
+    (previous === '.' &&
+      !(before.charAt(end - 2) === '.' && before.charAt(end - 3) === '.'))
   );
 }
 /** True when `of`, which `beforeOf` precedes, is the `for ... of` operator:
@@ -171,7 +190,7 @@ function followsPropertyDot(before, end) {
  * before it (a name, `]`, `}`, a parenthesized target or a `!` assertion).
  * After `=` or an operator it is a plain name (`for (let q = of / 2; ;)`). */
 function isForOfOperator(before, beforeOf, state) {
-  const last = before.charAt(beforeOf - 1);
+  const last = codePointBefore(before, beforeOf);
   return (
     state.open[state.open.length - 1] === 'for' &&
     (IDENTIFIER_CHAR_PATTERN.test(last) || FOR_TARGET_END_PATTERN.test(last))
@@ -190,7 +209,7 @@ function endsOperand(end, state) {
   if (last === ']') {
     return true;
   }
-  if (!IDENTIFIER_CHAR_PATTERN.test(last)) {
+  if (!IDENTIFIER_CHAR_PATTERN.test(codePointBefore(before, end))) {
     return false;
   }
   const { word, start } = wordEndingAt(before, end);
