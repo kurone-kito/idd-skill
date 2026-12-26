@@ -238,7 +238,11 @@ With no helper runtime (`helperRuntime` absent, or its profile
 the same `reviewWait` values by hand with `gh` and `git`. Every rule below is
 the helper's own, so the outcome matches what it would print, or the wait
 lasts longer. Do the steps in order for the current head, and redo them
-whenever the head or the base branch moves.
+whenever the head or the base branch moves. The guards below (base-repository
+reads, retries and stops on failed or partial reads, head and base rechecks,
+the check-suite fallback) answer failure modes raised on 2026-12-26 in the
+review of PR `#5777`, issue `#5721`; preventive; no observed incident yet,
+except where a step cites an observation.
 
 1. **Settings.** Name the pull request's base repository in every call,
    because a fork checkout's `origin` can name the fork: replace `{owner}`
