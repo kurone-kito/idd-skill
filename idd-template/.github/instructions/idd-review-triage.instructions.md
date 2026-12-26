@@ -641,12 +641,12 @@ carve-outs. A stale `idd-advisory-convergence` rollup: see [rerun mechanics](idd
 
 ## Zero-Accepted-PATH-A advisory re-review gate
 
-Under `reviewPolicy: quiet-window`, skip condition (b); when (a) holds,
-request reviews per
+Under `reviewPolicy: quiet-window`, skip condition (b) and E14's primary
+advisory bot procedure below; when (a) holds, request reviews per
 [requesting reviews](../../docs/idd-review-policy-profiles.md#requesting-reviews)
-and resume the `proceed-to-f1` route without waiting.
+and resume `proceed-to-f1` without waiting.
 
-Applies only from the branch-sync check's `proceed-to-f1` route, and fires
+Applies only from the branch-sync check's `proceed-to-f1` route; fires
 under either of two conditions:
 (a) the last non-empty `ReviewItems_snapshot` pass at current
 HEAD had zero Accepted PATH A items **and** at least one PATH B item
@@ -690,8 +690,8 @@ E14's six "proceed to E15" exits (step 2's `SATISFIED`, step 4's AW3
 hold-and-stop exit — halts exactly as in a normal E9-E15 pass; never
 redirect a hold to branch-sync or F1.
 
-E14's own fresh AW1 check already makes this gate inert once the bot
-has reviewed current HEAD, so it never duplicates a request, and never
+E14's own fresh AW1 check makes this gate inert once the bot
+has reviewed current HEAD, so it never duplicates a request, nor
 fires when the bot's latest review already covers HEAD but still
 carries items — **AW6** (#1511) handles that residual from F2 instead.
 
