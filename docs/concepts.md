@@ -101,19 +101,29 @@ for scoring, disposition, and marker requirements.
 ## Advisory Review Waits
 
 The distributed default PR policy, `quiet-window`, waits for reviews from any
-bot or person. The wait ends after `reviewWait.quietWindow` (default 30
-minutes) passes with no new review activity, and it needs no phase-file edits.
-Review can lag behind CI or human review, so IDD has a wait protocol that
-decides when to keep waiting, request a re-review, proceed, or hold.
+bot or person and needs no phase-file edits. The wait ends early once a counted
+review (a submitted review that approves, requests changes or has a non-blank
+body) is on the head, every expected reviewer
+(`reviewWait.expectedReviewers`, empty by default) and every login that
+reviewed an earlier head has reviewed the head, and no review request or
+thread is pending or unresolved; with the default, one review can end the wait
+at once. Otherwise it ends after `reviewWait.quietWindow` (default 30 minutes)
+passes with no new review activity. The rules for that wait are in the
+[quiet-window profile](idd-review-policy-profiles.md#quiet-window-profile).
+
+Review can lag behind CI or human review, so under the `copilot-advisory` and
+`external-bot` profiles IDD has an
+[advisory wait protocol](../.github/instructions/idd-advisory-wait.instructions.md)
+that decides when to keep waiting, request a re-review, proceed, or hold. It
+does not apply under `quiet-window`.
 
 This is a policy choice, not a requirement of the core issue and claim
-model. Repositories that want a different review policy can choose another
-review profile and update the listed phase files. The `copilot-advisory`
-and `external-bot` profiles still work.
+model. A repository that wants a different review policy sets `reviewPolicy`
+in `.github/idd/config.json` to the profile it chooses (`copilot-advisory`
+included) and follows that profile's edit surface. Both `copilot-advisory` and
+`external-bot` still work, but they are deprecated since 0.21.0.
 
-See [review policy profiles](idd-review-policy-profiles.md#quiet-window-profile)
-and the
-[advisory wait protocol](../.github/instructions/idd-advisory-wait.instructions.md).
+See [review policy profiles](idd-review-policy-profiles.md) for every profile.
 
 ## Merge Freshness Gates
 

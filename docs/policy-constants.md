@@ -238,9 +238,22 @@ not soften.
 ## Advisory Review Defaults
 
 The distributed PR policy is `quiet-window`; its keys are listed under
-[Review Wait Defaults](#review-wait-defaults). These values apply to the
-`copilot-advisory` and `external-bot` profiles, which still work, and remain
-policy defaults until the relevant instruction files are edited.
+[Review Wait Defaults](#review-wait-defaults). The `advisoryWait` and
+advisory-convergence values below apply to the `copilot-advisory` and
+`external-bot` profiles, which still work, and remain policy defaults until
+the relevant instruction files are edited, with two exceptions that reach
+beyond those profiles. The `Human re-review response wait` row applies under
+every review profile: the `No CHANGES_REQUESTED` bullet of F2 enforces it
+whatever `reviewPolicy` selects. The advisory-bot gates of
+`pre-merge-readiness` (`advisory-wait`, `stale-request-recovery`,
+`copilot-terminal-unavailable`, and, when `advisoryWait.secondaryQuietWindow`
+is set, `secondary-quiet-window`) also run under every profile except
+`quiet-window`, so the `advisoryWait` values they read still apply under
+`human-required` and `no-advisory`. Only a `reviewWait` section in the
+readiness report, which exists only under `quiet-window`, turns them off.
+Under `human-required` and `no-advisory`, the profile choice by itself
+switches off advisory convergence (it reports `not_applicable`) but not these
+gates.
 
 The current policy schema and helper runtime now support
 `.github/idd/config.json` `advisoryWait.requestCap`,
