@@ -251,14 +251,9 @@ is set, `secondary-quiet-window`) also run under every profile except
 `quiet-window`, so the `advisoryWait` values they read still apply under
 `human-required` and `no-advisory`. Only a `reviewWait` section in the
 readiness report, which exists only under `quiet-window`, turns them off.
-Under `human-required` and `no-advisory`, the profile choice itself switches
-off only advisory convergence (it reports `not_applicable`). The other
-advisory values stop mattering once you edit the phase files as the
-[profile guide](idd-review-policy-profiles.md) describes. The first three
-gates above pass on their own when no advisory review was requested for the
-head; `secondary-quiet-window` does not depend on a request and passes only
-once its window has elapsed, the secondary bot has declined to review the
-head, or there is no review activity to wait on.
+Under `human-required` and `no-advisory`, the profile choice by itself
+switches off advisory convergence (it reports `not_applicable`) but not these
+gates.
 
 The current policy schema and helper runtime now support
 `.github/idd/config.json` `advisoryWait.requestCap`,
