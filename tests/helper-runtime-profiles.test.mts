@@ -510,6 +510,36 @@ test('idd-doctor still warns when a documented segment appears under the wrong c
   );
 });
 
+test('idd-doctor reports residue for a commands key that names an inherited property instead of throwing (#5751)', (t) => {
+  // `constructor` is not an own property of the documented-segments table,
+  // yet `table['constructor']` is `Object`, a function without `includes`.
+  const root = createDoctorFixtureRepoFromConfig(
+    {
+      ...REQUIRED_CONFIG_BASE,
+      commands: {
+        'fix-validate': 'npm run lint',
+        'pre-push-validate': 'npm run lint',
+        'post-fix-validate': 'npm run test',
+        'install-deps': 'true',
+        constructor: 'npx biome check',
+      },
+    },
+    {
+      markerPrefix: 'example-team',
+    },
+  );
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const report = runDoctor({ root, requireGithub: false });
+
+  assert.ok(
+    report.warnings.some((warning) =>
+      warning.includes(
+        'toolchain residue detected for marker prefix "example-team"',
+      ),
+    ),
+  );
+});
+
 test('idd-doctor documented toolchain segments cover the config commands', () => {
   // The customization table holds references, not command text, so the
   // guard now reads the source of truth: each config segment that uses a

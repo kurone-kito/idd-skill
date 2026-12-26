@@ -1167,7 +1167,11 @@ export const DOCUMENTED_TOOLCHAIN_SEGMENTS: Readonly<
 };
 
 function findToolchainResidueToken(value: string, key: string): string | null {
-  const documented = DOCUMENTED_TOOLCHAIN_SEGMENTS[key];
+  // `key` comes from the adopter's `commands` object, so a name such as
+  // `constructor` must not resolve to an inherited property of the table.
+  const documented = Object.hasOwn(DOCUMENTED_TOOLCHAIN_SEGMENTS, key)
+    ? DOCUMENTED_TOOLCHAIN_SEGMENTS[key]
+    : undefined;
   const segments = value.split('&&').map((segment) => segment.trim());
   for (const token of ['biome', 'dprint', 'markdownlint-cli2', 'cspell']) {
     const pattern = new RegExp(`\\b${escapeRegex(token)}\\b`, 'i');
