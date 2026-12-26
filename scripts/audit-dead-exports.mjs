@@ -99,14 +99,20 @@ function listMtsFilesRecursive(dir) {
 /** Words after which a `/` opens a regex literal, not a division. `of` is not
  * listed: it is a keyword only in a `for` header (`isForOfOperator`) and a plain
  * name elsewhere (`of / 2`). `await` and `yield` are reserved words in the
- * strict-mode modules this scan reads, so they never name a value. */
+ * strict-mode modules this scan reads, so they never name a value. `break`,
+ * `continue` and `debugger` take no expression, so a `/` after one (on the
+ * next line, since the statement ends there) starts a new statement. */
 const REGEX_PRECEDING_KEYWORDS = new Set([
   'await',
+  'break',
   'case',
+  'continue',
+  'debugger',
   'default',
   'delete',
   'do',
   'else',
+  'extends',
   'in',
   'instanceof',
   'new',
@@ -122,10 +128,29 @@ const REGEX_PRECEDING_KEYWORDS = new Set([
  * recorded the same way; `switch` and `catch` are always followed by a `{`,
  * and `with` is not allowed in modules. */
 const CONTROL_HEADER_KEYWORDS = new Set(['if', 'while']);
+/** Words that open a `for` declaration, so what follows is a loop variable
+ * and the word itself is not a target (`for (const of of x)` declares a
+ * variable called `of`). */
+const DECLARATION_KEYWORDS = new Set(['const', 'let', 'var']);
 const IDENTIFIER_CHAR_PATTERN = /[\p{ID_Continue}$]/u;
 const HEX_DIGIT_PATTERN = /[\da-f]/iu;
 const STRING_END_PATTERN = /['"`]/u;
-const FOR_TARGET_END_PATTERN = /[\]})!]/u;
+const FOR_TARGET_END_PATTERN = /[\]})]/u;
+const DIGIT_PATTERN = /\d/u;
+/** The characters a numeric literal, a name (with `\u{...}` escapes), a
+ * spread or an operator sign next to one is made of. */
+const NUMBER_RUN_CHAR_PATTERN = /[\p{ID_Continue}$\\{}.+-]/u;
+const NUMBER_TOKEN_PATTERN =
+  /0[xX][\da-fA-F_]+n?|0[bB][01_]+n?|0[oO][0-7_]+n?|(?:\d[\d_]*\.?[\d_]*|\.\d[\d_]*)(?:[eE][+-]?[\d_]+)?n?/uy;
+const NAME_TOKEN_PATTERN =
+  /(?:[\p{ID_Start}$_]|\\u\{[\da-fA-F]+\}|\\u[\da-fA-F]{4})(?:[\p{ID_Continue}$\u200c\u200d]|\\u\{[\da-fA-F]+\}|\\u[\da-fA-F]{4})*/uy;
+const PUNCTUATION_TOKEN_PATTERN = /\.\.\.|[\s\S]/uy;
+/** The token that `pattern` (a sticky pattern) matches at `index` of `text`,
+ * or an empty string. */
+function tokenAt(pattern, text, index) {
+  pattern.lastIndex = index;
+  return pattern.exec(text)?.[0] ?? '';
+}
 /** How much of the code scanned so far `ScanState.look` keeps at most. */
 const LOOK_WINDOW = 512;
 /** Adds the code piece `text` to the window of `state`. */
@@ -200,31 +225,94 @@ function wordEndingAt(before, end) {
   }
   return { word: before.slice(start, end), start };
 }
+/** True when the `.` at `dot` in `before` ends a numeric literal (`1.`,
+ * `1_0.`, `e-5.`) and so is not a member access. A dot after `a1`, `1.5`,
+ * `.5`, `1e-5` or `0x1F` follows a name or a number that is already whole, so
+ * it is a member access. The run of word, dot, brace and sign characters that
+ * ends at the dot is read forward, token by token, because a `+` or `-` can
+ * belong to an exponent (`1e-5`) or be an operator (`e-5.`), and `\u{62}` is
+ * part of a name. */
+function dotEndsNumber(before, dot) {
+  if (!DIGIT_PATTERN.test(before.charAt(dot - 1))) {
+    return false;
+  }
+  let start = dot + 1;
+  for (;;) {
+    const char = codePointBefore(before, start);
+    if (start === 0 || !NUMBER_RUN_CHAR_PATTERN.test(char)) {
+      break;
+    }
+    start -= char.length;
+  }
+  const run = before.slice(start, dot + 1);
+  let index = 0;
+  let endsWithNumberDot = false;
+  while (index < run.length) {
+    const number = tokenAt(NUMBER_TOKEN_PATTERN, run, index);
+    const token =
+      number ||
+      tokenAt(NAME_TOKEN_PATTERN, run, index) ||
+      tokenAt(PUNCTUATION_TOKEN_PATTERN, run, index);
+    index += token.length;
+    endsWithNumberDot =
+      number !== '' && index === run.length && number.endsWith('.');
+  }
+  return endsWithNumberDot;
+}
 /** True when the word that starts at `end` is a property name: it follows a
- * `.` that is not the end of a spread `...`, or a `#` of a private name. A
- * number such as `1.` can end in a dot, so only a run of three dots is a
- * spread (`1..return` is a property of `1.`). */
+ * `.` that is neither the end of a spread `...` nor the end of a number
+ * written with a trailing dot, or a `#` of a private name. A number such as
+ * `1.` can end in a dot, so only a run of three dots is a spread
+ * (`1..return` is a property of `1.`, while `1. in x` is the number `1.` and
+ * the `in` operator). */
 function followsPropertyDot(before, end) {
   const previous = before.charAt(end - 1);
   return (
     previous === '#' ||
     (previous === '.' &&
-      !(before.charAt(end - 2) === '.' && before.charAt(end - 3) === '.'))
+      !(before.charAt(end - 2) === '.' && before.charAt(end - 3) === '.') &&
+      !dotEndsNumber(before, end - 1))
   );
+}
+/** True when `before[0, end)` ends the loop target of a `for ... of` header:
+ * a property name, a name that is not a keyword, `]`, `}` or `)`, each
+ * optionally followed by `!` assertions. A name called `of` is a target only
+ * when it is not itself the operator (`for (a of of / 2)`), and a `!` counts
+ * only when a target precedes it (`for (a of !of / 2)` negates a name). */
+function endsForTarget(before, end, state) {
+  let targetEnd = end;
+  while (before.charAt(targetEnd - 1) === '!') {
+    targetEnd = skipWhitespaceBack(before, targetEnd - 1);
+  }
+  if (FOR_TARGET_END_PATTERN.test(before.charAt(targetEnd - 1))) {
+    return true;
+  }
+  if (!IDENTIFIER_CHAR_PATTERN.test(codePointBefore(before, targetEnd))) {
+    return false;
+  }
+  const { word, start } = wordEndingAt(before, targetEnd);
+  const beforeWord = skipWhitespaceBack(before, start);
+  if (followsPropertyDot(before, beforeWord)) {
+    return true;
+  }
+  if (word === 'of') {
+    return !isForOfOperator(before, beforeWord, state);
+  }
+  return !REGEX_PRECEDING_KEYWORDS.has(word) && !DECLARATION_KEYWORDS.has(word);
 }
 /** True when `of`, which `beforeOf` precedes, is the `for ... of` operator:
  * the innermost open paren is a `for` header and the loop target ends right
- * before it (a name, `]`, `}`, a parenthesized target or a `!` assertion).
- * After `=` or an operator it is a plain name (`for (let q = of / 2; ;)`). */
+ * before it (`endsForTarget`). After `=`, an operator or a keyword such as
+ * `in` it is a plain name (`for (let q = of / 2; ;)`, `for (a in of / 2)`). */
 function isForOfOperator(before, beforeOf, state) {
-  const last = codePointBefore(before, beforeOf);
   return (
     state.open[state.open.length - 1] === 'for' &&
-    (IDENTIFIER_CHAR_PATTERN.test(last) || FOR_TARGET_END_PATTERN.test(last))
+    endsForTarget(before, beforeOf, state)
   );
 }
 /** True when `before[0, end)` ends an operand: a closing `)` that does not end
- * a control-flow header, a closing `]`, a number, or a name that is a
+ * a control-flow header, a closing `]`, the closing `/` of a regex literal, a
+ * number (one written with a trailing dot included), or a name that is a
  * property (`obj.return`) or not a keyword such as `return` that is followed
  * by an expression. */
 function endsOperand(end, state) {
@@ -235,6 +323,12 @@ function endsOperand(end, state) {
   }
   if (last === ']') {
     return true;
+  }
+  if (last === '.') {
+    return dotEndsNumber(before, end - 1);
+  }
+  if (last === '/') {
+    return state.regexCloses.has(state.lookTotal - before.length + end - 1);
   }
   if (
     !IDENTIFIER_CHAR_PATTERN.test(codePointBefore(before, end)) &&
@@ -387,6 +481,20 @@ function scanTemplateLiteral(text, start) {
   }
   return { result, next: text.length };
 }
+/** Index of the first line terminator (`\n`, `\r`, U+2028 or U+2029) at or
+ * after `from`, which ends a `//` comment or a hashbang line, or the length of
+ * `text` when none follows. */
+function endOfLine(text, from) {
+  let index = from;
+  while (index < text.length) {
+    const code = text.charCodeAt(index);
+    if (code === 0x0a || code === 0x0d || code === 0x2028 || code === 0x2029) {
+      return index;
+    }
+    index += 1;
+  }
+  return text.length;
+}
 /** Blanks every UTF-16 code unit of `text` from `index` to `stop`, keeping
  * newlines. The pattern has no `u` flag on purpose: with it an astral
  * character (an emoji in a comment) would become one space instead of two,
@@ -403,10 +511,16 @@ function scanCode(text, from, inTemplateExpression) {
   let depth = 0;
   const state = {
     controlCloses: new Set(),
+    regexCloses: new Set(),
     open: [],
     look: '',
     lookTotal: 0,
   };
+  if (from === 0 && !inTemplateExpression && text.startsWith('#!')) {
+    // A hashbang first line is a comment to the parser (ES2023).
+    index = endOfLine(text, 0);
+    result = blankSpan(text, 0, index);
+  }
   while (index < text.length) {
     const char = text.charAt(index);
     const twoChars = text.slice(index, index + 2);
@@ -417,8 +531,7 @@ function scanCode(text, from, inTemplateExpression) {
       stop = end === -1 ? text.length : end + 2;
       kept = blankSpan(text, index, stop);
     } else if (twoChars === '//') {
-      const end = text.indexOf('\n', index);
-      stop = end === -1 ? text.length : end;
+      stop = endOfLine(text, index);
       kept = blankSpan(text, index, stop);
     } else if (char === '"' || char === "'") {
       stop = endOfQuotedString(text, index);
@@ -432,6 +545,7 @@ function scanCode(text, from, inTemplateExpression) {
       if (end !== -1) {
         stop = end;
         kept = text.slice(index, stop);
+        state.regexCloses.add(state.lookTotal + kept.length - 1);
       }
     } else if (char === '(') {
       state.open.push(parenKindAfter(state.look));
@@ -468,14 +582,17 @@ function scanCode(text, from, inTemplateExpression) {
  * (issue #5749). A regex literal is told from a division by the previous
  * significant token. That is a heuristic, not a parser. Its known limits
  * include a regex right after the `}` that closes a block, which reads as a
- * division, and a `++` or `--` that starts a line after an operand, which
- * reads as postfix. Issue #5769 lists rarer shapes, some of which go the
- * other way (a division read as a regex).
- * A misjudged `/` can leave a later comment on that line unmasked, or hide
- * code behind a `/*` in the regex; a backtick in it opens a template that
- * runs to the next backtick. No source in this repository has such a `/`.
+ * division, a `++` or `--` that starts a line after an operand, which reads
+ * as postfix, and a regex or `!` that starts a line after a statement
+ * without a semicolon (for example after `let a`, `f()` or `import 'x'`),
+ * which reads as a division or a postfix. The last two need the line break
+ * that the look-behind window folds into one space, and the repository
+ * writes semicolons. A misjudged `/` can leave a later comment on that line
+ * unmasked, or hide code behind a `/*` in the regex; a backtick in it opens a
+ * template that runs to the next backtick. No source in this repository has
+ * such a `/`.
  */
-function blankOutComments(text) {
+export function blankOutComments(text) {
   return scanCode(text, 0, false).result;
 }
 function lineNumberAt(text, offset) {

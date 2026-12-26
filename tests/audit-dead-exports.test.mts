@@ -5,7 +5,10 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { collectDeadExportAuditResult } from '../src/scripts/audit-dead-exports.mts';
+import {
+  blankOutComments,
+  collectDeadExportAuditResult,
+} from '../src/scripts/audit-dead-exports.mts';
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
 
@@ -554,6 +557,7 @@ test('a regex after any keyword that starts an expression keeps its quote as tex
       'delete',
       'do',
       'else',
+      'extends',
       'in',
       'instanceof',
       'new',
@@ -562,6 +566,9 @@ test('a regex after any keyword that starts an expression keeps its quote as tex
       'typeof',
       'void',
       'yield',
+      'break',
+      'continue',
+      'debugger',
     ];
     write(
       root,
@@ -831,6 +838,237 @@ test('a regex after a prefix increment or decrement keeps its quote as text (#57
       rmSync(root, { recursive: true, force: true });
     }
   }
+});
+
+const ONLY_IN_COMMENTS_DECLARATION =
+  'export function onlyInComments(): number { return 1; }';
+
+/** The category of `onlyInComments` after the audit reads a one-file tree
+ * whose file holds `lines` joined with newlines. Each call is its own tree,
+ * so one leaking shape cannot hide another. */
+function categoryOfOnlyInComments(
+  name: string,
+  lines: readonly string[],
+): string {
+  const root = makeFixtureRoot();
+  try {
+    write(root, `src/scripts/${name}.mts`, lines.join('\n'));
+    return findByName(collectDeadExportAuditResult(root), 'onlyInComments')
+      .category;
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+/** Asserts that every `[name, lines]` shape keeps its trailing comment a
+ * comment: the declaration line comes first and `onlyInComments` is then
+ * mentioned only inside that comment, so the audit must call it unused. */
+function assertCommentsStayComments(
+  shapes: ReadonlyArray<readonly [string, readonly string[]]>,
+): void {
+  for (const [name, lines] of shapes) {
+    assert.equal(
+      categoryOfOnlyInComments(name, [ONLY_IN_COMMENTS_DECLARATION, ...lines]),
+      'unused',
+      `the comment in the ${name} fixture must stay a comment`,
+    );
+  }
+}
+
+test('a number that ends in a dot is an operand, and a name or a fraction before a dot is not (#5749)', () => {
+  assertCommentsStayComments([
+    [
+      'dotted-number-division',
+      ['export const A = 1. / 2; // onlyInComments()'],
+    ],
+    ['dotted-number-in', ["export const B = 1. in /'/; // onlyInComments()"]],
+    [
+      'number-property',
+      ['export const E = 1..return / 2; // onlyInComments()'],
+    ],
+    ['name-property-in', ['export const F = a1.in / 2; // onlyInComments()']],
+    [
+      'name-property-default',
+      ['export const G = x1.default / 2; // onlyInComments()'],
+    ],
+    [
+      'leading-dot-property',
+      ['export const N = .5.return / 2; // onlyInComments()'],
+    ],
+    [
+      'leading-dot-digit-separator',
+      ['export const O = .5_5.in / 2; // onlyInComments()'],
+    ],
+    [
+      'negative-exponent-property',
+      ['export const P = 1e-5.return / 2; // onlyInComments()'],
+    ],
+    [
+      'positive-exponent-property',
+      ['export const Q = 1E+5.in / 2; // onlyInComments()'],
+    ],
+    [
+      'fraction-exponent-property',
+      ['export const R = 1.5e-3.default / 2; // onlyInComments()'],
+    ],
+    [
+      'dot-exponent-property',
+      ['export const S = 1.e-5.return / 2; // onlyInComments()'],
+    ],
+    [
+      'leading-dot-exponent-property',
+      ['export const T = .5e-1.in / 2; // onlyInComments()'],
+    ],
+    [
+      'escaped-name-property',
+      [
+        String.raw`const ab1 = { in: 1 };`,
+        String.raw`export const U = a\u{62}1.in / 2; // onlyInComments()`,
+      ],
+    ],
+    [
+      'name-minus-dotted-number',
+      ["export const V = e-5. in /'/; // onlyInComments()"],
+    ],
+    [
+      'spread-then-regex',
+      ["export const M = [.../'/.exec(s)]; // onlyInComments()"],
+    ],
+    [
+      'fraction-property',
+      ['export const H = 1.5.return / 2; // onlyInComments()'],
+    ],
+  ]);
+});
+
+test('a regex literal without flags is an operand for a following division (#5749)', () => {
+  assertCommentsStayComments([
+    [
+      'regex-no-flags-division',
+      ['export const C = /x/ / 2; // onlyInComments()'],
+    ],
+    [
+      'regex-flags-division',
+      ['export const D = /x/g / 2; // onlyInComments()'],
+    ],
+    [
+      'division-then-regex',
+      ["export const I = 4 / /'/.lastIndex; // onlyInComments()"],
+    ],
+  ]);
+});
+
+test('an odd run of plus or minus signs ends in one operator, after which a regex can start (#5749)', () => {
+  assertCommentsStayComments([
+    [
+      'plus-run',
+      ['let a = 1;', "export const J = a+++/'/.lastIndex; // onlyInComments()"],
+    ],
+    [
+      'minus-run',
+      ['let a = 1;', "export const J = a---/'/.lastIndex; // onlyInComments()"],
+    ],
+    [
+      'postfix-division',
+      ['let a = 1;', 'export const K = a++ / 2; // onlyInComments()'],
+    ],
+  ]);
+});
+
+test('a name called of after a for-in or for-of target is a name, and a real for-of target still opens a regex (#5749)', () => {
+  assertCommentsStayComments([
+    [
+      'of-after-of',
+      ['let a, of = 1;', 'for (a of of / 2) {} // onlyInComments()'],
+    ],
+    [
+      'of-after-in',
+      ['let a, of = 1;', 'for (a in of / 2) {} // onlyInComments()'],
+    ],
+    [
+      'of-after-bang-of',
+      ['let a, of = 1;', 'for (a of !of / 2) {} // onlyInComments()'],
+    ],
+    [
+      'declared-name-of',
+      ['for (const of of /"/u.exec(text) ?? []) {} // onlyInComments()'],
+    ],
+    [
+      'target-name',
+      ['for (const x of /"/u.exec(text) ?? []) {} // onlyInComments()'],
+    ],
+    [
+      'target-object',
+      ["for (const { a } of /'/.exec(s) ?? []) {} // onlyInComments()"],
+    ],
+    ['target-list', ["for ([a] of /'/.exec(s) ?? []) {} // onlyInComments()"]],
+    [
+      'target-property',
+      ["for (o.a of /'/.exec(s) ?? []) {} // onlyInComments()"],
+    ],
+    [
+      'target-parenthesized',
+      ["for ((a) of /'/.exec(s) ?? []) {} // onlyInComments()"],
+    ],
+  ]);
+});
+
+test('a regex on the line after break, continue or debugger, or after extends, keeps its quote as text (#5749)', () => {
+  assertCommentsStayComments([
+    [
+      'break-then-regex',
+      ['for (;;) { break', "/'/.test('s') } // onlyInComments()"],
+    ],
+    [
+      'continue-then-regex',
+      ['for (;;) { continue', "/'/.test('s') } // onlyInComments()"],
+    ],
+    ['debugger-then-regex', ['debugger', "/'/.test('s') // onlyInComments()"]],
+    [
+      'extends-regex',
+      ["class K extends /'/.constructor {} // onlyInComments()"],
+    ],
+    [
+      'division-on-next-line',
+      ['export const L = t', '  / c; // onlyInComments()'],
+    ],
+  ]);
+});
+
+test('a line comment ends at every line terminator, not only at a line feed (#5749)', () => {
+  for (const [name, terminator] of [
+    ['line-separator', '\u2028'],
+    ['paragraph-separator', '\u2029'],
+    ['carriage-return', '\r'],
+  ] as const) {
+    assert.equal(
+      categoryOfOnlyInComments(name, [
+        ONLY_IN_COMMENTS_DECLARATION,
+        `export const b = 1; // c${terminator}onlyInComments();`,
+      ]),
+      'production',
+      `code after a comment that ends in the ${name} fixture's terminator is code`,
+    );
+  }
+  assert.equal(
+    blankOutComments('const c = 1; // c\r\nconst d = 2;'),
+    'const c = 1;     \r\nconst d = 2;',
+    'a carriage return after a line comment is kept, not blanked',
+  );
+});
+
+test('a hashbang first line is blanked like a comment (#5749)', () => {
+  assert.equal(
+    categoryOfOnlyInComments('hashbang', [
+      '#!/usr/bin/env onlyInComments',
+      ONLY_IN_COMMENTS_DECLARATION,
+    ]),
+    'unused',
+  );
+  assert.equal(
+    blankOutComments('#!/usr/bin/env node\nconst a = 1;'),
+    `${' '.repeat('#!/usr/bin/env node'.length)}\nconst a = 1;`,
+  );
 });
 
 test('a namespace import (import * as x) credits every export the target module declares', () => {
