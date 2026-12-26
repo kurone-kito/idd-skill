@@ -1,8 +1,7 @@
 # IDD — Pre-Merge Conditions Phase (F1–F2)
 
 Read after the E-phase branch-sync check confirms no sync is required,
-or when returning to merge-gate checks after a sync cycle. Covers F1
-(read-only branch-state check) and F2 (pre-merge checklist).
+or when returning to merge-gate checks after a sync cycle. Covers F1 and F2.
 
 This phase's review gate for the selected review policy (`review-quiet-window`
 by default) depends on GitHub review state, not the local CLI, so follow it
@@ -222,8 +221,9 @@ with a `hint` names this step; the hint never changes the verdict.
 - **`review-quiet-window` gate** (`reviewPolicy: quiet-window` only): it
   replaces the advisory bot wait, the secondary quiet window, terminal
   Copilot unavailability, and stale-request recovery below. Follow
-  [Quiet-Window Profile](../../docs/idd-review-policy-profiles.md#quiet-window-profile),
-  including its skip offer.
+  [Quiet-Window Profile](../../docs/idd-review-policy-profiles.md#quiet-window-profile)
+  (`helperRuntime` absent: its helper-free procedure), including its skip
+  offer.
 - **Advisory bot wait** (restart-safe enforcement): schedule a wake, or
   background only if the topology-safety condition holds (confirmed to
   route completion back to this turn) — otherwise wait synchronously:

@@ -13,18 +13,18 @@ are named in
 [`docs/policy-constants.md`](../../docs/policy-constants.md); this file
 owns behavior; `advisoryWait.exemptBotAuthoredPrs` is convergence-only.
 
-**Under `reviewPolicy: quiet-window`**, this file does not apply at any
-caller; follow
+**Under `reviewPolicy: quiet-window`**, this file applies to no caller;
+follow
 [Quiet-Window Profile](../../docs/idd-review-policy-profiles.md#quiet-window-profile)
-instead.
+instead (`helperRuntime` absent: its helper-free procedure).
 
 ## Scope — Copilot-only settle/wait window
 
 This protocol's settle/wait window covers **Copilot only**. Other
 `advisoryBotLogins` get **no** wait window in this file. A configured
 `advisoryWait.secondaryQuietWindow` is F2's separate
-`secondary-quiet-window` blocker (`idd-pre-merge.instructions.md`, which
-holds its elapsed-window rule). It is an elapsed-window check, not a poll
+`secondary-quiet-window` blocker (`idd-pre-merge.instructions.md` holds
+its elapsed-window rule). It is an elapsed-window check, not a poll
 until any secondary bot reaches HEAD. Unset never adds it.
 
 For non-Copilot bots, late findings still use the **E1 snapshot +
@@ -42,7 +42,7 @@ The advisory bot usually reviews current HEAD within minutes, reducing
 the gate to one check: poll `LAST_COPILOT_COMMIT`; once it equals
 `PR_HEAD_SHA`, the gate is **SATISFIED** unless **DISPOSITION_NEEDED**.
 Otherwise, skip the AW2-AW5 machinery and take the caller's `SATISFIED`
-action from the [caller mapping](#caller-mapping) table (common to both the
+action from the [caller mapping](#caller-mapping) table (shared by the
 canonical path and shell-fallback AW3 row one). Enter the full protocol
 below **only** when `LAST_COPILOT_COMMIT != PR_HEAD_SHA`.
 
@@ -108,7 +108,7 @@ whose body is not a JSON object. The constants: `REQUEST_CAP`,
 (default) — E14 skips to E15, F2/F3 hold; `hold` — E14, F2, and F3 all
 hold on `CAP_EXHAUSTED`.
 
-**Diagnostic note**: if every documented recovery route below fails
+**Diagnostic note**: if every recovery route below fails
 identically and repeatedly, check for an org-level Copilot review-quota
 outage (e.g. via status page or an org admin surface) before retrying.
 
