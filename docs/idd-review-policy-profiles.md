@@ -179,7 +179,8 @@ read `reviewWait` (with `helperRuntime` absent, take the values from
 each `reviewWait.requestReviewers` login that is not in
 `reviewWait.reviewersOnHead` and has no pending request (run the query in
 step 3 of the [Helper-free procedure](#helper-free-procedure), because
-`gh pr view --json reviewRequests` leaves bots out). Compare logins
+`gh pr view --json reviewRequests` leaves bots out; observed 2026-12-26 in
+the review of PR `#5777`, issue `#5721`). Compare logins
 case-insensitively and without a trailing `[bot]`; every Copilot login
 counts as `copilot`. Run the claim revalidation gate immediately before
 each request:
@@ -237,7 +238,7 @@ With no helper runtime (`helperRuntime` absent, or its profile
 the same `reviewWait` values by hand with `gh` and `git`. Every rule below is
 the helper's own, so the outcome matches what it would print, or the wait
 lasts longer. Do the steps in order for the current head, and redo them
-whenever the head moves.
+whenever the head or the base branch moves.
 
 1. **Settings.** Name the pull request's base repository in every call,
    because a fork checkout's `origin` can name the fork: replace `{owner}`
@@ -252,11 +253,12 @@ whenever the head moves.
    gh api --method GET -H "Accept: application/vnd.github.raw+json" "repos/{owner}/{repo}/contents/.github/idd/config.json" -f "ref={base-branch}"
    ```
 
-   A missing file (exit 1 with `HTTP 404`) is no configuration. Any other
-   failure, or an exit 0 whose body is not a JSON object, cannot establish the
-   settings: stop and ask the operator (a delegated worker reports `held`).
-   Read `reviewPolicy`, `reviewWait`, `markerPrefix` (default `idd-skill`),
-   and `trustedMarkerActors`. If the file or `reviewPolicy` is missing, or
+   A missing file (the second command exits 1 with `HTTP 404`) is no
+   configuration. Any other failure of either command, or an exit 0 whose body
+   is not a JSON object, cannot establish the settings: stop and ask the
+   operator (a delegated worker reports `held`). Read `reviewPolicy`,
+   `reviewWait`, `markerPrefix` (default `idd-skill`), and
+   `trustedMarkerActors`. If the file or `reviewPolicy` is missing, or
    `reviewPolicy` is not `quiet-window`, this profile does not apply: stop and
    ask the operator (a delegated worker reports `held`). Any other missing key
    keeps its default (see
@@ -286,7 +288,8 @@ whenever the head moves.
    worker reports `held`).
 3. **Pending requests.** List the distinct logins (users and bots, not teams)
    with a pending review request. Read them with GraphQL, because
-   `gh pr view --json reviewRequests` leaves bots such as Copilot out:
+   `gh pr view --json reviewRequests` leaves bots such as Copilot out
+   (observed 2026-12-26 in the review of PR `#5777`, issue `#5721`):
 
    ```sh
    gh api graphql -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewRequests(first:100){nodes{requestedReviewer{... on User{login} ... on Bot{login} ... on Mannequin{login}}}}}}}' -f o={owner} -f r={repo} -F n={pr-number} --jq '[.data.repository.pullRequest.reviewRequests.nodes[].requestedReviewer.login // empty] | unique'
@@ -301,6 +304,14 @@ whenever the head moves.
    gh api --paginate repos/{owner}/{repo}/issues/{pr-number}/comments
    gh api graphql --paginate -f query='query($o:String!,$r:String!,$n:Int!,$endCursor:String){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100,after:$endCursor){nodes{isResolved comments(first:100){nodes{body createdAt updatedAt}pageInfo{hasNextPage}}}pageInfo{hasNextPage endCursor}}}}}' -f o={owner} -f r={repo} -F n={pr-number}
    ```
+
+   Run each read as its own command and check its exit status. If any of the
+   three exits non-zero, discard its output (`--paginate` prints the pages it
+   already has before it fails, so partial output can look usable; raised
+   2026-12-26 in the review of PR `#5777`, issue `#5721`; preventive; no
+   observed incident yet) and accept no outcome: redo this step from its first
+   read, and if a read still fails, stop and ask the operator (a delegated
+   worker reports `held`). A failed step 2 query is handled the same way.
 
    Keep a review only if it is a counted review above, using the same
    `markerPrefix` (the review-reply stamp is `<!-- {markerPrefix}-review-reply -->`,
@@ -343,14 +354,18 @@ whenever the head moves.
    empty, the pending count is 0, and no thread is unresolved;
    `QUIET_ELAPSED` when the current UTC time
    (`date -u +%Y-%m-%dT%H:%M:%SZ`) is at or after `quietUntil`; otherwise
-   `WAIT`. Before you accept the outcome, read the
-   head SHA again:
+   `WAIT`. Before you accept the outcome, read the head SHA and the base
+   branch again:
 
    ```sh
-   gh api repos/{owner}/{repo}/pulls/{pr-number} --jq '.head.sha'
+   gh api repos/{owner}/{repo}/pulls/{pr-number} --jq '.head.sha, .base.ref'
    ```
 
-   If it is not the SHA from step 2, start over at step 2. Everything else in
+   It prints two lines. If that read fails, accept no outcome: read once more,
+   and if it fails again, stop and ask the operator (a delegated worker
+   reports `held`). If the base branch is not the one from step 1, start over
+   at step 1; otherwise, if the head is not the SHA from step 2, start over at
+   step 2. Everything else in
    this profile reads the values from these steps instead of the helper's
    `reviewWait`. F2 takes its review-wait result from a fresh run of them:
    `SKIPPED`, `EARLY_EXIT`, and `QUIET_ELAPSED` satisfy it, and `WAIT` blocks
