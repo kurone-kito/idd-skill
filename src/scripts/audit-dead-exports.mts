@@ -201,6 +201,377 @@ function listMtsFilesRecursive(dir: string): string[] {
   return out.sort();
 }
 
+/** The text a scan produced and the index it stopped at. */
+interface ScanResult {
+  readonly result: string;
+  readonly next: number;
+}
+
+/** Words after which a `/` opens a regex literal, not a division. `of` is not
+ * listed: it is a keyword only in a `for` header (`isForOfOperator`) and a plain
+ * name elsewhere (`of / 2`). `await` and `yield` are reserved words in the
+ * strict-mode modules this scan reads, so they never name a value. */
+const REGEX_PRECEDING_KEYWORDS: ReadonlySet<string> = new Set([
+  'await',
+  'case',
+  'default',
+  'delete',
+  'do',
+  'else',
+  'in',
+  'instanceof',
+  'new',
+  'return',
+  'throw',
+  'typeof',
+  'void',
+  'yield',
+]);
+
+/** Words whose parenthesized header is followed by a statement, so a `/`
+ * after the closing `)` opens a regex (`if (ready) /x/.test(y)`). `for` is
+ * tracked as its own kind because `of` needs it, and its closing `)` is
+ * recorded the same way; `switch` and `catch` are always followed by a `{`,
+ * and `with` is not allowed in modules. */
+const CONTROL_HEADER_KEYWORDS: ReadonlySet<string> = new Set(['if', 'while']);
+
+const IDENTIFIER_CHAR_PATTERN = /[\p{ID_Continue}$]/u;
+const STRING_END_PATTERN = /['"`]/u;
+const FOR_TARGET_END_PATTERN = /[\]})!]/u;
+
+/** What an open `(` belongs to. */
+type ParenKind = 'control' | 'for' | 'plain';
+
+/** How much of the code scanned so far `ScanState.look` keeps at most. */
+const LOOK_WINDOW = 512;
+
+/** What a scan has seen so far, as far as the `/` decision needs it. */
+interface ScanState {
+  /** Offsets, in `look` coordinates, of the `)` that close a control-flow
+   * header (`if (...)`, `for (...)`), which does not end an operand. */
+  readonly controlCloses: Set<number>;
+  /** The parentheses still open, innermost last. */
+  readonly open: ParenKind[];
+  /** The end of the code scanned so far, with each comment and each run of
+   * whitespace collapsed to one space. It is a bounded window because
+   * reading the whole output on every `(` or `/` would make the scan
+   * quadratic in the size of the file. */
+  look: string;
+  /** How many characters have ever been added to `look`, so an offset in the
+   * window is `lookTotal - look.length + index`. */
+  lookTotal: number;
+}
+
+/** Adds the code piece `text` to the window of `state`. */
+function remember(state: ScanState, text: string): void {
+  let piece = text;
+  if (piece.trim() === '') {
+    if (state.look === '' || state.look.endsWith(' ')) {
+      return;
+    }
+    piece = ' ';
+  }
+  state.look += piece;
+  state.lookTotal += piece.length;
+  if (state.look.length > 2 * LOOK_WINDOW) {
+    state.look = state.look.slice(-LOOK_WINDOW);
+  }
+}
+
+/** `end` moved left past any whitespace in `before`. */
+function skipWhitespaceBack(before: string, end: number): number {
+  let index = end;
+  while (index > 0 && before.charAt(index - 1).trim() === '') {
+    index -= 1;
+  }
+  return index;
+}
+
+/** The code point that ends at `end` in `before` (empty at the start), so a
+ * character outside the Basic Multilingual Plane is read whole and not as its
+ * two surrogate halves. */
+function codePointBefore(before: string, end: number): string {
+  const low = before.charCodeAt(end - 1);
+  const high = before.charCodeAt(end - 2);
+  return low >= 0xdc00 && low <= 0xdfff && high >= 0xd800 && high <= 0xdbff
+    ? before.slice(end - 2, end)
+    : before.charAt(end - 1);
+}
+
+/** The identifier word that ends at `end` in `before` (empty when none) and
+ * where it starts. */
+function wordEndingAt(
+  before: string,
+  end: number,
+): { readonly word: string; readonly start: number } {
+  let start = end;
+  while (start > 0) {
+    const char = codePointBefore(before, start);
+    if (!IDENTIFIER_CHAR_PATTERN.test(char)) {
+      break;
+    }
+    start -= char.length;
+  }
+  return { word: before.slice(start, end), start };
+}
+
+/** True when the word that starts at `end` is a property name: it follows a
+ * `.` that is not the end of a spread `...`, or a `#` of a private name. A
+ * number such as `1.` can end in a dot, so only a run of three dots is a
+ * spread (`1..return` is a property of `1.`). */
+function followsPropertyDot(before: string, end: number): boolean {
+  const previous = before.charAt(end - 1);
+  return (
+    previous === '#' ||
+    (previous === '.' &&
+      !(before.charAt(end - 2) === '.' && before.charAt(end - 3) === '.'))
+  );
+}
+
+/** True when `of`, which `beforeOf` precedes, is the `for ... of` operator:
+ * the innermost open paren is a `for` header and the loop target ends right
+ * before it (a name, `]`, `}`, a parenthesized target or a `!` assertion).
+ * After `=` or an operator it is a plain name (`for (let q = of / 2; ;)`). */
+function isForOfOperator(
+  before: string,
+  beforeOf: number,
+  state: ScanState,
+): boolean {
+  const last = codePointBefore(before, beforeOf);
+  return (
+    state.open[state.open.length - 1] === 'for' &&
+    (IDENTIFIER_CHAR_PATTERN.test(last) || FOR_TARGET_END_PATTERN.test(last))
+  );
+}
+
+/** True when `before[0, end)` ends an operand: a closing `)` that does not end
+ * a control-flow header, a closing `]`, a number, or a name that is a
+ * property (`obj.return`) or not a keyword such as `return` that is followed
+ * by an expression. */
+function endsOperand(end: number, state: ScanState): boolean {
+  const before = state.look;
+  const last = before.charAt(end - 1);
+  if (last === ')') {
+    return !state.controlCloses.has(state.lookTotal - before.length + end - 1);
+  }
+  if (last === ']') {
+    return true;
+  }
+  if (!IDENTIFIER_CHAR_PATTERN.test(codePointBefore(before, end))) {
+    return false;
+  }
+  const { word, start } = wordEndingAt(before, end);
+  const beforeWord = skipWhitespaceBack(before, start);
+  if (followsPropertyDot(before, beforeWord)) {
+    return true;
+  }
+  if (word === 'of') {
+    return !isForOfOperator(before, beforeWord, state);
+  }
+  return !REGEX_PRECEDING_KEYWORDS.has(word);
+}
+
+/** What the `(` that comes after the already-scanned code `before` opens. */
+function parenKindAfter(before: string): ParenKind {
+  const { word, start } = wordEndingAt(
+    before,
+    skipWhitespaceBack(before, before.length),
+  );
+  const beforeWord = skipWhitespaceBack(before, start);
+  if (word === '' || followsPropertyDot(before, beforeWord)) {
+    return 'plain';
+  }
+  if (
+    word === 'for' ||
+    (word === 'await' && wordEndingAt(before, beforeWord).word === 'for')
+  ) {
+    return 'for';
+  }
+  return CONTROL_HEADER_KEYWORDS.has(word) ? 'control' : 'plain';
+}
+
+/**
+ * True when a `/` that follows the already-scanned code `before` opens a
+ * regex literal rather than a division. Judged by the previous significant
+ * character (comments are already blanked, so they read as whitespace): an
+ * operand end, a `}`, a quote, or a postfix `++`, `--` or `!` means the `/`
+ * divides. A run of `!` is postfix only after an operand end or a string
+ * (`value!! / 2`, `'10'! / 2`); after anything else it negates
+ * (`!/x/.test(y)`, `return!!/x/`, `if (ready) !/x/.test(y)`).
+ */
+function regexMayStartAfter(state: ScanState): boolean {
+  const before = state.look;
+  const end = skipWhitespaceBack(before, before.length);
+  if (end === 0) {
+    return true;
+  }
+  const last = before.charAt(end - 1);
+  if ((last === '+' || last === '-') && before.charAt(end - 2) === last) {
+    return false;
+  }
+  if (last === '!') {
+    let operandEnd = end;
+    while (before.charAt(operandEnd - 1) === '!') {
+      operandEnd = skipWhitespaceBack(before, operandEnd - 1);
+    }
+    return !(
+      endsOperand(operandEnd, state) ||
+      STRING_END_PATTERN.test(before.charAt(operandEnd - 1))
+    );
+  }
+  return !(
+    endsOperand(end, state) ||
+    last === '}' ||
+    STRING_END_PATTERN.test(last)
+  );
+}
+
+/** Index just past the single- or double-quoted string literal that opens at
+ * `start`. A backslash skips the next character (a CRLF line break counts as
+ * one character), and a newline ends an unterminated literal, so a stray
+ * quote can never swallow later lines. */
+function endOfQuotedString(text: string, start: number): number {
+  const quote = text.charAt(start);
+  let index = start + 1;
+  while (index < text.length) {
+    const char = text.charAt(index);
+    if (char === '\\') {
+      index += text.startsWith('\r\n', index + 1) ? 3 : 2;
+    } else if (char === quote) {
+      return index + 1;
+    } else if (char === '\n') {
+      return index;
+    } else {
+      index += 1;
+    }
+  }
+  return text.length;
+}
+
+/** Index just past the regex literal that opens at `start`, or -1 when the
+ * line holds no closing `/` (so the `/` was not a regex after all). A `/`
+ * inside a character class does not close it. */
+function endOfRegexLiteral(text: string, start: number): number {
+  let index = start + 1;
+  let inClass = false;
+  while (index < text.length) {
+    const char = text.charAt(index);
+    if (char === '\\') {
+      index += 2;
+      continue;
+    }
+    if (char === '\n') {
+      return -1;
+    }
+    if (inClass) {
+      inClass = char !== ']';
+    } else if (char === '[') {
+      inClass = true;
+    } else if (char === '/') {
+      return index + 1;
+    }
+    index += 1;
+  }
+  return -1;
+}
+
+/** Scans the template literal that opens at `start`, keeping its text and
+ * blanking comments only inside its `${...}` expressions. */
+function scanTemplateLiteral(text: string, start: number): ScanResult {
+  let result = '`';
+  let index = start + 1;
+  while (index < text.length) {
+    const char = text.charAt(index);
+    if (char === '\\') {
+      result += text.slice(index, index + 2);
+      index += 2;
+    } else if (char === '`') {
+      return { result: `${result}\``, next: index + 1 };
+    } else if (char === '$' && text.charAt(index + 1) === '{') {
+      const inner = scanCode(text, index + 2, true);
+      result += `\${${inner.result}`;
+      index = inner.next;
+    } else {
+      result += char;
+      index += 1;
+    }
+  }
+  return { result, next: text.length };
+}
+
+/** Blanks every UTF-16 code unit of `text` from `index` to `stop`, keeping
+ * newlines. The pattern has no `u` flag on purpose: with it an astral
+ * character (an emoji in a comment) would become one space instead of two,
+ * and the result would be shorter than `text`. */
+function blankSpan(text: string, index: number, stop: number): string {
+  return text.slice(index, stop).replace(/[^\n]/g, ' ');
+}
+
+/** Scans code from `from`, blanking comments and copying string, template
+ * and regex literals through untouched. With `inTemplateExpression` it stops
+ * at the `}` that closes the surrounding `${`, without consuming it. */
+function scanCode(
+  text: string,
+  from: number,
+  inTemplateExpression: boolean,
+): ScanResult {
+  let result = '';
+  let index = from;
+  let depth = 0;
+  const state: ScanState = {
+    controlCloses: new Set(),
+    open: [],
+    look: '',
+    lookTotal: 0,
+  };
+  while (index < text.length) {
+    const char = text.charAt(index);
+    const twoChars = text.slice(index, index + 2);
+    let stop = index + 1;
+    let kept = char;
+    if (twoChars === '/*') {
+      const end = text.indexOf('*/', index + 2);
+      stop = end === -1 ? text.length : end + 2;
+      kept = blankSpan(text, index, stop);
+    } else if (twoChars === '//') {
+      const end = text.indexOf('\n', index);
+      stop = end === -1 ? text.length : end;
+      kept = blankSpan(text, index, stop);
+    } else if (char === '"' || char === "'") {
+      stop = endOfQuotedString(text, index);
+      kept = text.slice(index, stop);
+    } else if (char === '`') {
+      const template = scanTemplateLiteral(text, index);
+      stop = template.next;
+      kept = template.result;
+    } else if (char === '/' && regexMayStartAfter(state)) {
+      const end = endOfRegexLiteral(text, index);
+      if (end !== -1) {
+        stop = end;
+        kept = text.slice(index, stop);
+      }
+    } else if (char === '(') {
+      state.open.push(parenKindAfter(state.look));
+    } else if (char === ')') {
+      const kind = state.open.pop();
+      if (kind === 'control' || kind === 'for') {
+        state.controlCloses.add(state.lookTotal);
+      }
+    } else if (inTemplateExpression && char === '{') {
+      depth += 1;
+    } else if (inTemplateExpression && char === '}') {
+      if (depth === 0) {
+        return { result, next: index };
+      }
+      depth -= 1;
+    }
+    result += kept;
+    remember(state, kept);
+    index = stop;
+  }
+  return { result, next: text.length };
+}
+
 /**
  * Blanks out every block (`/* ... *\/`) and line (`//...`) comment,
  * replacing each removed character with a space (newlines are kept as
@@ -208,33 +579,21 @@ function listMtsFilesRecursive(dir: string): string[] {
  * `text` -- every later regex/line-number computation stays aligned with
  * the ORIGINAL source, while no structural regex below can ever match
  * text that only exists inside a comment.
+ *
+ * Comment markers inside a string, template or regex literal are text, not
+ * comments, so those literals are copied through untouched: a glob such as
+ * `'**\/*.md'` or a URL such as `'https://example.test/a'` never starts one
+ * (issue #5749). A regex literal is told from a division by the previous
+ * significant token. That is a heuristic, not a parser. Its known limits
+ * include a regex right after the `}` that closes a block and one right after
+ * a prefix `++` or `--`, both of which read as a division. Issue #5769 lists
+ * rarer shapes, some of which go the other way (a division read as a regex).
+ * A misjudged `/` can leave a later comment on that line unmasked, or hide
+ * code behind a `/*` in the regex; a backtick in it opens a template that
+ * runs to the next backtick. No source in this repository has such a `/`.
  */
 function blankOutComments(text: string): string {
-  let result = '';
-  let index = 0;
-  const length = text.length;
-  while (index < length) {
-    const twoChars = text.slice(index, index + 2);
-    if (twoChars === '/*') {
-      const end = text.indexOf('*/', index + 2);
-      const stop = end === -1 ? length : end + 2;
-      for (let i = index; i < stop; i += 1) {
-        result += text[i] === '\n' ? '\n' : ' ';
-      }
-      index = stop;
-      continue;
-    }
-    if (twoChars === '//') {
-      const end = text.indexOf('\n', index);
-      const stop = end === -1 ? length : end;
-      result += ' '.repeat(stop - index);
-      index = stop;
-      continue;
-    }
-    result += text[index];
-    index += 1;
-  }
-  return result;
+  return scanCode(text, 0, false).result;
 }
 
 function lineNumberAt(text: string, offset: number): number {

@@ -960,7 +960,6 @@ function isConcreteCommandValue(value, key) {
  * check --error-on-warnings` under `fix-validate`, whose documented form
  * adds `--write`) is not exempt.
  */
-// audit:ignore-dead-export: the self-reference in findToolchainResidueToken is hidden from the audit by its string-unaware comment stripper (issue #5749); remove this comment when that is fixed
 export const DOCUMENTED_TOOLCHAIN_SEGMENTS = {
   'fix-validate': [
     'npx biome check --write --error-on-warnings',
