@@ -228,18 +228,47 @@ const REGEX_PRECEDING_KEYWORDS: ReadonlySet<string> = new Set([
 const IDENTIFIER_CHAR_PATTERN = /[\w$]/u;
 const DIVISION_PRECEDING_PATTERN = /[)\]}'"`]/u;
 
+/** `end` moved left past any whitespace in `before`. */
+function skipWhitespaceBack(before: string, end: number): number {
+  let index = end;
+  while (index > 0 && before.charAt(index - 1).trim() === '') {
+    index -= 1;
+  }
+  return index;
+}
+
+/** True when `before[0, end)` ends an operand: a closing `)` or `]`, a number,
+ * or a name that is a property (`obj.return`) or not a keyword such as
+ * `return` that is followed by an expression. */
+function endsOperand(before: string, end: number): boolean {
+  const last = before.charAt(end - 1);
+  if (last === ')' || last === ']') {
+    return true;
+  }
+  if (!IDENTIFIER_CHAR_PATTERN.test(last)) {
+    return false;
+  }
+  let start = end;
+  while (start > 0 && IDENTIFIER_CHAR_PATTERN.test(before.charAt(start - 1))) {
+    start -= 1;
+  }
+  const beforeWord = skipWhitespaceBack(before, start);
+  return (
+    before.charAt(beforeWord - 1) === '.' ||
+    !REGEX_PRECEDING_KEYWORDS.has(before.slice(start, end))
+  );
+}
+
 /**
  * True when a `/` that follows the already-scanned code `before` opens a
  * regex literal rather than a division. Judged by the previous significant
- * character (comments are already blanked, so they read as whitespace): a
- * closing bracket, a quote, a number or a name that is not a keyword such as
- * `return` ends an operand, so the `/` divides.
+ * character (comments are already blanked, so they read as whitespace): an
+ * operand end, a `}`, a quote, or a postfix `++`, `--` or `!` means the `/`
+ * divides. A `!` is postfix only after an operand end (`value! / 2`); after
+ * anything else it negates (`!/x/.test(y)`, `return!/x/`).
  */
 function regexMayStartAfter(before: string): boolean {
-  let end = before.length;
-  while (end > 0 && before.charAt(end - 1).trim() === '') {
-    end -= 1;
-  }
+  const end = skipWhitespaceBack(before, before.length);
   if (end === 0) {
     return true;
   }
@@ -247,29 +276,23 @@ function regexMayStartAfter(before: string): boolean {
   if ((last === '+' || last === '-') && before.charAt(end - 2) === last) {
     return false;
   }
-  if (IDENTIFIER_CHAR_PATTERN.test(last)) {
-    let start = end;
-    while (
-      start > 0 &&
-      IDENTIFIER_CHAR_PATTERN.test(before.charAt(start - 1))
-    ) {
-      start -= 1;
-    }
-    return REGEX_PRECEDING_KEYWORDS.has(before.slice(start, end));
+  if (last === '!') {
+    return !endsOperand(before, skipWhitespaceBack(before, end - 1));
   }
-  return !DIVISION_PRECEDING_PATTERN.test(last);
+  return !(endsOperand(before, end) || DIVISION_PRECEDING_PATTERN.test(last));
 }
 
 /** Index just past the single- or double-quoted string literal that opens at
- * `start`. A backslash skips the next character, and a newline ends an
- * unterminated literal, so a stray quote can never swallow later lines. */
+ * `start`. A backslash skips the next character (a CRLF line break counts as
+ * one character), and a newline ends an unterminated literal, so a stray
+ * quote can never swallow later lines. */
 function endOfQuotedString(text: string, start: number): number {
   const quote = text.charAt(start);
   let index = start + 1;
   while (index < text.length) {
     const char = text.charAt(index);
     if (char === '\\') {
-      index += 2;
+      index += text.startsWith('\r\n', index + 1) ? 3 : 2;
     } else if (char === quote) {
       return index + 1;
     } else if (char === '\n') {
@@ -404,10 +427,10 @@ function scanCode(
  * `'**\/*.md'` or a URL such as `'https://example.test/a'` never starts one
  * (issue #5749). A regex literal is told from a division by the previous
  * significant character, which is the known limit: a regex right after a `)`,
- * `]` or `}` reads as a division and a division right after a `!` reads as a
- * regex. A misjudged `/` can leave a later comment on that line unmasked, or
- * hide code behind a `/*` in the regex; a backtick in it opens a template that
- * runs to the next backtick. No source in this repository has such a `/`.
+ * `]` or `}` reads as a division. A misjudged `/` can leave a later comment on
+ * that line unmasked, or hide code behind a `/*` in the regex; a backtick in
+ * it opens a template that runs to the next backtick. No source in this
+ * repository has such a `/`.
  */
 function blankOutComments(text: string): string {
   return scanCode(text, 0, false).result;

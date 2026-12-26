@@ -400,6 +400,12 @@ test('an escaped quote, a template literal and a regex literal each keep their c
         'export function escapedTick(): number {',
         '  return 1;',
         '}',
+        'export function afterBang(): number {',
+        '  return 1;',
+        '}',
+        'export function afterReturnBang(): number {',
+        '  return 1;',
+        '}',
         '',
         "export const A = ['it\\'s // text', escaped()];",
         `export const B = [\`https://x.test/\${1}\`, templated()];`,
@@ -407,6 +413,10 @@ test('an escaped quote, a template literal and a regex literal each keep their c
         'export const E = [`a \\` // b`, escapedTick()];',
         'export function viaReturn(): boolean {',
         '  return /[/*]/u.test(String(afterReturn()));',
+        '}',
+        'export const J = !/[/*]/u.test(String(afterBang()));',
+        'export function viaReturnBang(): boolean {',
+        '  return!/[/*]/u.test(String(afterReturnBang()));',
         '}',
         '',
       ].join('\n'),
@@ -417,6 +427,8 @@ test('an escaped quote, a template literal and a regex literal each keep their c
     assert.equal(findByName(result, 'matched').category, 'production');
     assert.equal(findByName(result, 'afterReturn').category, 'production');
     assert.equal(findByName(result, 'escapedTick').category, 'production');
+    assert.equal(findByName(result, 'afterBang').category, 'production');
+    assert.equal(findByName(result, 'afterReturnBang').category, 'production');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -472,6 +484,29 @@ test('a stray quote or slash ends at its own line, so a comment on the next line
   }
 });
 
+test('a CRLF line continuation inside a string does not end the string early (#5749)', () => {
+  const root = makeFixtureRoot();
+  try {
+    write(
+      root,
+      'src/scripts/crlf.mts',
+      [
+        'export function onlyInComments(): number {',
+        '  return 1;',
+        '}',
+        '',
+        'export const T = "a\\',
+        'b"; // onlyInComments() is mentioned after a continued string',
+        '',
+      ].join('\r\n'),
+    );
+    const result = collectDeadExportAuditResult(root);
+    assert.equal(findByName(result, 'onlyInComments').category, 'unused');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('a real comment after a string or a regex literal is still blanked, so a name only mentioned there stays unused (#5749)', () => {
   const root = makeFixtureRoot();
   try {
@@ -488,6 +523,10 @@ test('a real comment after a string or a regex literal is still blanked, so a na
         'export const D = TOTAL / 2 / 3; // and onlyInComments() after a division',
         'export const E = counter++ / 2; // and onlyInComments() after a postfix',
         'export const F = /[/"]/u; // and onlyInComments() after a character class',
+        'export const H = obj.return / 2; // and onlyInComments() after a property',
+        'export const I = value! / 2; // and onlyInComments() after a non-null',
+        'export const K = (value)! / 2; // and onlyInComments() after a paren',
+        'export const L = list[0]! / 2; // and onlyInComments() after an index',
         `export const G = \`\${TOTAL /* and onlyInComments() in an expression */}\`;`,
         '/* and onlyInComments() in a block comment */',
         '',
