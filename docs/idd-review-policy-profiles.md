@@ -177,8 +177,9 @@ After the pull request opens (D4; Lite: its first E14) and after each push
 read `reviewWait` (with `helperRuntime` absent, take the values from
 [Helper-free procedure](#helper-free-procedure)). Request a review from
 each `reviewWait.requestReviewers` login that is not in
-`reviewWait.reviewersOnHead` and has no pending request
-(`gh pr view {pr-number} --json reviewRequests`). Compare logins
+`reviewWait.reviewersOnHead` and has no pending request (run the query in
+step 3 of the [Helper-free procedure](#helper-free-procedure), because
+`gh pr view --json reviewRequests` leaves bots out). Compare logins
 case-insensitively and without a trailing `[bot]`; every Copilot login
 counts as `copilot`. Run the claim revalidation gate immediately before
 each request:
@@ -237,9 +238,10 @@ the same `reviewWait` values by hand with `gh` and `git`. Every rule below is
 the helper's own, so the outcome matches what it would print. Do the steps in
 order for the current head, and redo them whenever the head moves.
 
-1. **Settings.** Read `reviewPolicy`, `reviewWait`, and `markerPrefix`
-   (default `idd-skill`) from the base branch's `.github/idd/config.json`,
-   never from the working tree, so a pull request cannot edit its own wait.
+1. **Settings.** Read `reviewPolicy`, `reviewWait`, `markerPrefix` (default
+   `idd-skill`), and `trustedMarkerActors` from the base branch's
+   `.github/idd/config.json`, never from the working tree, so a pull request
+   cannot edit its own wait or choose who may skip it.
    Take the base branch from `gh pr view {pr-number} --json baseRefName`, then
    run `git fetch --no-tags origin {base-branch}` and
    `git show FETCH_HEAD:.github/idd/config.json`. A missing file or key keeps
@@ -250,7 +252,12 @@ order for the current head, and redo them whenever the head moves.
    `PT30M` or `P1DT2H`, to whole minutes (`quietWindowMinutes`). The defaults
    are `PT30M` (`PT0M` means no wait), and `[]` for `requestReviewers` and
    `expectedReviewers`. A `reviewWait` section with an invalid value or an
-   unknown key counts as absent: use all three defaults.
+   unknown key counts as absent: use all three defaults. A **trusted marker
+   actor** in steps 4 and 6 is the login this session is signed in as
+   (`gh api user --jq .login`) or a login in that `trustedMarkerActors` list
+   (none when the key is absent); a non-empty `IDD_TRUSTED_MARKER_ACTORS`
+   environment variable replaces the list. See
+   [Trusted marker actors](../.github/instructions/idd-overview-core.instructions.md#trusted-marker-actors).
 2. **Head and head time.** One query returns the head SHA, the head commit's
    committer date, and the creation times of its check suites:
 
@@ -263,9 +270,16 @@ order for the current head, and redo them whenever the head moves.
    taking the earliest time. The head time is the earliest check-suite
    `createdAt`, or `committedDate` when the head has no check suite. With
    neither, it is unknown.
-3. **Pending requests.** Count the distinct user and bot logins (not teams)
-   in `gh pr view {pr-number} --json reviewRequests`. If that read fails, the
-   count is unknown (`null`), which blocks an early exit.
+3. **Pending requests.** List the distinct logins (users and bots, not teams)
+   with a pending review request. Read them with GraphQL, because
+   `gh pr view --json reviewRequests` leaves bots such as Copilot out:
+
+   ```sh
+   gh api graphql -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewRequests(first:100){nodes{requestedReviewer{... on User{login} ... on Bot{login} ... on Mannequin{login}}}}}}}' -f o={owner} -f r={repo} -F n={pr-number} --jq '[.data.repository.pullRequest.reviewRequests.nodes[].requestedReviewer.login // empty] | unique'
+   ```
+
+   The pending count is the length of that list. If the read fails, the count
+   is unknown (`null`), which blocks an early exit.
 4. **Reviews, threads, and comments.** Read all three:
 
    ```sh
@@ -281,9 +295,7 @@ order for the current head, and redo them whenever the head moves.
    drop, from the pull request comments only, the trusted agent operational
    comments that E1 excludes (a listed prefix or a live-status digest, written
    by a trusted marker actor; see
-   [the E1 snapshot](../.github/instructions/idd-review-snapshot.instructions.md)
-   and
-   [Trusted marker actors](../.github/instructions/idd-overview-core.instructions.md#trusted-marker-actors)).
+   [the E1 snapshot](../.github/instructions/idd-review-snapshot.instructions.md)).
    A thread is unresolved when its `isResolved` is not `true`. If any inner
    `hasNextPage` is true, fetch that page too before using the values.
 5. **Values.** Compare logins as in [Requesting reviews](#requesting-reviews).
@@ -315,7 +327,10 @@ order for the current head, and redo them whenever the head moves.
    `quietUntil`; otherwise `WAIT`. Everything else in this profile reads the
    values from these steps instead of the helper's `reviewWait`. F2 takes its
    review-wait result from a fresh run of them: `SKIPPED`, `EARLY_EXIT`, and
-   `QUIET_ELAPSED` satisfy it, and `WAIT` blocks it.
+   `QUIET_ELAPSED` satisfy it, and `WAIT` blocks it. F3 reads the same values,
+   in its advisory state revalidation and in its gate checklist: with no
+   helper runtime, a fresh run of these steps is its `reviewWait` object, so
+   that object is never missing.
 
 ### Skip offer
 
