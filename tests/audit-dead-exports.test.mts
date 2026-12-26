@@ -328,6 +328,178 @@ test('an export referenced only elsewhere in its own declaring file (self-use) i
   }
 });
 
+test('an odd number of `/*` glob strings does not open a comment that hides a same-file call (#5749)', () => {
+  const root = makeFixtureRoot();
+  try {
+    write(
+      root,
+      'src/scripts/globs.mts',
+      [
+        "const DOCS = '**/*.md';",
+        "const SOURCES = '**/*.mts';",
+        "const SCHEMAS = '**/*.json';",
+        '',
+        'export function findThing(): boolean {',
+        '  return DOCS.length + SOURCES.length + SCHEMAS.length > 0;',
+        '}',
+        '',
+        'export function main(): boolean {',
+        '  return findThing();',
+        '}',
+        '',
+      ].join('\n'),
+    );
+    const result = collectDeadExportAuditResult(root);
+    assert.equal(findByName(result, 'findThing').category, 'production');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a string holding a URL does not hide the rest of its line from the audit (#5749)', () => {
+  const root = makeFixtureRoot();
+  try {
+    write(
+      root,
+      'src/scripts/urls.mts',
+      [
+        'export function findThing(): number {',
+        '  return 1;',
+        '}',
+        '',
+        "export const ROW = ['https://example.test/a', findThing()];",
+        '',
+      ].join('\n'),
+    );
+    const result = collectDeadExportAuditResult(root);
+    assert.equal(findByName(result, 'findThing').category, 'production');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('an escaped quote, a template literal and a regex literal each keep their comment markers as text (#5749)', () => {
+  const root = makeFixtureRoot();
+  try {
+    write(
+      root,
+      'src/scripts/literals.mts',
+      [
+        'export function escaped(): number {',
+        '  return 1;',
+        '}',
+        'export function templated(): number {',
+        '  return 1;',
+        '}',
+        'export function matched(): number {',
+        '  return 1;',
+        '}',
+        'export function afterReturn(): number {',
+        '  return 1;',
+        '}',
+        'export function escapedTick(): number {',
+        '  return 1;',
+        '}',
+        '',
+        "export const A = ['it\\'s // text', escaped()];",
+        `export const B = [\`https://x.test/\${1}\`, templated()];`,
+        'export const C = [/[/*]/u, matched()];',
+        'export const E = [`a \\` // b`, escapedTick()];',
+        'export function viaReturn(): boolean {',
+        '  return /[/*]/u.test(String(afterReturn()));',
+        '}',
+        '',
+      ].join('\n'),
+    );
+    const result = collectDeadExportAuditResult(root);
+    assert.equal(findByName(result, 'escaped').category, 'production');
+    assert.equal(findByName(result, 'templated').category, 'production');
+    assert.equal(findByName(result, 'matched').category, 'production');
+    assert.equal(findByName(result, 'afterReturn').category, 'production');
+    assert.equal(findByName(result, 'escapedTick').category, 'production');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a comment holding emoji does not shift the offsets the suppression lookup reads (#5749)', () => {
+  const root = makeFixtureRoot();
+  try {
+    write(
+      root,
+      'src/scripts/emoji.mts',
+      [
+        `// ${'\u{1F600}'.repeat(30)} a note`,
+        '// audit:ignore-dead-export: kept for the harness, by design',
+        'export function keptOnPurpose(): number {',
+        '  return 1;',
+        '}',
+        '',
+      ].join('\n'),
+    );
+    const result = collectDeadExportAuditResult(root);
+    const entry = findByName(result, 'keptOnPurpose');
+    assert.equal(entry.suppressed, true);
+    assert.equal(entry.suppressionReason, 'kept for the harness, by design');
+    assert.deepEqual(result.findings, []);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a stray quote or slash ends at its own line, so a comment on the next line is still blanked (#5749)', () => {
+  const root = makeFixtureRoot();
+  try {
+    write(
+      root,
+      'src/scripts/stray.mts',
+      [
+        'export function onlyInComments(): number {',
+        '  return 1;',
+        '}',
+        '',
+        'export const X = value! / 2;',
+        '// onlyInComments() is mentioned after a slash',
+        "if (ready) /'/.test(value);",
+        '// onlyInComments() is mentioned after a quote',
+        '',
+      ].join('\n'),
+    );
+    const result = collectDeadExportAuditResult(root);
+    assert.equal(findByName(result, 'onlyInComments').category, 'unused');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a real comment after a string or a regex literal is still blanked, so a name only mentioned there stays unused (#5749)', () => {
+  const root = makeFixtureRoot();
+  try {
+    write(
+      root,
+      'src/scripts/after.mts',
+      [
+        'export function onlyInComments(): number {',
+        '  return 1;',
+        '}',
+        '',
+        "export const A = 'text'; // onlyInComments() is mentioned here",
+        'export const B = /[`\'"]/u; // and onlyInComments() here',
+        'export const D = TOTAL / 2 / 3; // and onlyInComments() after a division',
+        'export const E = counter++ / 2; // and onlyInComments() after a postfix',
+        'export const F = /[/"]/u; // and onlyInComments() after a character class',
+        `export const G = \`\${TOTAL /* and onlyInComments() in an expression */}\`;`,
+        '/* and onlyInComments() in a block comment */',
+        '',
+      ].join('\n'),
+    );
+    const result = collectDeadExportAuditResult(root);
+    assert.equal(findByName(result, 'onlyInComments').category, 'unused');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('a namespace import (import * as x) credits every export the target module declares', () => {
   const root = makeFixtureRoot();
   try {

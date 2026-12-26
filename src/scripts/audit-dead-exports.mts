@@ -201,6 +201,196 @@ function listMtsFilesRecursive(dir: string): string[] {
   return out.sort();
 }
 
+/** The text a scan produced and the index it stopped at. */
+interface ScanResult {
+  readonly result: string;
+  readonly next: number;
+}
+
+/** Words after which a `/` opens a regex literal, not a division. */
+const REGEX_PRECEDING_KEYWORDS: ReadonlySet<string> = new Set([
+  'await',
+  'case',
+  'delete',
+  'do',
+  'else',
+  'in',
+  'instanceof',
+  'new',
+  'of',
+  'return',
+  'throw',
+  'typeof',
+  'void',
+  'yield',
+]);
+
+const IDENTIFIER_CHAR_PATTERN = /[\w$]/u;
+const DIVISION_PRECEDING_PATTERN = /[)\]}'"`]/u;
+
+/**
+ * True when a `/` that follows the already-scanned code `before` opens a
+ * regex literal rather than a division. Judged by the previous significant
+ * character (comments are already blanked, so they read as whitespace): a
+ * closing bracket, a quote, a number or a name that is not a keyword such as
+ * `return` ends an operand, so the `/` divides.
+ */
+function regexMayStartAfter(before: string): boolean {
+  let end = before.length;
+  while (end > 0 && before.charAt(end - 1).trim() === '') {
+    end -= 1;
+  }
+  if (end === 0) {
+    return true;
+  }
+  const last = before.charAt(end - 1);
+  if ((last === '+' || last === '-') && before.charAt(end - 2) === last) {
+    return false;
+  }
+  if (IDENTIFIER_CHAR_PATTERN.test(last)) {
+    let start = end;
+    while (
+      start > 0 &&
+      IDENTIFIER_CHAR_PATTERN.test(before.charAt(start - 1))
+    ) {
+      start -= 1;
+    }
+    return REGEX_PRECEDING_KEYWORDS.has(before.slice(start, end));
+  }
+  return !DIVISION_PRECEDING_PATTERN.test(last);
+}
+
+/** Index just past the single- or double-quoted string literal that opens at
+ * `start`. A backslash skips the next character, and a newline ends an
+ * unterminated literal, so a stray quote can never swallow later lines. */
+function endOfQuotedString(text: string, start: number): number {
+  const quote = text.charAt(start);
+  let index = start + 1;
+  while (index < text.length) {
+    const char = text.charAt(index);
+    if (char === '\\') {
+      index += 2;
+    } else if (char === quote) {
+      return index + 1;
+    } else if (char === '\n') {
+      return index;
+    } else {
+      index += 1;
+    }
+  }
+  return text.length;
+}
+
+/** Index just past the regex literal that opens at `start`, or -1 when the
+ * line holds no closing `/` (so the `/` was not a regex after all). A `/`
+ * inside a character class does not close it. */
+function endOfRegexLiteral(text: string, start: number): number {
+  let index = start + 1;
+  let inClass = false;
+  while (index < text.length) {
+    const char = text.charAt(index);
+    if (char === '\\') {
+      index += 2;
+      continue;
+    }
+    if (char === '\n') {
+      return -1;
+    }
+    if (inClass) {
+      inClass = char !== ']';
+    } else if (char === '[') {
+      inClass = true;
+    } else if (char === '/') {
+      return index + 1;
+    }
+    index += 1;
+  }
+  return -1;
+}
+
+/** Scans the template literal that opens at `start`, keeping its text and
+ * blanking comments only inside its `${...}` expressions. */
+function scanTemplateLiteral(text: string, start: number): ScanResult {
+  let result = '`';
+  let index = start + 1;
+  while (index < text.length) {
+    const char = text.charAt(index);
+    if (char === '\\') {
+      result += text.slice(index, index + 2);
+      index += 2;
+    } else if (char === '`') {
+      return { result: `${result}\``, next: index + 1 };
+    } else if (char === '$' && text.charAt(index + 1) === '{') {
+      const inner = scanCode(text, index + 2, true);
+      result += `\${${inner.result}`;
+      index = inner.next;
+    } else {
+      result += char;
+      index += 1;
+    }
+  }
+  return { result, next: text.length };
+}
+
+/** Blanks every UTF-16 code unit of `text` from `index` to `stop`, keeping
+ * newlines. The pattern has no `u` flag on purpose: with it an astral
+ * character (an emoji in a comment) would become one space instead of two,
+ * and the result would be shorter than `text`. */
+function blankSpan(text: string, index: number, stop: number): string {
+  return text.slice(index, stop).replace(/[^\n]/g, ' ');
+}
+
+/** Scans code from `from`, blanking comments and copying string, template
+ * and regex literals through untouched. With `inTemplateExpression` it stops
+ * at the `}` that closes the surrounding `${`, without consuming it. */
+function scanCode(
+  text: string,
+  from: number,
+  inTemplateExpression: boolean,
+): ScanResult {
+  let result = '';
+  let index = from;
+  let depth = 0;
+  while (index < text.length) {
+    const char = text.charAt(index);
+    const twoChars = text.slice(index, index + 2);
+    let stop = index + 1;
+    let kept = char;
+    if (twoChars === '/*') {
+      const end = text.indexOf('*/', index + 2);
+      stop = end === -1 ? text.length : end + 2;
+      kept = blankSpan(text, index, stop);
+    } else if (twoChars === '//') {
+      const end = text.indexOf('\n', index);
+      stop = end === -1 ? text.length : end;
+      kept = blankSpan(text, index, stop);
+    } else if (char === '"' || char === "'") {
+      stop = endOfQuotedString(text, index);
+      kept = text.slice(index, stop);
+    } else if (char === '`') {
+      const template = scanTemplateLiteral(text, index);
+      stop = template.next;
+      kept = template.result;
+    } else if (char === '/' && regexMayStartAfter(result)) {
+      const end = endOfRegexLiteral(text, index);
+      if (end !== -1) {
+        stop = end;
+        kept = text.slice(index, stop);
+      }
+    } else if (inTemplateExpression && char === '{') {
+      depth += 1;
+    } else if (inTemplateExpression && char === '}') {
+      if (depth === 0) {
+        return { result, next: index };
+      }
+      depth -= 1;
+    }
+    result += kept;
+    index = stop;
+  }
+  return { result, next: text.length };
+}
+
 /**
  * Blanks out every block (`/* ... *\/`) and line (`//...`) comment,
  * replacing each removed character with a space (newlines are kept as
@@ -208,33 +398,19 @@ function listMtsFilesRecursive(dir: string): string[] {
  * `text` -- every later regex/line-number computation stays aligned with
  * the ORIGINAL source, while no structural regex below can ever match
  * text that only exists inside a comment.
+ *
+ * Comment markers inside a string, template or regex literal are text, not
+ * comments, so those literals are copied through untouched: a glob such as
+ * `'**\/*.md'` or a URL such as `'https://example.test/a'` never starts one
+ * (issue #5749). A regex literal is told from a division by the previous
+ * significant character, which is the known limit: a regex right after a `)`,
+ * `]` or `}` reads as a division and a division right after a `!` reads as a
+ * regex. A misjudged `/` can leave a later comment on that line unmasked, or
+ * hide code behind a `/*` in the regex; a backtick in it opens a template that
+ * runs to the next backtick. No source in this repository has such a `/`.
  */
 function blankOutComments(text: string): string {
-  let result = '';
-  let index = 0;
-  const length = text.length;
-  while (index < length) {
-    const twoChars = text.slice(index, index + 2);
-    if (twoChars === '/*') {
-      const end = text.indexOf('*/', index + 2);
-      const stop = end === -1 ? length : end + 2;
-      for (let i = index; i < stop; i += 1) {
-        result += text[i] === '\n' ? '\n' : ' ';
-      }
-      index = stop;
-      continue;
-    }
-    if (twoChars === '//') {
-      const end = text.indexOf('\n', index);
-      const stop = end === -1 ? length : end;
-      result += ' '.repeat(stop - index);
-      index = stop;
-      continue;
-    }
-    result += text[index];
-    index += 1;
-  }
-  return result;
+  return scanCode(text, 0, false).result;
 }
 
 function lineNumberAt(text: string, offset: number): number {
