@@ -57,13 +57,13 @@ GitHub side effect, confirm all:
 
 Under `reviewPolicy: quiet-window`, require `ci-wait-state` and its
 `requiredChecks.status` rules here, plus a `reviewWait.outcome` (from the
-same `advisory-wait-state` run) of `SKIPPED`, `EARLY_EXIT`, or
+latest `advisory-wait-state` run) of `SKIPPED`, `EARLY_EXIT`, or
 `QUIET_ELAPSED`; `WAIT` is advisory pending (E14). Run AW1 for
 `reviewWait`, but ignore the `outcome`, `copilotRecovery`,
 `lastCopilotCommit`, and `staleRequestRecovery` requirements below.
-Before accepting any `reviewWait.outcome`, request
-`reviewWait.requestReviewers` per
-[requesting reviews](../../../docs/idd-review-policy-profiles.md#requesting-reviews).
+Request `reviewWait.requestReviewers` per
+[requesting reviews](../../../docs/idd-review-policy-profiles.md#requesting-reviews),
+then rerun AW1 and use its `reviewWait.outcome`.
 
 Run AW1 with `--pr`, `--claim-id`, `--agent-id`,
 `--trusted-marker-logins`, then profile-selected `ci-wait-state` with
@@ -322,5 +322,4 @@ surviving claimed worktree:
    zero items.
 
 Clean worktree, no local-ahead commits: E3's routing applies unchanged;
-a fresh or lost worktree falls back to edge case 1, re-triaged from
-scratch.
+a fresh or lost worktree falls back to edge case 1, re-triaged.
