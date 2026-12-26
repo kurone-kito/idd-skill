@@ -723,7 +723,8 @@ already computes (`ackOnlyPostDisposition`), except that the
 own timestamp of an unedited top-level disposition by a trusted author
 (advisory bots excepted) is left out, so the agent's own unedited disposition
 reply never restarts the window (observed 2026-10-12 on a kurone-kito/dotfiles
-pull request; issue `#4123`). An edit to that disposition, or an unresolved
+pull request; issue `kurone-kito/idd-skill#4123`). An edit to that
+disposition, or an unresolved
 edit state, does restart it. It needs no extra persisted state: an unresolved
 item keeps the anchor fresh, and a watermark never reopens it. A top-level
 advisory-bot comment that is not itself a disposition, and whose last activity
