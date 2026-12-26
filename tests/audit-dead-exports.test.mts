@@ -732,6 +732,107 @@ test('a braced unicode escape stays inside its identifier (#5749)', () => {
   }
 });
 
+test('a regex after a prefix increment or decrement keeps its quote as text (#5749)', () => {
+  // Each shape is its own file, so one leak cannot hide another. The shapes
+  // in `leaks` read as a division before the change; those in `divisions`
+  // are real postfix operators followed by a division and must keep working.
+  const leaks: ReadonlyArray<readonly [string, readonly string[]]> = [
+    ['statement-increment', ['++/"/u.lastIndex; // onlyInComments()']],
+    ['statement-decrement', ["--/'/.lastIndex; // onlyInComments()"]],
+    [
+      'after-binary-plus',
+      ['export const G = 1 + ++/"/u.lastIndex; // onlyInComments()'],
+    ],
+    [
+      'in-parentheses',
+      ['export const H = (++/"/u.lastIndex); // onlyInComments()'],
+    ],
+    [
+      'after-return',
+      [
+        'export const R = (): number => { return ++/"/u.lastIndex; }; // onlyInComments()',
+      ],
+    ],
+    [
+      'after-condition',
+      [
+        'export const S = (c: boolean): void => { if (c) ++/"/u.lastIndex; }; // onlyInComments()',
+      ],
+    ],
+    [
+      'after-typeof',
+      ['export const N = typeof ++/"/u.lastIndex; // onlyInComments()'],
+    ],
+    [
+      'after-negation',
+      ['export const O = !++/"/u.lastIndex; // onlyInComments()'],
+    ],
+  ];
+  const divisions: ReadonlyArray<readonly [string, readonly string[]]> = [
+    [
+      'postfix-increment',
+      ['let a = 1;', 'export const A = a++ / 2; // onlyInComments()'],
+    ],
+    [
+      'postfix-decrement',
+      ['let a = 1;', 'export const A = a-- / 2; // onlyInComments()'],
+    ],
+    [
+      'postfix-spaced',
+      ['let a = 1;', 'export const A = a ++ / 2; // onlyInComments()'],
+    ],
+    [
+      'postfix-accented-name',
+      ['let ä = 1;', 'export const I = ä++ / 2; // onlyInComments()'],
+    ],
+    [
+      'postfix-astral-name',
+      [
+        'let \u{20BB7} = 1;',
+        'export const I = \u{20BB7}++ / 2; // onlyInComments()',
+      ],
+    ],
+    [
+      'postfix-after-assertion',
+      ['export const C = x!++ / 2; // onlyInComments()'],
+    ],
+    [
+      'postfix-after-parenthesis',
+      ['export const D = (a)++ / 2; // onlyInComments()'],
+    ],
+    [
+      'postfix-after-index',
+      ['export const E = a[0]++ / 2; // onlyInComments()'],
+    ],
+    [
+      'postfix-after-property',
+      ['export const F = a.b++ / 2; // onlyInComments()'],
+    ],
+  ];
+  for (const [name, lines] of [...leaks, ...divisions]) {
+    const root = makeFixtureRoot();
+    try {
+      write(
+        root,
+        `src/scripts/${name}.mts`,
+        [
+          'export function onlyInComments(): number { return 1; }',
+          ...lines,
+          '',
+        ].join('\n'),
+      );
+      const result = collectDeadExportAuditResult(root);
+      assert.equal(
+        findByName(result, 'onlyInComments').category,
+        'unused',
+        `the comment in the ${name} fixture must stay a comment`,
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+
 test('a namespace import (import * as x) credits every export the target module declares', () => {
   const root = makeFixtureRoot();
   try {
