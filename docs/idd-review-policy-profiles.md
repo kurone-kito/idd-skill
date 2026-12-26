@@ -160,8 +160,9 @@ at every caller: D4, E1's CI precondition, E12, E14, the zero-accepted
 re-review gate, F2, and F3. Under it, skip the AW1-AW6 gate decisions, the
 secondary-bot supplement, the E12 first-push hold, and the terminal Copilot
 routing in `idd-advisory-wait.instructions.md`. The `advisory-wait-state`
-helper still runs, but only its `reviewWait` object counts: ignore its
-top-level `outcome`, `f3Outcome`, and recovery fields, and do not pass
+helper, when there is one, still runs, but only its `reviewWait` object
+counts: ignore its top-level `outcome`, `f3Outcome`, and recovery fields, and
+do not pass
 `--wait`, which stops on the top-level `outcome`.
 
 A **counted review** is a submitted review (not `PENDING`) from any login,
@@ -173,9 +174,11 @@ counted reviews, not Copilot reviews.
 
 After the pull request opens (D4; Lite: its first E14) and after each push
 (E14), run the `advisory-wait-state` command from [Outcome](#outcome) and
-read `reviewWait`. Request a review from each `reviewWait.requestReviewers`
-login that is not in `reviewWait.reviewersOnHead` and has no pending
-request (`gh pr view {pr-number} --json reviewRequests`). Compare logins
+read `reviewWait` (with `helperRuntime` absent, take the values from
+[Helper-free procedure](#helper-free-procedure)). Request a review from
+each `reviewWait.requestReviewers` login that is not in
+`reviewWait.reviewersOnHead` and has no pending request
+(`gh pr view {pr-number} --json reviewRequests`). Compare logins
 case-insensitively and without a trailing `[bot]`; every Copilot login
 counts as `copilot`. Run the claim revalidation gate immediately before
 each request:
@@ -202,10 +205,12 @@ With an empty list, request nothing. Team requests are not supported.
 
 Run the profile-selected `advisory-wait-state` command with `--pr`,
 `--claim-id`, `--agent-id`, and `--trusted-marker-logins`, and read its
-`reviewWait` object. F2 sees the same outcome as the `review-quiet-window`
-blocker of `pre-merge-readiness`. If the output has no `reviewWait` object,
-stop and ask the operator (a delegated worker reports `held`): the policy is
-not `quiet-window`, or the installed helper predates it.
+`reviewWait` object. With `helperRuntime` absent there is no such command;
+follow the [Helper-free procedure](#helper-free-procedure) instead. F2 sees
+the same outcome as the `review-quiet-window` blocker of
+`pre-merge-readiness`. If the output has no `reviewWait` object, stop and ask
+the operator (a delegated worker reports `held`): the policy is not
+`quiet-window`, or the installed helper predates it.
 
 | `reviewWait.outcome` | Meaning                                                                                                                                            | Action                   |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
@@ -223,6 +228,94 @@ head, stop and ask the operator (a delegated worker reports `held`). A
 review that arrives meanwhile goes through E1 before F2 can pass, like any
 other review. Lite sessions run this loop in E14; Lite E1 routes a `WAIT`
 outcome there.
+
+### Helper-free procedure
+
+With no helper runtime (`helperRuntime` absent, or its profile
+`instructions-only`) there is no `advisory-wait-state` command, so work out
+the same `reviewWait` values by hand with `gh` and `git`. Every rule below is
+the helper's own, so the outcome matches what it would print. Do the steps in
+order for the current head, and redo them whenever the head moves.
+
+1. **Settings.** Read `reviewPolicy`, `reviewWait`, and `markerPrefix`
+   (default `idd-skill`) from the base branch's `.github/idd/config.json`,
+   never from the working tree, so a pull request cannot edit its own wait.
+   Take the base branch from `gh pr view {pr-number} --json baseRefName`, then
+   run `git fetch --no-tags origin {base-branch}` and
+   `git show FETCH_HEAD:.github/idd/config.json`. A missing file or key keeps
+   its default (see [Review wait defaults](policy-constants.md#review-wait-defaults)).
+   If `reviewPolicy` is not `quiet-window`, this profile does not apply: stop
+   and ask the operator (a delegated worker reports `held`). Convert
+   `reviewWait.quietWindow`, a duration of days, hours, and minutes such as
+   `PT30M` or `P1DT2H`, to whole minutes (`quietWindowMinutes`). The defaults
+   are `PT30M` (`PT0M` means no wait), and `[]` for `requestReviewers` and
+   `expectedReviewers`. A `reviewWait` section with an invalid value or an
+   unknown key counts as absent: use all three defaults.
+2. **Head and head time.** One query returns the head SHA, the head commit's
+   committer date, and the creation times of its check suites:
+
+   ```sh
+   gh api graphql -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){headRefOid commits(last:1){nodes{commit{oid committedDate checkSuites(first:100){nodes{createdAt}pageInfo{hasNextPage}}}}}}}}' -f o={owner} -f r={repo} -F n={pr-number}
+   ```
+
+   If `oid` differs from `headRefOid`, a push landed during the read: query
+   again. If `hasNextPage` is true, fetch the next page too (`after`) before
+   taking the earliest time. The head time is the earliest check-suite
+   `createdAt`, or `committedDate` when the head has no check suite. With
+   neither, it is unknown.
+3. **Pending requests.** Count the distinct user and bot logins (not teams)
+   in `gh pr view {pr-number} --json reviewRequests`. If that read fails, the
+   count is unknown (`null`), which blocks an early exit.
+4. **Reviews, threads, and comments.** Read all three:
+
+   ```sh
+   gh api --paginate repos/{owner}/{repo}/pulls/{pr-number}/reviews
+   gh api --paginate repos/{owner}/{repo}/issues/{pr-number}/comments
+   gh api graphql --paginate -f query='query($o:String!,$r:String!,$n:Int!,$endCursor:String){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100,after:$endCursor){nodes{isResolved comments(first:100){nodes{body createdAt updatedAt}pageInfo{hasNextPage}}}pageInfo{hasNextPage endCursor}}}}}' -f o={owner} -f r={repo} -F n={pr-number}
+   ```
+
+   Keep a review only if it is a counted review above, using the same
+   `markerPrefix` (the review-reply stamp is `<!-- {markerPrefix}-review-reply -->`,
+   and a hidden IDD marker is any `<!-- {markerPrefix}-`). Keep a thread comment
+   or a pull request comment unless its body carries that stamp or marker. Also
+   drop, from the pull request comments only, the trusted agent operational
+   comments that E1 excludes (a listed prefix or a live-status digest, written
+   by a trusted marker actor; see
+   [the E1 snapshot](../.github/instructions/idd-review-snapshot.instructions.md)
+   and
+   [Trusted marker actors](../.github/instructions/idd-overview-core.instructions.md#trusted-marker-actors)).
+   A thread is unresolved when its `isResolved` is not `true`. If any inner
+   `hasNextPage` is true, fetch that page too before using the values.
+5. **Values.** Compare logins as in [Requesting reviews](#requesting-reviews).
+   `reviewersOnHead` is the login of each kept review whose `commit_id` is the
+   head SHA. `missingReviewers` is each `expectedReviewers` login, plus each
+   login with a kept review on an earlier commit, that is not in
+   `reviewersOnHead`. `anchorAt` is the latest of: every kept review's
+   `submitted_at` (on any commit), every kept comment's `created_at` and
+   `updated_at`, and the head time. `quietUntil` is `anchorAt` plus
+   `quietWindowMinutes`. With no known time, `quietUntil` is `null` and the
+   outcome is never `QUIET_ELAPSED`.
+6. **Skip reply.** The wait is skipped only for a head named by a pull request
+   comment whose body is exactly the `review-wait-skip:` line below (the full
+   40-character SHA and a UTC time), written by a trusted marker actor and
+   never edited (its `updated_at` equals its `created_at`). When the operator
+   replies `skip wait` as the [Skip offer](#skip-offer) describes, run the
+   claim revalidation gate, then post that line for the recorded SHA in place
+   of the `post-idd-marker` command, and redo step 7:
+
+   ```sh
+   gh pr comment {pr-number} --body "review-wait-skip: {agent-id} {recorded-sha} $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+   ```
+
+7. **Outcome.** Take the first row of the [Outcome](#outcome) table that holds,
+   from the top: `SKIPPED` when step 6 finds a comment for this head;
+   `EARLY_EXIT` when `reviewersOnHead` is not empty, `missingReviewers` is
+   empty, the pending count is 0, and no thread is unresolved;
+   `QUIET_ELAPSED` when the current UTC time (`date -u`) is at or after
+   `quietUntil`; otherwise `WAIT`. Everything else in this profile reads the
+   values from these steps instead of the helper's `reviewWait`. F2 takes its
+   review-wait result from a fresh run of them: `SKIPPED`, `EARLY_EXIT`, and
+   `QUIET_ELAPSED` satisfy it, and `WAIT` blocks it.
 
 ### Skip offer
 
