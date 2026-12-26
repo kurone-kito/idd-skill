@@ -104,12 +104,12 @@ policy applies. It accepts reviews from any bot or person and needs no
 phase-file edits; see the
 [quiet-window profile](idd-review-policy-profiles.md#quiet-window-profile).
 Its review wait ends early once a counted review (a submitted review that
-approves, requests changes or has a body) is on the head, every expected
-reviewer (`reviewWait.expectedReviewers`, empty by default) and every login
-that reviewed an earlier head has reviewed the head, and no review request or
-thread is pending or unresolved; with the default, one review can end the wait
-at once. Otherwise it ends after `reviewWait.quietWindow` (default 30 minutes)
-passes with no new review activity.
+approves, requests changes or has a non-blank body) is on the head, every
+expected reviewer (`reviewWait.expectedReviewers`, empty by default) and every
+login that reviewed an earlier head has reviewed the head, and no review
+request or thread is pending or unresolved; with the default, one review can
+end the wait at once. Otherwise it ends after `reviewWait.quietWindow` (default
+30 minutes) passes with no new review activity.
 
 To keep `copilot-advisory`, set `reviewPolicy` to it in
 `.github/idd/config.json` and follow the

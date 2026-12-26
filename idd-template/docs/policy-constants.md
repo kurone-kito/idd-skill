@@ -244,10 +244,18 @@ advisory-convergence values below apply to the `copilot-advisory` and
 the relevant instruction files are edited, with two exceptions that reach
 beyond those profiles. The `Human re-review response wait` row applies under
 every review profile: the `No CHANGES_REQUESTED` bullet of F2 enforces it
-whatever `reviewPolicy` selects. `advisoryWait.secondaryQuietWindow`, when
-set, applies under every profile except `quiet-window`: the
-`secondary-quiet-window` gate of `pre-merge-readiness` stays on unless the
-report carries a `reviewWait` section, which exists only under `quiet-window`.
+whatever `reviewPolicy` selects. The advisory-bot gates of
+`pre-merge-readiness` (`advisory-wait`, `stale-request-recovery`,
+`copilot-terminal-unavailable`, and, when `advisoryWait.secondaryQuietWindow`
+is set, `secondary-quiet-window`) also run under every profile except
+`quiet-window`, so the `advisoryWait` values they read still apply under
+`human-required` and `no-advisory`. Only a `reviewWait` section in the
+readiness report, which exists only under `quiet-window`, turns them off.
+Under `human-required` and `no-advisory`, the profile choice itself switches
+off only advisory convergence (it reports `not_applicable`). The other
+advisory values stop mattering once you edit the phase files as the
+[profile guide](idd-review-policy-profiles.md) describes, and the gates above
+pass on their own when no advisory review was requested for the head.
 
 The current policy schema and helper runtime now support
 `.github/idd/config.json` `advisoryWait.requestCap`,

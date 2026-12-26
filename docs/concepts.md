@@ -102,13 +102,14 @@ for scoring, disposition, and marker requirements.
 
 The distributed default PR policy, `quiet-window`, waits for reviews from any
 bot or person and needs no phase-file edits. The wait ends early once a counted
-review (a submitted review that approves, requests changes or has a body) is on
-the head, every expected reviewer (`reviewWait.expectedReviewers`, empty by
-default) and every login that reviewed an earlier head has reviewed the head,
-and no review request or thread is pending or unresolved; with the default, one
-review can end the wait at once. Otherwise it ends after `reviewWait.quietWindow`
-(default 30 minutes) passes with no new review activity. The rules for that wait
-are in the [quiet-window profile](idd-review-policy-profiles.md#quiet-window-profile).
+review (a submitted review that approves, requests changes or has a non-blank
+body) is on the head, every expected reviewer
+(`reviewWait.expectedReviewers`, empty by default) and every login that
+reviewed an earlier head has reviewed the head, and no review request or
+thread is pending or unresolved; with the default, one review can end the wait
+at once. Otherwise it ends after `reviewWait.quietWindow` (default 30 minutes)
+passes with no new review activity. The rules for that wait are in the
+[quiet-window profile](idd-review-policy-profiles.md#quiet-window-profile).
 
 Review can lag behind CI or human review, so under the `copilot-advisory` and
 `external-bot` profiles IDD has an
