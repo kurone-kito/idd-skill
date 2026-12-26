@@ -63,12 +63,14 @@ The distributed template is cross-agent for execution. Its later PR
 phases use the `quiet-window` review policy by default: reviews from any
 bot or person count, and no phase-file edits are needed. The review wait ends
 early once a counted review (a submitted review that approves, requests
-changes or has a non-blank body) is on the head, every expected reviewer
-(`reviewWait.expectedReviewers`, empty by default) and every login that
-reviewed an earlier head has reviewed the head, and no review request or
-thread is pending or unresolved; with the default, one review can end the wait
-at once. Otherwise it ends after `reviewWait.quietWindow` (default 30
-minutes) passes with no new review activity. The `copilot-advisory` and
+changes or has a non-blank body, and carries no review-reply stamp and no
+hidden IDD marker) is on the head, every expected reviewer
+(`reviewWait.expectedReviewers`, empty by default) and every login with a
+counted review on an earlier head has a counted review on the head, and no
+review request or thread is pending or unresolved; with the default, one
+review can end the wait at once. Otherwise it ends after
+`reviewWait.quietWindow` (default 30 minutes) passes with no new review
+activity. The `copilot-advisory` and
 `external-bot` profiles still work but are deprecated since 0.21.0; setting
 `reviewPolicy` in `.github/idd/config.json` to `copilot-advisory` keeps that
 profile. If an adopter wants a profile other
