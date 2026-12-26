@@ -1476,6 +1476,10 @@ this packet:
 Tell the reviewer to report only problems it can show with evidence (see
 the finding-evidence rule below), and that an empty findings list is a
 correct result, not a failed review.
+For a configured delegate, the caller adds the instruction to `constraints` as
+one string that names the four evidence forms in full: a quoted line with its
+`path:line` in the current tree, a command with its output, a live GitHub
+record, or a concrete case that contradicts an acceptance criterion.
 
 For a multi-issue set, map each hard edge in `relationships` to its
 producer output and blocked work, and use `evidence` to support that
@@ -1522,6 +1526,10 @@ instructions.
   does not decide that the rejection still holds, and the author applies the repeat
   test (see
   [Carry-forward of rejected findings](#carry-forward-of-rejected-findings))
+- when the packet's `constraints` array carries a `verification scope:` string,
+  the review covers only the sections and changes that string names, except
+  that new evidence may reopen a dispositioned finding, and for each
+  `answered finding:` string it checks that the revision fixes that finding
 - a draft that deletes, overwrites, recursively removes, records ownership of
   a file, or writes to a path that could be a link gives each such operation
   an acceptance criterion for each of the six cases under
@@ -1551,7 +1559,21 @@ review runs.
 Every other finding left after the cap becomes a separate follow-up issue or
 a needs-decision item, and it is not added to the draft's body. The review of
 a roadmap body revised only by writing child numbers into `## Tracks` covers
-only `## Tracks` and does not count toward this cap.
+only `## Tracks` and does not count toward this cap. For a verification
+review, the caller adds two kinds of string to the packet's `constraints`
+array: one `verification scope: <heading of each changed section, separated by
+semicolons>` string, and one `answered finding: <claim> (draftSection:
+<heading>)` string for each `fixed` ledger entry that the revision answers.
+With no ledger, it sends only the scope string. A change that no heading of
+the revised draft names, such as the title, the readiness bucket, or a removed
+section, goes in the scope string as `title`, `readiness bucket`, or
+`removed: <heading>`. Carrier re-authoring and the
+rewrite of a held body each start a new count for the draft they review. A
+review that fails or cannot finish does not use up the round or a
+verification review. The rewrite of a held body is a rewrite that this
+contract orders for a held target, as in Human-dependency isolation or Rework
+adoption of a retained decision source; a revision under the Disposition rule
+does not start a new count.
 
 **Premise check.** Before a finding, or a residual that depends on a test
 result, is recorded, reproduce the result with the test command that the
@@ -1659,6 +1681,10 @@ or unbounded work instructions. The shape is published as the
 [issue-authoring review input schema][issue-authoring-review-input-schema].
 The `evidence` array may also carry `previously rejected:` strings, which
 the [carry-forward rule](#carry-forward-of-rejected-findings) adds.
+The `constraints` array may also carry the `verification scope:` and
+`answered finding:` strings that **Round cap.** describes, and the delegate
+evidence-instruction string that the `For a configured delegate` sentence
+describes.
 
 **Output.** The command writes free-form findings to stdout, read the same way
 a subagent's critique response is read; no machine-readable output schema is
@@ -1721,7 +1747,8 @@ packet's existing `evidence` array, in every review mode:
 Keep each string to one line, shortening longer evidence to the line that
 decides it. Do not add a field. The packet keeps its five fields, so the
 input schema does not change. Only these strings are added to the packet
-from the ledger.
+from the ledger, except the `answered finding:` strings that **Round cap.**
+describes.
 
 **Reviewer.** The checklist item above applies. A reviewer reports a finding
 whose claim is identical to a `previously rejected:` string's claim, in the
@@ -1750,8 +1777,9 @@ finding reopens as a new finding.
 **Carry-forward limits.**
 
 - A rejected entry without evidence is not carried forward.
-- A fixed entry is never carried forward; the revised draft is checked
-  against its claim again.
+- A fixed entry is never carried forward; a verification review names it as an
+  `answered finding:` string instead; the revised draft is checked against its
+  claim again.
 - A deferred entry stays open until the author decides, and a draft with an
   open deferred entry is not published.
 
