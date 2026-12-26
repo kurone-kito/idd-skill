@@ -207,7 +207,10 @@ interface ScanResult {
   readonly next: number;
 }
 
-/** Words after which a `/` opens a regex literal, not a division. */
+/** Words after which a `/` opens a regex literal, not a division. `of` is not
+ * listed: it is a keyword only in a `for` header (`isForOfOperator`) and a plain
+ * name elsewhere (`of / 2`). `await` and `yield` are reserved words in the
+ * strict-mode modules this scan reads, so they never name a value. */
 const REGEX_PRECEDING_KEYWORDS: ReadonlySet<string> = new Set([
   'await',
   'case',
@@ -217,7 +220,6 @@ const REGEX_PRECEDING_KEYWORDS: ReadonlySet<string> = new Set([
   'in',
   'instanceof',
   'new',
-  'of',
   'return',
   'throw',
   'typeof',
@@ -225,8 +227,26 @@ const REGEX_PRECEDING_KEYWORDS: ReadonlySet<string> = new Set([
   'yield',
 ]);
 
+/** Words whose parenthesized header is followed by a statement, so a `/`
+ * after the closing `)` opens a regex (`if (ready) /x/.test(y)`). `for` is
+ * tracked on its own because `of` needs it; `switch` and `catch` are always
+ * followed by a `{`, and `with` is not allowed in modules. */
+const CONTROL_HEADER_KEYWORDS: ReadonlySet<string> = new Set(['if', 'while']);
+
 const IDENTIFIER_CHAR_PATTERN = /[\w$]/u;
-const DIVISION_PRECEDING_PATTERN = /[)\]}'"`]/u;
+const STRING_END_PATTERN = /['"`]/u;
+
+/** What an open `(` belongs to. */
+type ParenKind = 'control' | 'for' | 'plain';
+
+/** The parentheses a scan has seen so far. */
+interface ParenState {
+  /** Offsets, in the scanned output, of the `)` that close a control-flow
+   * header (`if (...)`, `for (...)`), which does not end an operand. */
+  readonly controlCloses: Set<number>;
+  /** The parentheses still open, innermost last. */
+  readonly open: ParenKind[];
+}
 
 /** `end` moved left past any whitespace in `before`. */
 function skipWhitespaceBack(before: string, end: number): number {
@@ -237,26 +257,83 @@ function skipWhitespaceBack(before: string, end: number): number {
   return index;
 }
 
-/** True when `before[0, end)` ends an operand: a closing `)` or `]`, a number,
- * or a name that is a property (`obj.return`) or not a keyword such as
- * `return` that is followed by an expression. */
-function endsOperand(before: string, end: number): boolean {
+/** The identifier word that ends at `end` in `before` (empty when none) and
+ * where it starts. */
+function wordEndingAt(
+  before: string,
+  end: number,
+): { readonly word: string; readonly start: number } {
+  let start = end;
+  while (start > 0 && IDENTIFIER_CHAR_PATTERN.test(before.charAt(start - 1))) {
+    start -= 1;
+  }
+  return { word: before.slice(start, end), start };
+}
+
+/** True when the `.` right before `end` is a property access, not the end of
+ * a spread `...`. */
+function followsPropertyDot(before: string, end: number): boolean {
+  return before.charAt(end - 1) === '.' && before.charAt(end - 2) !== '.';
+}
+
+/** True when `of`, which `beforeOf` precedes, is the `for ... of` operator:
+ * the innermost open paren is a `for` header and a binding comes before it.
+ * After `=` or an operator it is a plain name (`for (let q = of / 2; ;)`). */
+function isForOfOperator(
+  before: string,
+  beforeOf: number,
+  parens: ParenState,
+): boolean {
+  const last = before.charAt(beforeOf - 1);
+  return (
+    parens.open[parens.open.length - 1] === 'for' &&
+    (IDENTIFIER_CHAR_PATTERN.test(last) || last === ']' || last === '}')
+  );
+}
+
+/** True when `before[0, end)` ends an operand: a closing `)` that does not end
+ * a control-flow header, a closing `]`, a number, or a name that is a
+ * property (`obj.return`) or not a keyword such as `return` that is followed
+ * by an expression. */
+function endsOperand(before: string, end: number, parens: ParenState): boolean {
   const last = before.charAt(end - 1);
-  if (last === ')' || last === ']') {
+  if (last === ')') {
+    return !parens.controlCloses.has(end - 1);
+  }
+  if (last === ']') {
     return true;
   }
   if (!IDENTIFIER_CHAR_PATTERN.test(last)) {
     return false;
   }
-  let start = end;
-  while (start > 0 && IDENTIFIER_CHAR_PATTERN.test(before.charAt(start - 1))) {
-    start -= 1;
-  }
+  const { word, start } = wordEndingAt(before, end);
   const beforeWord = skipWhitespaceBack(before, start);
-  return (
-    before.charAt(beforeWord - 1) === '.' ||
-    !REGEX_PRECEDING_KEYWORDS.has(before.slice(start, end))
+  if (followsPropertyDot(before, beforeWord)) {
+    return true;
+  }
+  if (word === 'of') {
+    return !isForOfOperator(before, beforeWord, parens);
+  }
+  return !REGEX_PRECEDING_KEYWORDS.has(word);
+}
+
+/** What the `(` that comes after the already-scanned code `before` opens. */
+function parenKindAfter(before: string): ParenKind {
+  const { word, start } = wordEndingAt(
+    before,
+    skipWhitespaceBack(before, before.length),
   );
+  const beforeWord = skipWhitespaceBack(before, start);
+  if (word === '' || followsPropertyDot(before, beforeWord)) {
+    return 'plain';
+  }
+  if (
+    word === 'for' ||
+    (word === 'await' && wordEndingAt(before, beforeWord).word === 'for')
+  ) {
+    return 'for';
+  }
+  return CONTROL_HEADER_KEYWORDS.has(word) ? 'control' : 'plain';
 }
 
 /**
@@ -264,10 +341,11 @@ function endsOperand(before: string, end: number): boolean {
  * regex literal rather than a division. Judged by the previous significant
  * character (comments are already blanked, so they read as whitespace): an
  * operand end, a `}`, a quote, or a postfix `++`, `--` or `!` means the `/`
- * divides. A `!` is postfix only after an operand end (`value! / 2`); after
- * anything else it negates (`!/x/.test(y)`, `return!/x/`).
+ * divides. A run of `!` is postfix only after an operand end or a string
+ * (`value!! / 2`, `'10'! / 2`); after anything else it negates
+ * (`!/x/.test(y)`, `return!!/x/`, `if (ready) !/x/.test(y)`).
  */
-function regexMayStartAfter(before: string): boolean {
+function regexMayStartAfter(before: string, parens: ParenState): boolean {
   const end = skipWhitespaceBack(before, before.length);
   if (end === 0) {
     return true;
@@ -277,9 +355,20 @@ function regexMayStartAfter(before: string): boolean {
     return false;
   }
   if (last === '!') {
-    return !endsOperand(before, skipWhitespaceBack(before, end - 1));
+    let operandEnd = end;
+    while (before.charAt(operandEnd - 1) === '!') {
+      operandEnd = skipWhitespaceBack(before, operandEnd - 1);
+    }
+    return !(
+      endsOperand(before, operandEnd, parens) ||
+      STRING_END_PATTERN.test(before.charAt(operandEnd - 1))
+    );
   }
-  return !(endsOperand(before, end) || DIVISION_PRECEDING_PATTERN.test(last));
+  return !(
+    endsOperand(before, end, parens) ||
+    last === '}' ||
+    STRING_END_PATTERN.test(last)
+  );
 }
 
 /** Index just past the single- or double-quoted string literal that opens at
@@ -374,6 +463,7 @@ function scanCode(
   let result = '';
   let index = from;
   let depth = 0;
+  const parens: ParenState = { controlCloses: new Set(), open: [] };
   while (index < text.length) {
     const char = text.charAt(index);
     const twoChars = text.slice(index, index + 2);
@@ -394,11 +484,18 @@ function scanCode(
       const template = scanTemplateLiteral(text, index);
       stop = template.next;
       kept = template.result;
-    } else if (char === '/' && regexMayStartAfter(result)) {
+    } else if (char === '/' && regexMayStartAfter(result, parens)) {
       const end = endOfRegexLiteral(text, index);
       if (end !== -1) {
         stop = end;
         kept = text.slice(index, stop);
+      }
+    } else if (char === '(') {
+      parens.open.push(parenKindAfter(result));
+    } else if (char === ')') {
+      const kind = parens.open.pop();
+      if (kind === 'control' || kind === 'for') {
+        parens.controlCloses.add(result.length);
       }
     } else if (inTemplateExpression && char === '{') {
       depth += 1;
@@ -426,11 +523,11 @@ function scanCode(
  * comments, so those literals are copied through untouched: a glob such as
  * `'**\/*.md'` or a URL such as `'https://example.test/a'` never starts one
  * (issue #5749). A regex literal is told from a division by the previous
- * significant character, which is the known limit: a regex right after a `)`,
- * `]` or `}` reads as a division. A misjudged `/` can leave a later comment on
- * that line unmasked, or hide code behind a `/*` in the regex; a backtick in
- * it opens a template that runs to the next backtick. No source in this
- * repository has such a `/`.
+ * significant token, which is the known limit: a regex right after a `}` that
+ * closes a block reads as a division. A misjudged `/` can leave a later
+ * comment on that line unmasked, or hide code behind a `/*` in the regex; a
+ * backtick in it opens a template that runs to the next backtick. No source
+ * in this repository has such a `/`.
  */
 function blankOutComments(text: string): string {
   return scanCode(text, 0, false).result;

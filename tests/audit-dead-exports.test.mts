@@ -470,9 +470,10 @@ test('a stray quote or slash ends at its own line, so a comment on the next line
         '  return 1;',
         '}',
         '',
-        "export const X = '10'! / 2;",
+        'export const X = yield / 2;',
         '// onlyInComments() is mentioned after a slash',
-        "if (ready) /'/.test(value);",
+        'function done() {}',
+        "/'/.test(value);",
         '// onlyInComments() is mentioned after a quote',
         '',
       ].join('\n'),
@@ -527,8 +528,92 @@ test('a real comment after a string or a regex literal is still blanked, so a na
         'export const I = value! / 2; // and onlyInComments() after a non-null',
         'export const K = (value)! / 2; // and onlyInComments() after a paren',
         'export const L = list[0]! / 2; // and onlyInComments() after an index',
+        "export const N = '10' / 2; // and onlyInComments() after a string",
+        `export const O = \`\${1}\` / 2; // and onlyInComments() after a template`,
         `export const G = \`\${TOTAL /* and onlyInComments() in an expression */}\`;`,
         '/* and onlyInComments() in a block comment */',
+        '',
+      ].join('\n'),
+    );
+    const result = collectDeadExportAuditResult(root);
+    assert.equal(findByName(result, 'onlyInComments').category, 'unused');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a regex after any keyword that starts an expression keeps its quote as text (#5749)', () => {
+  const root = makeFixtureRoot();
+  try {
+    const keywords = [
+      'await',
+      'case',
+      'delete',
+      'do',
+      'else',
+      'in',
+      'instanceof',
+      'new',
+      'return',
+      'throw',
+      'typeof',
+      'void',
+      'yield',
+    ];
+    write(
+      root,
+      'src/scripts/keywords.mts',
+      [
+        'export function onlyInComments(): number {',
+        '  return 1;',
+        '}',
+        '',
+        ...keywords.map(
+          (keyword) =>
+            `${keyword} /"/u; // and onlyInComments() after ${keyword}`,
+        ),
+        '',
+      ].join('\n'),
+    );
+    const result = collectDeadExportAuditResult(root);
+    assert.equal(findByName(result, 'onlyInComments').category, 'unused');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a regex after a spread keyword, a for-of or a control-flow header keeps its quote as text, and a name or an assertion chain still divides (#5749)', () => {
+  const root = makeFixtureRoot();
+  try {
+    write(
+      root,
+      'src/scripts/context.mts',
+      [
+        'export function onlyInComments(): number {',
+        '  return 1;',
+        '}',
+        '',
+        `export const A = [...typeof /"/u.test('')]; // onlyInComments() after a spread keyword`,
+        'export async function B(text: string): Promise<void> {',
+        '  for (const key of /"/u.exec(text) ?? []) {} // and onlyInComments() after of',
+        '  for await (const key of /"/u.exec(text) ?? []) {} // and onlyInComments() after await of',
+        '  for (const [first] of /"/u.exec(text) ?? []) {} // and onlyInComments() after a list binding',
+        '  for (const { first } of /"/u.exec(text) ?? []) {} // and onlyInComments() after an object binding',
+        '  for (let q = of / 2; ; ) {} // and onlyInComments() after a name called of',
+        '}',
+        'const of = 4;',
+        'export const C = of / 2; // and onlyInComments() after a name called of',
+        'const total = 1',
+        'of / 2; // and onlyInComments() after a line break',
+        'export const M = obj.if(2) / 2; // and onlyInComments() after a method called if',
+        `if (ready) !/"/u.test(''); // and onlyInComments() after a condition`,
+        `while (ready) /"/u.test(''); // and onlyInComments() after a loop condition`,
+        'if (compute(1) / 2) {} // and onlyInComments() after a call',
+        'export const D = value!! / 2; // and onlyInComments() after chained assertions',
+        "export const E = '10'! / 2; // and onlyInComments() after a string assertion",
+        'export function F(): boolean {',
+        `  return!!/"/u.test(''); // and onlyInComments() after a prefix negation`,
+        '}',
         '',
       ].join('\n'),
     );
