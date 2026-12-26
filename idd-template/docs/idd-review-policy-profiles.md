@@ -185,7 +185,7 @@ counts as `copilot`. Run the claim revalidation gate immediately before
 each request:
 
 ```sh
-gh pr edit {pr-number} --add-reviewer {login}
+gh pr edit {pr-number} -R {owner}/{repo} --add-reviewer {login}
 ```
 
 For any Copilot login, pass `@copilot`. If `gh` refuses a login, use the
@@ -235,28 +235,41 @@ outcome there.
 With no helper runtime (`helperRuntime` absent, or its profile
 `instructions-only`) there is no `advisory-wait-state` command, so work out
 the same `reviewWait` values by hand with `gh` and `git`. Every rule below is
-the helper's own, so the outcome matches what it would print. Do the steps in
-order for the current head, and redo them whenever the head moves.
+the helper's own, so the outcome matches what it would print, or the wait
+lasts longer. Do the steps in order for the current head, and redo them
+whenever the head moves.
 
-1. **Settings.** Read `reviewPolicy`, `reviewWait`, `markerPrefix` (default
-   `idd-skill`), and `trustedMarkerActors` from the base branch's
-   `.github/idd/config.json`, never from the working tree, so a pull request
-   cannot edit its own wait or choose who may skip it.
-   Take the base branch from `gh pr view {pr-number} --json baseRefName`, then
-   run `git fetch --no-tags origin {base-branch}` and
-   `git show FETCH_HEAD:.github/idd/config.json`. A missing file or key keeps
-   its default (see [Review wait defaults](policy-constants.md#review-wait-defaults)).
-   If `reviewPolicy` is not `quiet-window`, this profile does not apply: stop
-   and ask the operator (a delegated worker reports `held`). Convert
+1. **Settings.** Name the pull request's base repository in every call,
+   because a fork checkout's `origin` can name the fork: replace `{owner}`
+   and `{repo}` with that repository's own names (see the pull request URL),
+   since `gh` fills a bare `{owner}` or `{repo}` from the checkout. Take
+   the base branch from the first command and read the settings at that
+   ref with the second, never from the working tree, so a pull request cannot
+   edit its own wait or choose who may skip it:
+
+   ```sh
+   gh api repos/{owner}/{repo}/pulls/{pr-number} --jq '.base.ref'
+   gh api --method GET -H "Accept: application/vnd.github.raw+json" "repos/{owner}/{repo}/contents/.github/idd/config.json" -f "ref={base-branch}"
+   ```
+
+   A missing file (exit 1 with `HTTP 404`) is no configuration. Any other
+   failure, or an exit 0 whose body is not a JSON object, cannot establish the
+   settings: stop and ask the operator (a delegated worker reports `held`).
+   Read `reviewPolicy`, `reviewWait`, `markerPrefix` (default `idd-skill`),
+   and `trustedMarkerActors`. If the file or `reviewPolicy` is missing, or
+   `reviewPolicy` is not `quiet-window`, this profile does not apply: stop and
+   ask the operator (a delegated worker reports `held`). Any other missing key
+   keeps its default (see
+   [Review wait defaults](policy-constants.md#review-wait-defaults)). Convert
    `reviewWait.quietWindow`, a duration of days, hours, and minutes such as
    `PT30M` or `P1DT2H`, to whole minutes (`quietWindowMinutes`). The defaults
    are `PT30M` (`PT0M` means no wait), and `[]` for `requestReviewers` and
    `expectedReviewers`. A `reviewWait` section with an invalid value or an
    unknown key counts as absent: use all three defaults. A **trusted marker
    actor** in steps 4 and 6 is the login this session is signed in as
-   (`gh api user --jq .login`) or a login in that `trustedMarkerActors` list
-   (none when the key is absent); a non-empty `IDD_TRUSTED_MARKER_ACTORS`
-   environment variable replaces the list. See
+   (`gh api user --jq .login`; none if that fails) or a login in that
+   `trustedMarkerActors` list (none when the key is absent); a non-empty
+   `IDD_TRUSTED_MARKER_ACTORS` environment variable replaces the list. See
    [Trusted marker actors](../.github/instructions/idd-overview-core.instructions.md#trusted-marker-actors).
 2. **Head and head time.** One query returns the head SHA, the head commit's
    committer date, and the creation times of its check suites:
@@ -266,10 +279,11 @@ order for the current head, and redo them whenever the head moves.
    ```
 
    If `oid` differs from `headRefOid`, a push landed during the read: query
-   again. If `hasNextPage` is true, fetch the next page too (`after`) before
-   taking the earliest time. The head time is the earliest check-suite
-   `createdAt`, or `committedDate` when the head has no check suite. With
-   neither, it is unknown.
+   again. The head time is the earliest check-suite `createdAt`, or
+   `committedDate` when the head has no check suite. With neither, it is
+   unknown. If `hasNextPage` is true (more than 100 check suites), this
+   procedure does not page that far: stop and ask the operator (a delegated
+   worker reports `held`).
 3. **Pending requests.** List the distinct logins (users and bots, not teams)
    with a pending review request. Read them with GraphQL, because
    `gh pr view --json reviewRequests` leaves bots such as Copilot out:
@@ -296,8 +310,9 @@ order for the current head, and redo them whenever the head moves.
    comments that E1 excludes (a listed prefix or a live-status digest, written
    by a trusted marker actor; see
    [the E1 snapshot](../.github/instructions/idd-review-snapshot.instructions.md)).
-   A thread is unresolved when its `isResolved` is not `true`. If any inner
-   `hasNextPage` is true, fetch that page too before using the values.
+   A thread is unresolved when its `isResolved` is not `true`. If a thread's
+   `hasNextPage` is true (more than 100 comments), stop and ask the operator
+   as in step 2.
 5. **Values.** Compare logins as in [Requesting reviews](#requesting-reviews).
    `reviewersOnHead` is the login of each kept review whose `commit_id` is the
    head SHA. `missingReviewers` is each `expectedReviewers` login, plus each
@@ -307,30 +322,41 @@ order for the current head, and redo them whenever the head moves.
    `updated_at`, and the head time. `quietUntil` is `anchorAt` plus
    `quietWindowMinutes`. With no known time, `quietUntil` is `null` and the
    outcome is never `QUIET_ELAPSED`.
-6. **Skip reply.** The wait is skipped only for a head named by a pull request
-   comment whose body is exactly the `review-wait-skip:` line below (the full
+6. **Skip reply.** Search the pull request comments of step 4 before step 4
+   drops any. The wait is skipped only for a head named by a comment whose
+   body is exactly the `review-wait-skip:` line below (the full
    40-character SHA and a UTC time), written by a trusted marker actor and
-   never edited (its `updated_at` equals its `created_at`). When the operator
+   never edited (its `updated_at` equals its `created_at`; a minimized comment
+   fails this test too, which only lengthens the wait). When the operator
    replies `skip wait` as the [Skip offer](#skip-offer) describes, run the
-   claim revalidation gate, then post that line for the recorded SHA in place
-   of the `post-idd-marker` command, and redo step 7:
+   claim revalidation gate, then (only while the head still equals the
+   recorded SHA; otherwise post nothing) post that line for the recorded SHA
+   in place of the `post-idd-marker` command, and redo steps 4 to 7:
 
    ```sh
-   gh pr comment {pr-number} --body "review-wait-skip: {agent-id} {recorded-sha} $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+   gh pr comment {pr-number} -R {owner}/{repo} --body "review-wait-skip: {agent-id} {recorded-sha} $(date -u +%Y-%m-%dT%H:%M:%SZ)"
    ```
 
 7. **Outcome.** Take the first row of the [Outcome](#outcome) table that holds,
    from the top: `SKIPPED` when step 6 finds a comment for this head;
    `EARLY_EXIT` when `reviewersOnHead` is not empty, `missingReviewers` is
    empty, the pending count is 0, and no thread is unresolved;
-   `QUIET_ELAPSED` when the current UTC time (`date -u`) is at or after
-   `quietUntil`; otherwise `WAIT`. Everything else in this profile reads the
-   values from these steps instead of the helper's `reviewWait`. F2 takes its
-   review-wait result from a fresh run of them: `SKIPPED`, `EARLY_EXIT`, and
-   `QUIET_ELAPSED` satisfy it, and `WAIT` blocks it. F3 reads the same values,
-   in its advisory state revalidation and in its gate checklist: with no
-   helper runtime, a fresh run of these steps is its `reviewWait` object, so
-   that object is never missing.
+   `QUIET_ELAPSED` when the current UTC time
+   (`date -u +%Y-%m-%dT%H:%M:%SZ`) is at or after `quietUntil`; otherwise
+   `WAIT`. Before you accept the outcome, read the
+   head SHA again:
+
+   ```sh
+   gh api repos/{owner}/{repo}/pulls/{pr-number} --jq '.head.sha'
+   ```
+
+   If it is not the SHA from step 2, start over at step 2. Everything else in
+   this profile reads the values from these steps instead of the helper's
+   `reviewWait`. F2 takes its review-wait result from a fresh run of them:
+   `SKIPPED`, `EARLY_EXIT`, and `QUIET_ELAPSED` satisfy it, and `WAIT` blocks
+   it. F3 reads the same values, in its advisory state revalidation and in its
+   gate checklist: with no helper runtime, a fresh run of these steps is its
+   `reviewWait` object, and a stop in these steps is its stop-and-ask.
 
 ### Skip offer
 
@@ -357,17 +383,20 @@ the claim revalidation gate, then run the profile-selected `post-idd-marker`
 command with `--type review-wait-skip --target pr {pr-number} --agent-id
 {agent-id} --head-sha {recorded-sha} --timestamp {now} --apply`. With the
 vendored-node helper profile that is the command below; other profiles resolve
-the command as `docs/idd-helper-scripts.md` describes.
+the command as `docs/idd-helper-scripts.md` describes. With `helperRuntime`
+absent, post the comment as step 6 of the
+[Helper-free procedure](#helper-free-procedure) says.
 
 ```sh
 node scripts/post-idd-marker.mjs --type review-wait-skip --target pr {pr-number} --agent-id {agent-id} --head-sha {recorded-sha} --timestamp "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --apply
 ```
 
 Pass the recorded SHA, never the pull request's current head: the marker must
-name the head the operator was shown. Then run the helper again; the outcome
-is `SKIPPED` for that head only. If the head has moved, post nothing; the new
-head gets its own offer. With one write account, the marker records the opt-in
-but does not prove who gave it.
+name the head the operator was shown. Then run the helper again (or redo steps
+4 to 7 of the helper-free procedure); the outcome is `SKIPPED` for that head
+only. If the head has moved, post nothing; the new head gets its own offer.
+With one write account, the marker records the opt-in but does not prove who
+gave it.
 
 ## PR Review Profile Edit Surfaces
 
