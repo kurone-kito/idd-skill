@@ -1255,10 +1255,13 @@ semicolons>` string, and one `answered finding: <claim> (draftSection:
 With no ledger, it sends only the scope string. A change that no heading of
 the revised draft names, such as the title, the readiness bucket, or a removed
 section, goes in the scope string as `title`, `readiness bucket`, or
-`removed: <heading>`.
-Carrier re-authoring and the rewrite of a held body in Human-dependency
-isolation each start a new count for the draft they review. A review that
-fails or cannot finish does not use up the round or a verification review.
+`removed: <heading>`. Carrier re-authoring and the
+rewrite of a held body each start a new count for the draft they review. A
+review that fails or cannot finish does not use up the round or a
+verification review. The rewrite of a held body is a rewrite that this
+contract orders for a held target, as in Human-dependency isolation or Rework
+adoption of a retained decision source; a revision under the Disposition rule
+does not start a new count.
 
 **Premise check.** Before a finding, or a residual that depends on a test
 result, is recorded, reproduce the result with the test command that the
