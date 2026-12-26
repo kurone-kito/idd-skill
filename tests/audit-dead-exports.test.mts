@@ -647,6 +647,91 @@ test('a regex after a spread keyword, a for-of or a control-flow header keeps it
   }
 });
 
+test('a braced unicode escape stays inside its identifier (#5749)', () => {
+  // Each shape is its own file, so one leak cannot hide another. The source
+  // holds a literal backslash: `String.raw` keeps it, while a plain `'\u{61}'`
+  // would already be the letter `a` and pass before any fix.
+  const unused: ReadonlyArray<readonly [string, readonly string[]]> = [
+    [
+      'escape-before-keyword',
+      [String.raw`const quotient = \u{61}return / 2; // onlyInComments()`],
+    ],
+    [
+      'two-escapes-before-keyword',
+      [
+        String.raw`const quotient = \u{61}\u{62}return / 2; // onlyInComments()`,
+      ],
+    ],
+    [
+      'escape-inside-name',
+      [String.raw`const q = a\u{62}return / 2; // onlyInComments()`],
+    ],
+    [
+      'escape-before-in',
+      [String.raw`const q = \u{61}in / 2; // onlyInComments()`],
+    ],
+    [
+      'escape-before-if',
+      [String.raw`const q = \u{61}if(4) / 2; // onlyInComments()`],
+    ],
+    [
+      'escape-after-dot',
+      [String.raw`const q = obj.\u{61}return / 2; // onlyInComments()`],
+    ],
+    [
+      'escape-ends-name-before-bang',
+      [String.raw`const q = a\u{62}! / 2; // onlyInComments()`],
+    ],
+    // A bare `}` still ends a word, because `return` and `else` after it are
+    // keywords that start an expression.
+    [
+      'four-digit-escape',
+      [String.raw`const quotient = \u0061return / 2; // onlyInComments()`],
+    ],
+    [
+      'return-after-block',
+      ["if (s) { s.trim(); }return /'/.test(s); // onlyInComments()"],
+    ],
+    [
+      'else-after-block',
+      ["if (s) { s.trim(); }else /'/.test(s); // onlyInComments()"],
+    ],
+    [
+      'return-inside-block',
+      ["if (s) {return /'/.test(s); // onlyInComments()", '}'],
+    ],
+    [
+      'return-inside-function',
+      [
+        "export function f(s: string) { return /'/.test(s); // onlyInComments()",
+        '}',
+      ],
+    ],
+  ];
+  for (const [name, lines] of unused) {
+    const root = makeFixtureRoot();
+    try {
+      write(
+        root,
+        `src/scripts/${name}.mts`,
+        [
+          'export function onlyInComments(): number { return 1; }',
+          ...lines,
+          '',
+        ].join('\n'),
+      );
+      const result = collectDeadExportAuditResult(root);
+      assert.equal(
+        findByName(result, 'onlyInComments').category,
+        'unused',
+        `the comment in the ${name} fixture must stay a comment`,
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+
 test('a namespace import (import * as x) credits every export the target module declares', () => {
   const root = makeFixtureRoot();
   try {
