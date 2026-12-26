@@ -421,6 +421,21 @@ function parenKindAfter(before: string): ParenKind {
   return CONTROL_HEADER_KEYWORDS.has(word) ? 'control' : 'plain';
 }
 
+/** True when an operand (or a string) ends right before the run of `!`
+ * assertions, if any, that ends at `end` in the window: the `!` run or the
+ * `++` / `--` after it is then a postfix operator, not a prefix one. */
+function operandEndsBeforeBangs(end: number, state: ScanState): boolean {
+  const before = state.look;
+  let operandEnd = end;
+  while (before.charAt(operandEnd - 1) === '!') {
+    operandEnd = skipWhitespaceBack(before, operandEnd - 1);
+  }
+  return (
+    endsOperand(operandEnd, state) ||
+    STRING_END_PATTERN.test(before.charAt(operandEnd - 1))
+  );
+}
+
 /**
  * True when a `/` that follows the already-scanned code `before` opens a
  * regex literal rather than a division. Judged by the previous significant
@@ -428,7 +443,12 @@ function parenKindAfter(before: string): ParenKind {
  * operand end, a `}`, a quote, or a postfix `++`, `--` or `!` means the `/`
  * divides. A run of `!` is postfix only after an operand end or a string
  * (`value!! / 2`, `'10'! / 2`); after anything else it negates
- * (`!/x/.test(y)`, `return!!/x/`, `if (ready) !/x/.test(y)`).
+ * (`!/x/.test(y)`, `return!!/x/`, `if (ready) !/x/.test(y)`). A `++` or `--`
+ * is postfix on the same terms, only when an operand ends right before it
+ * (`a++ / 2`, `x!++ / 2`); after a keyword, an operator or an opening
+ * bracket it is a prefix operator and a regex may follow (`return ++/x/.y`,
+ * `1 + ++/x/.y`). The window folds a line break into a space, so a `++` that
+ * starts a line after an operand reads as postfix, a known limit.
  */
 function regexMayStartAfter(state: ScanState): boolean {
   const before = state.look;
@@ -438,17 +458,10 @@ function regexMayStartAfter(state: ScanState): boolean {
   }
   const last = before.charAt(end - 1);
   if ((last === '+' || last === '-') && before.charAt(end - 2) === last) {
-    return false;
+    return !operandEndsBeforeBangs(skipWhitespaceBack(before, end - 2), state);
   }
   if (last === '!') {
-    let operandEnd = end;
-    while (before.charAt(operandEnd - 1) === '!') {
-      operandEnd = skipWhitespaceBack(before, operandEnd - 1);
-    }
-    return !(
-      endsOperand(operandEnd, state) ||
-      STRING_END_PATTERN.test(before.charAt(operandEnd - 1))
-    );
+    return !operandEndsBeforeBangs(end, state);
   }
   return !(
     endsOperand(end, state) ||
@@ -616,9 +629,10 @@ function scanCode(
  * `'**\/*.md'` or a URL such as `'https://example.test/a'` never starts one
  * (issue #5749). A regex literal is told from a division by the previous
  * significant token. That is a heuristic, not a parser. Its known limits
- * include a regex right after the `}` that closes a block and one right after
- * a prefix `++` or `--`, both of which read as a division. Issue #5769 lists
- * rarer shapes, some of which go the other way (a division read as a regex).
+ * include a regex right after the `}` that closes a block, which reads as a
+ * division, and a `++` or `--` that starts a line after an operand, which
+ * reads as postfix. Issue #5769 lists rarer shapes, some of which go the
+ * other way (a division read as a regex).
  * A misjudged `/` can leave a later comment on that line unmasked, or hide
  * code behind a `/*` in the regex; a backtick in it opens a template that
  * runs to the next backtick. No source in this repository has such a `/`.
