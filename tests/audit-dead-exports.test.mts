@@ -470,7 +470,7 @@ test('a stray quote or slash ends at its own line, so a comment on the next line
         '  return 1;',
         '}',
         '',
-        'export const X = value! / 2;',
+        "export const X = '10'! / 2;",
         '// onlyInComments() is mentioned after a slash',
         "if (ready) /'/.test(value);",
         '// onlyInComments() is mentioned after a quote',
