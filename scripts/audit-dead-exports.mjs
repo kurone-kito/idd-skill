@@ -123,6 +123,7 @@ const REGEX_PRECEDING_KEYWORDS = new Set([
  * and `with` is not allowed in modules. */
 const CONTROL_HEADER_KEYWORDS = new Set(['if', 'while']);
 const IDENTIFIER_CHAR_PATTERN = /[\p{ID_Continue}$]/u;
+const HEX_DIGIT_PATTERN = /[\da-f]/iu;
 const STRING_END_PATTERN = /['"`]/u;
 const FOR_TARGET_END_PATTERN = /[\]})!]/u;
 /** How much of the code scanned so far `ScanState.look` keeps at most. */
@@ -160,11 +161,37 @@ function codePointBefore(before, end) {
     ? before.slice(end - 2, end)
     : before.charAt(end - 1);
 }
+/** Where the braced Unicode escape (a backslash, `u`, then hex digits in
+ * braces) that ends at `end` in `before` starts, or -1 when the text before
+ * `end` is not one. Outside a string, template or regex literal such an
+ * escape is always part of an identifier (`\u{61}return` is the name
+ * `areturn`), so its closing `}` belongs to the word. A bare `}` does not:
+ * `}return /x/` is a block end followed by a keyword. */
+function bracedEscapeStart(before, end) {
+  if (before.charAt(end - 1) !== '}') {
+    return -1;
+  }
+  let index = end - 2;
+  while (index >= 0 && HEX_DIGIT_PATTERN.test(before.charAt(index))) {
+    index -= 1;
+  }
+  return index < end - 2 &&
+    before.charAt(index) === '{' &&
+    before.charAt(index - 1) === 'u' &&
+    before.charAt(index - 2) === '\\'
+    ? index - 2
+    : -1;
+}
 /** The identifier word that ends at `end` in `before` (empty when none) and
- * where it starts. */
+ * where it starts. A braced Unicode escape inside the word is part of it. */
 function wordEndingAt(before, end) {
   let start = end;
   while (start > 0) {
+    const escapeStart = bracedEscapeStart(before, start);
+    if (escapeStart !== -1) {
+      start = escapeStart;
+      continue;
+    }
     const char = codePointBefore(before, start);
     if (!IDENTIFIER_CHAR_PATTERN.test(char)) {
       break;
@@ -209,7 +236,10 @@ function endsOperand(end, state) {
   if (last === ']') {
     return true;
   }
-  if (!IDENTIFIER_CHAR_PATTERN.test(codePointBefore(before, end))) {
+  if (
+    !IDENTIFIER_CHAR_PATTERN.test(codePointBefore(before, end)) &&
+    bracedEscapeStart(before, end) === -1
+  ) {
     return false;
   }
   const { word, start } = wordEndingAt(before, end);
