@@ -280,12 +280,26 @@ whenever the head or the base branch moves.
    gh api graphql -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){headRefOid commits(last:1){nodes{commit{oid committedDate checkSuites(first:100){nodes{createdAt}pageInfo{hasNextPage}}}}}}}}' -f o={owner} -f r={repo} -F n={pr-number}
    ```
 
-   If `oid` differs from `headRefOid`, a push landed during the read: query
-   again. The head time is the earliest check-suite `createdAt`, or
+   If `oid` differs from `headRefOid`, a push landed during the read: run the
+   same query again. The head time is the earliest check-suite `createdAt`, or
    `committedDate` when the head has no check suite. With neither, it is
    unknown. If `hasNextPage` is true (more than 100 check suites), this
    procedure does not page that far: stop and ask the operator (a delegated
    worker reports `held`).
+
+   If the query fails, run it once more as it is. If it fails again, run this
+   smaller query, which leaves out the check suites, and take `committedDate`
+   as the head time, as the helper does when its check-suite read fails (a
+   token that cannot read check suites is refused that field; raised
+   2026-12-26 in the review of PR `#5777`, issue `#5721`; preventive; no
+   observed incident yet):
+
+   ```sh
+   gh api graphql -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){headRefOid commits(last:1){nodes{commit{oid committedDate}}}}}}' -f o={owner} -f r={repo} -F n={pr-number}
+   ```
+
+   The `oid` check applies to it too. If the smaller query fails as well, stop
+   and ask the operator (a delegated worker reports `held`).
 3. **Pending requests.** List the distinct logins (users and bots, not teams)
    with a pending review request. Read them with GraphQL, because
    `gh pr view --json reviewRequests` leaves bots such as Copilot out
@@ -311,7 +325,7 @@ whenever the head or the base branch moves.
    2026-12-26 in the review of PR `#5777`, issue `#5721`; preventive; no
    observed incident yet) and accept no outcome: redo this step from its first
    read, and if a read still fails, stop and ask the operator (a delegated
-   worker reports `held`). A failed step 2 query is handled the same way.
+   worker reports `held`).
 
    Keep a review only if it is a counted review above, using the same
    `markerPrefix` (the review-reply stamp is `<!-- {markerPrefix}-review-reply -->`,
@@ -329,10 +343,11 @@ whenever the head or the base branch moves.
    head SHA. `missingReviewers` is each `expectedReviewers` login, plus each
    login with a kept review on an earlier commit, that is not in
    `reviewersOnHead`. `anchorAt` is the latest of: every kept review's
-   `submitted_at` (on any commit), every kept comment's `created_at` and
-   `updated_at`, and the head time. `quietUntil` is `anchorAt` plus
-   `quietWindowMinutes`. With no known time, `quietUntil` is `null` and the
-   outcome is never `QUIET_ELAPSED`.
+   `submitted_at` (on any commit), every kept comment's creation and update
+   times (`created_at` and `updated_at` for pull request comments, `createdAt`
+   and `updatedAt` for thread comments), and the head time. `quietUntil` is
+   `anchorAt` plus `quietWindowMinutes`. With no known time, `quietUntil` is
+   `null` and the outcome is never `QUIET_ELAPSED`.
 6. **Skip reply.** Search the pull request comments of step 4 before step 4
    drops any. The wait is skipped only for a head named by a comment whose
    body is exactly the `review-wait-skip:` line below (the full
