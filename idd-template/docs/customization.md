@@ -430,9 +430,16 @@ dependency wiring behind.
 
 Start with [IDD review policy profiles](idd-review-policy-profiles.md).
 The distributed default is `quiet-window`, where reviews from any bot or
-person count, the review wait ends after `reviewWait.quietWindow` (default 30
-minutes) passes with no new review activity, and normal CI, branch protection,
-unresolved-thread, review freshness, and claim checks still gate the merge.
+person count, and normal CI, branch protection, unresolved-thread, review
+freshness, and claim checks still gate the merge. The review wait ends early
+once a counted review (a submitted review that approves, requests changes or
+has a non-blank body, and carries no review-reply stamp and no hidden IDD
+marker) is on the head, every expected reviewer
+(`reviewWait.expectedReviewers`, empty by default) and every login with a
+counted review on an earlier head has a counted review on the head, and no
+review request or thread is pending or unresolved; with the default, one review
+can end the wait at once. Otherwise it ends after `reviewWait.quietWindow`
+(default 30 minutes) passes with no new review activity.
 
 Choose a different profile when a repository has a different review
 authority:
