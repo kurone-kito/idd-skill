@@ -243,7 +243,8 @@ const CONTROL_HEADER_KEYWORDS: ReadonlySet<string> = new Set(['if', 'while']);
 
 /** Words that open a `for` declaration, so what follows is a loop variable
  * and the word itself is not a target (`for (const of of x)` declares a
- * variable called `of`). */
+ * variable called `of`). `await using` is the two-word form, handled in
+ * `endsForTarget`. */
 const DECLARATION_KEYWORDS: ReadonlySet<string> = new Set([
   'const',
   'let',
@@ -452,6 +453,11 @@ function endsForTarget(before: string, end: number, state: ScanState): boolean {
   }
   if (word === 'of') {
     return !isForOfOperator(before, beforeWord, state);
+  }
+  if (word === 'using') {
+    // `await using` opens a declaration (`for (await using of of x)` declares
+    // `of`), while a bare `using` is a name (`for (using of x)`).
+    return wordEndingAt(before, beforeWord).word !== 'await';
   }
   return !REGEX_PRECEDING_KEYWORDS.has(word) && !DECLARATION_KEYWORDS.has(word);
 }

@@ -130,7 +130,8 @@ const REGEX_PRECEDING_KEYWORDS = new Set([
 const CONTROL_HEADER_KEYWORDS = new Set(['if', 'while']);
 /** Words that open a `for` declaration, so what follows is a loop variable
  * and the word itself is not a target (`for (const of of x)` declares a
- * variable called `of`). */
+ * variable called `of`). `await using` is the two-word form, handled in
+ * `endsForTarget`. */
 const DECLARATION_KEYWORDS = new Set(['const', 'let', 'var']);
 const IDENTIFIER_CHAR_PATTERN = /[\p{ID_Continue}$]/u;
 const HEX_DIGIT_PATTERN = /[\da-f]/iu;
@@ -297,6 +298,11 @@ function endsForTarget(before, end, state) {
   }
   if (word === 'of') {
     return !isForOfOperator(before, beforeWord, state);
+  }
+  if (word === 'using') {
+    // `await using` opens a declaration (`for (await using of of x)` declares
+    // `of`), while a bare `using` is a name (`for (using of x)`).
+    return wordEndingAt(before, beforeWord).word !== 'await';
   }
   return !REGEX_PRECEDING_KEYWORDS.has(word) && !DECLARATION_KEYWORDS.has(word);
 }

@@ -994,6 +994,25 @@ test('a name called of after a for-in or for-of target is a name, and a real for
       ['for (const of of /"/u.exec(text) ?? []) {} // onlyInComments()'],
     ],
     [
+      'await-using-declared-of',
+      ["for (await using of of /'/.exec(s) ?? []) {} // onlyInComments()"],
+    ],
+    [
+      'await-using-declared-of-division',
+      [
+        'const of = [1];',
+        'for (await using of of of / 2) {} // onlyInComments()',
+      ],
+    ],
+    [
+      'using-target',
+      ["for (using of /'/.exec(s) ?? []) {} // onlyInComments()"],
+    ],
+    [
+      'await-using-name',
+      ["for (await using x of /'/.exec(s) ?? []) {} // onlyInComments()"],
+    ],
+    [
       'target-name',
       ['for (const x of /"/u.exec(text) ?? []) {} // onlyInComments()'],
     ],
