@@ -56,16 +56,16 @@ GitHub side effect, confirm all:
 ### CI-completion precondition (for Step 2)
 
 Under `reviewPolicy: quiet-window`, require `ci-wait-state` and its
-`requiredChecks.status` rules here, plus a `reviewWait.outcome` (from the
-latest `advisory-wait-state` run) of `SKIPPED`, `EARLY_EXIT`, or
-`QUIET_ELAPSED`; `WAIT` is advisory pending (E14). Run AW1 for
-`reviewWait`, but ignore the `outcome`, `copilotRecovery`,
-`lastCopilotCommit`, and `staleRequestRecovery` requirements below.
-Request `reviewWait.requestReviewers` per
+`requiredChecks.status` rules here, plus a `reviewWait.outcome` of
+`SKIPPED`, `EARLY_EXIT`, or `QUIET_ELAPSED`; `WAIT` is advisory pending
+(E14). Run AW1 for `reviewWait`, but ignore the `outcome`,
+`copilotRecovery`, `lastCopilotCommit`, and `staleRequestRecovery`
+requirements below. Once per head, E14 included, request
+`reviewWait.requestReviewers` per
 [requesting reviews](../../../docs/idd-review-policy-profiles.md#requesting-reviews),
 then rerun AW1 and use its `reviewWait.outcome`.
 
-Run AW1 with `--pr`, `--claim-id`, `--agent-id`,
+Run AW1 (`advisory-wait-state`) with `--pr`, `--claim-id`, `--agent-id`,
 `--trusted-marker-logins`, then profile-selected `ci-wait-state` with
 `--pr` (plus `--global-only` if global-only; see
 `docs/idd-helper-scripts.md`). `requiredChecks.status: success`;
