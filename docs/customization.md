@@ -248,7 +248,6 @@ distributed IDD workflow a repository imported.
 
   Take the key type and public identity from the first two fields of one of
   these, and never copy private key material into the file:
-
   - the `ssh-add -L` line for the signing identity;
   - the matching public file for that key;
   - when `user.signingkey` names a private key file, the output of

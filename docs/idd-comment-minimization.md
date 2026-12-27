@@ -536,7 +536,7 @@ gh pr checks <pr-number> --json workflow,bucket --jq \
 GitHub GraphQL exposes `minimizeComment`:
 
 ```graphql
-mutation($id: ID!, $classifier: ReportedContentClassifiers!) {
+mutation ($id: ID!, $classifier: ReportedContentClassifiers!) {
   minimizeComment(input: { subjectId: $id, classifier: $classifier }) {
     minimizedComment {
       __typename
