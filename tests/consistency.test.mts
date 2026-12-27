@@ -270,8 +270,8 @@ test('every generated-from banner line stays within the 80-char MD013 limit', ()
 
 test('generated-from banner round-trips even without a blank line after frontmatter', () => {
   // A frontmatter block with no blank line before the heading is an edge shape
-  // dprint/markdownlint would normally normalize, but strip must still be an
-  // exact inverse of inject for it.
+  // a formatter or markdownlint would normally normalize, but strip must still
+  // be an exact inverse of inject for it.
   const noBlank = '---\napplyTo: "**"\n---\n# Heading\n\nBody.\n';
   const injected = injectGeneratedFromBanner(noBlank, BANNER_SOURCE);
   assert.equal(stripGeneratedFromBanner(injected), noBlank);
@@ -1917,10 +1917,12 @@ test('renderOkfIndexMarkdownTable links relative to linkBase', () => {
     ],
     'docs',
   );
-  assert.match(table, /dprint-ignore-start/);
+  assert.match(
+    table,
+    /<!-- biome-ignore format: generated -->\n\| Type \| Page \| Description \|/,
+  );
   assert.match(table, /\| Type \| Page \| Description \|/);
   assert.match(table, /\| guide \| \[Foo\]\(foo\.md\) \| Foo page\. \|/);
-  assert.match(table, /dprint-ignore-end/);
 });
 
 test('escapeMarkdownTableCell escapes backslashes before pipes', () => {
