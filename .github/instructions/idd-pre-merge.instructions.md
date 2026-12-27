@@ -236,11 +236,10 @@ with a `hint` names this step; the hint never changes the verdict.
   run), so run the AW poll loop below as a foreground wait, never via
   `run_in_background` absent the confirmed condition — see
   [idd-ci.instructions.md's Wake-up
-  discipline](idd-ci.instructions.md#wake-up-discipline).
+discipline](idd-ci.instructions.md#wake-up-discipline).
   `PR_HEAD_SHA` is already available from the review-currency check
   above. Apply the advisory-wait protocol
   (`idd-advisory-wait.instructions.md`):
-
   1. Run **AW1**. If **SATISFIED** → this check is **satisfied**;
      continue to the **CI** check. (This short circuit is the
      proven-coverage case — `LAST_COPILOT_COMMIT == PR_HEAD_SHA` — or a
