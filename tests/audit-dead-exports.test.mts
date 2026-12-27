@@ -1420,6 +1420,110 @@ test('a stray quote or an open regex cannot swallow later lines in a file with l
   }
 });
 
+test('a name longer than the look window keeps its dot a member access (#5749)', () => {
+  const longName = (digits: number): string => `a${'1'.repeat(digits)}`;
+  const memberAccess = (name: string): readonly string[] => [
+    `const ${name} = { in: 1 };`,
+    `export const Z = ${name}.in / 2; // onlyInComments()`,
+  ];
+  assertCommentsStayComments([
+    ['long-name-1100', memberAccess(longName(1100))],
+    ['long-name-100000', memberAccess(longName(100000))],
+    // The same cut through the other tokens that end in a digit.
+    [
+      'long-hex-number',
+      [
+        'export const Z = 0x' +
+          '1'.repeat(1100) +
+          '.in / 2; // onlyInComments()',
+      ],
+    ],
+    [
+      'long-exponent-number',
+      [
+        'export const Z = 1e' +
+          '1'.repeat(1100) +
+          '.in / 2; // onlyInComments()',
+      ],
+    ],
+    [
+      'long-fraction-number',
+      [
+        'export const Z = 1.' +
+          '1'.repeat(1100) +
+          '.in / 2; // onlyInComments()',
+      ],
+    ],
+    [
+      'long-hex-number-with-separators',
+      [
+        'export const Z = 0x1' +
+          '_1'.repeat(600) +
+          '.in / 2; // onlyInComments()',
+      ],
+    ],
+    // These stay unused today and must stay so.
+    ['short-name-100', memberAccess(longName(100))],
+    [
+      'number-with-trailing-dot',
+      ["export const A = 1. in /'/; // onlyInComments()"],
+    ],
+    [
+      'long-number-with-trailing-dot',
+      [`export const B = ${'1'.repeat(1100)}. in /'/; // onlyInComments()`],
+    ],
+    // A trailing-dot number with separators ends in a digit, so a limit that
+    // dropped the digits past its cap and kept an underscore last would fail.
+    [
+      'long-number-with-separators-and-trailing-dot',
+      [`export const B = 1${'_1'.repeat(600)}. in /'/; // onlyInComments()`],
+    ],
+    [
+      'number-with-trailing-dot-seven-digits',
+      ["export const B = 1234567. in /'/; // onlyInComments()"],
+    ],
+  ]);
+});
+
+test('a long name keeps its dot a member access at every phase of the window trim (#5749)', () => {
+  const comment = '// c';
+  const shapes: ReadonlyArray<readonly [string, string, string]> = [
+    ['digits', `a${'1'.repeat(1100)}`, `.in / 2; ${comment}`],
+    ['n1-units', `x${'n1'.repeat(600)}`, `.in / 2; ${comment}`],
+    ['12n-units', `x${'12n'.repeat(600)}`, `.in / 2; ${comment}`],
+    ['1e1n-units', `x${'1e1n'.repeat(400)}`, `.in / 2; ${comment}`],
+    ['hex-letters', `0x${'1a'.repeat(500)}1`, `.in / 2; ${comment}`],
+    // The cut can fall inside the stand-in that an escape leaves in the window,
+    // and inside a character outside the Basic Multilingual Plane.
+    [
+      'escape-then-1n-units',
+      `\\u{61}${'1n'.repeat(260)}1`,
+      `.in / 2; ${comment}`,
+    ],
+    [
+      'escape-in-name-then-12n-units',
+      `a\\u{62}${'12n'.repeat(200)}`,
+      `.in / 2; ${comment}`,
+    ],
+    ['astral-units', `x${'\u{1d7ce}1'.repeat(400)}`, `.in / 2; ${comment}`],
+    // A real number that ends in a dot ends there, however many digits it has.
+    ['long-trailing-dot', '1'.repeat(1100), `. in /'/; ${comment}`],
+  ];
+  // Each statement before the name is one character, so 520 of them move the
+  // name across every alignment of the trim of the window.
+  for (const [name, head, tail] of shapes) {
+    for (let pad = 0; pad <= 520; pad += 1) {
+      const source = `${';'.repeat(pad)}export const Z = ${head}${tail}\n`;
+      const expected = source.replace(comment, ' '.repeat(comment.length));
+      if (blankOutComments(source) !== expected) {
+        assert.fail(
+          `the comment after the ${name} fixture leaks at pad ${pad}`,
+        );
+      }
+    }
+  }
+});
+
 test('a namespace import (import * as x) credits every export the target module declares', () => {
   const root = makeFixtureRoot();
   try {

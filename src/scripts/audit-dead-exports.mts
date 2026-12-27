@@ -278,13 +278,39 @@ type ParenKind = 'control' | 'for' | 'plain';
 /** How much of the code scanned so far `ScanState.look` keeps at most. */
 const LOOK_WINDOW = 512;
 
+/** How many digits and underscores in a row `ScanState.look` keeps. Another
+ * one takes the place of the last, so the window still ends with the newest
+ * character. A decimal number of that length is still a decimal number and a
+ * name is still a name, and no word that long is a keyword. Without the limit
+ * a name such as `a` and 1100 digits loses its letter to the trim of the
+ * window, and the digits that are left read as a number, so a dot after them
+ * reads as the end of that number and not as a member access. */
+const MAX_DIGIT_RUN = 16;
+
+/** A digit or an underscore, the characters a run of digits is made of. */
+const DIGIT_RUN_CHAR_PATTERN = /[\d_]/u;
+
+/** A character that can start a name (an escape that starts one is not a
+ * single character). */
+const NAME_START_PATTERN = /[\p{ID_Start}$_]/u;
+
+/** True for a UTF-16 low surrogate, the second half of a pair. */
+function isLowSurrogate(code: number): boolean {
+  return code >= 0xdc00 && code <= 0xdfff;
+}
+
+/** True for a UTF-16 high surrogate, the first half of a pair. */
+function isHighSurrogate(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff;
+}
+
 /** What `ScanState.look` keeps in place of any braced Unicode escape (`\u{61}`,
  * `\u{000061}`). Outside a literal such an escape is part of the identifier
  * that holds it, whatever code point it names, and an identifier with an
  * escape is never a keyword, so the digits decide nothing. An escape of any
  * length takes five characters. The trim of the window can still start inside
- * the stand-in, which matters only to a name or number that spans that cut:
- * the long-name limit that `blankOutComments` names. */
+ * the stand-in, which matters only to a word that spans that cut: the limit on
+ * a long word that `blankOutComments` names. */
 const ESCAPE_STAND_IN = '\\u{0}';
 
 /** How far the reader of braced Unicode escapes has got: nothing, a
@@ -303,7 +329,8 @@ interface ScanState {
   /** The parentheses still open, innermost last. */
   readonly open: ParenKind[];
   /** The end of the code scanned so far, with each comment and each run of
-   * whitespace collapsed to one space. It is a bounded window because
+   * whitespace collapsed to one space, each braced Unicode escape shortened,
+   * and a long run of digits cut short. It is a bounded window because
    * reading the whole output on every `(` or `/` would make the scan
    * quadratic in the size of the file. */
   look: string;
@@ -316,6 +343,8 @@ interface ScanState {
   /** Where the escape being read starts (its backslash), in `lookTotal`
    * coordinates. */
   escapeStart: number;
+  /** How many digits and underscores in a row end `look`. */
+  digitRun: number;
 }
 
 /** Moves the reader of braced Unicode escapes past the code piece `piece`,
@@ -360,11 +389,47 @@ function shortenEscape(state: ScanState): void {
   state.lookTotal -= length - ESCAPE_STAND_IN.length;
 }
 
-/** Adds the code piece `text` to the window of `state`. */
+/** The last `LOOK_WINDOW` characters of `look`, give or take the few that keep
+ * the cut off a whole escape stand-in and a whole code point. When the cut
+ * falls inside a word and leaves a character that cannot start a name (a
+ * digit, say) first, that character becomes `a`, of the same length. In code
+ * a word long enough to be cut is a name or a hex, binary or octal number (a
+ * run of digits is kept short, see `MAX_DIGIT_RUN`), and a dot after one of
+ * them is a member access. Read from a digit, though, the tail of a name such
+ * as `x` and 600 `n1` units is a chain of bigint numbers whose last one ends
+ * in a dot. */
+function trimLook(look: string): string {
+  let cut = look.length - LOOK_WINDOW;
+  const standIn = look.lastIndexOf(ESCAPE_STAND_IN, cut);
+  if (standIn !== -1 && cut <= standIn + ESCAPE_STAND_IN.length) {
+    cut = standIn;
+  } else if (
+    isLowSurrogate(look.charCodeAt(cut)) &&
+    isHighSurrogate(look.charCodeAt(cut - 1))
+  ) {
+    cut -= 1;
+  }
+  const first = String.fromCodePoint(look.codePointAt(cut) ?? 0x20);
+  return IDENTIFIER_CHAR_PATTERN.test(codePointBefore(look, cut)) &&
+    IDENTIFIER_CHAR_PATTERN.test(first) &&
+    !NAME_START_PATTERN.test(first)
+    ? 'a'.repeat(first.length) + look.slice(cut + first.length)
+    : look.slice(cut);
+}
+
+/** Adds the code piece `text` to the window of `state`; a digit or an
+ * underscore past `MAX_DIGIT_RUN` in a row takes the place of the last one
+ * instead. */
 function remember(state: ScanState, text: string): void {
   const blank = text.trim() === '';
   const piece = blank ? ' ' : text;
   const closesEscape = advanceEscape(state, piece);
+  const digit = piece.length === 1 && DIGIT_RUN_CHAR_PATTERN.test(piece);
+  if (digit && state.digitRun >= MAX_DIGIT_RUN) {
+    state.look = state.look.slice(0, -1) + piece;
+    return;
+  }
+  state.digitRun = digit ? state.digitRun + 1 : 0;
   if (blank && (state.look === '' || state.look.endsWith(' '))) {
     return;
   }
@@ -374,7 +439,7 @@ function remember(state: ScanState, text: string): void {
     shortenEscape(state);
   }
   if (state.look.length > 2 * LOOK_WINDOW) {
-    state.look = state.look.slice(-LOOK_WINDOW);
+    state.look = trimLook(state.look);
   }
 }
 
@@ -404,8 +469,8 @@ function codePointBefore(before: string, end: number): string {
  * escape is always part of an identifier (`\u{61}return` is the name
  * `areturn`), so its closing `}` belongs to the word. A bare `}` does not:
  * `}return /x/` is a block end followed by a keyword. The window holds each
- * escape as `ESCAPE_STAND_IN`, so an escape is read whole except inside a name
- * or number that the trim cuts (see `blankOutComments`). */
+ * escape as `ESCAPE_STAND_IN`, so an escape is read whole except inside a word
+ * that the trim cuts (see `blankOutComments`). */
 function bracedEscapeStart(before: string, end: number): number {
   if (before.charAt(end - 1) !== '}') {
     return -1;
@@ -788,6 +853,7 @@ function scanCode(
     lookTotal: 0,
     escapeStage: 'none',
     escapeStart: 0,
+    digitRun: 0,
   };
   if (from === 0 && !inTemplateExpression && text.startsWith('#!')) {
     // A hashbang first line is a comment to the parser (ES2023).
@@ -861,12 +927,15 @@ function scanCode(
  * without a semicolon (for example after `let a`, `f()` or `import 'x'`),
  * which reads as a division or a postfix. The last two need the line break
  * that the look-behind window folds into one space, and the repository
- * writes semicolons. The window is bounded, so a name or number of about 500
- * characters or more is read from its tail only (`a` and 1100 digits, then
- * `.in`, reads as a number that ends in a dot). A braced Unicode escape that
- * the scan reads as code is shortened to five characters of the window, so
- * only the name around it, not its digits, counts toward that length. A
- * misjudged `/` can leave a later comment on that line unmasked, or hide code
+ * writes semicolons. The window is bounded, so a word of about 500 characters
+ * or more is read from its tail only. A run of more than 16 digits and
+ * underscores is kept as 16, the newest last, and a tail that would start at a
+ * digit inside a word starts with `a` instead, so a dot after a long name of
+ * digits, or of letters and digits, reads as a member access (`a` and 1100
+ * digits, then `.in`) and a dot after a long decimal number still ends it. A
+ * braced Unicode escape that the scan reads as
+ * code is shortened to five characters of the window, so only the name around
+ * it, not its digits, counts toward that length. A misjudged `/` can leave a later comment on that line unmasked, or hide code
  * behind a `/*` in the regex; a backtick in it opens a template that runs to
  * the next backtick. No source in this repository has such a `/`.
  */
