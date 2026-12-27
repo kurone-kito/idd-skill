@@ -42,15 +42,15 @@ distinct from the phase rules in `.github/instructions/`:
 - [IDD Skill — Competitive Landscape and Positioning](positioning.md)
 - [Claude Code Skill Strategy for the IDD Execution Loop](claude-skill-strategy.md)
 - [Investigation: Skills-Based On-Demand Delivery of IDD Phase
-  Instructions](skills-delivery-investigation.md)
+Instructions](skills-delivery-investigation.md)
 - [Investigation: Microsoft APM as an Additional IDD Distribution
-  Channel](apm-distribution-strategy.md)
+Channel](apm-distribution-strategy.md)
 
 ## Reference Map
 
 <!-- audit:generated id=docs-index-okf-table -->
 
-<!-- dprint-ignore-start -->
+<!-- biome-ignore format: generated -->
 | Type | Page | Description |
 | ---- | ---- | ----------- |
 | guide | [Customizing IDD](customization.md) | Lists which IDD surfaces adopters can safely customize and points to the authoritative file for each policy. |
@@ -103,7 +103,6 @@ distinct from the phase rules in `.github/instructions/`:
 | investigation | [Investigation: Skills-Based On-Demand Delivery of IDD Phase Instructions](skills-delivery-investigation.md) | Records the findings and recommendation on whether to deliver IDD phase instructions as on-demand skill bundles. |
 | tutorial | [Bonus: Deploy with Defang](workshop/bonus-defang-deployment.md) | Walks through the optional bonus path of deploying the workshop app from local Docker Compose to a Defang deployment. |
 | tutorial | [Build a VRChat Event Calendar with IDD](workshop/README.md) | Walks through an end-to-end IDD workshop session that builds a VRChat event calendar example from an empty repository. |
-<!-- dprint-ignore-end -->
 
 <!-- /audit:generated -->
 

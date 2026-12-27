@@ -83,17 +83,6 @@
     },
     {
       "includes": [
-        "idd-template/docs/index.md",
-        "docs/index.md"
-      ],
-      "markdown": {
-        "formatter": {
-          "enabled": false
-        }
-      }
-    },
-    {
-      "includes": [
         "docs/apm-distribution-strategy.md",
         "docs/harness-orchestrated-execution-investigation.md",
         "docs/okf-frontmatter.md",

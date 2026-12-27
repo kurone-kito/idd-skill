@@ -21,7 +21,7 @@ adding a page of your own.
 
 <!-- audit:generated id=idd-template-docs-index-okf-table -->
 
-<!-- dprint-ignore-start -->
+<!-- biome-ignore format: generated -->
 | Type | Page | Description |
 | ---- | ---- | ----------- |
 | guide | [Customizing IDD](customization.md) | Lists which IDD surfaces adopters can safely customize and points to the authoritative file for each policy. |
@@ -48,6 +48,5 @@ adding a page of your own.
 | workflow | [IDD workflow guide](idd-workflow.md) | Routes each agent to its entry file and the phase file matching its current state. |
 | design | [IDD — Design Rationale and Maintainer Notes](idd-design-rationale.md) | Collects maintainer-facing rationale for why IDD phase rules exist as they do, organized by phase file. |
 | design | [IDD Helper Script Evaluation](idd-helper-scripts.md) | Records the current adoption decision and trade-offs for IDD's optional helper scripts so future reviews do not re-evaluate them from scratch. |
-<!-- dprint-ignore-end -->
 
 <!-- /audit:generated -->

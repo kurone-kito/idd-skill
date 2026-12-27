@@ -1815,12 +1815,12 @@ export function renderOkfIndexMarkdownTable(rows, linkBase = 'docs') {
     .replace(/\/+$/, '');
   const prefix = `${base}/`;
   const header = '| Type | Page | Description |\n| ---- | ---- | ----------- |';
-  // Wrap in dprint-ignore so the formatter cannot re-pad table cells and
-  // make the audit-docs exact-string check fail on every apply (#1683).
-  const openIgnore = '<!-- dprint-ignore-start -->';
-  const closeIgnore = '<!-- dprint-ignore-end -->';
+  // Mark the table with a biome-ignore comment so the formatter cannot re-pad
+  // its cells and make the audit-docs exact-string check fail on every apply
+  // (#1683).
+  const openIgnore = '<!-- biome-ignore format: generated -->';
   if (rows.length === 0) {
-    return `\n\n${openIgnore}\n${header}\n${closeIgnore}\n\n`;
+    return `\n\n${openIgnore}\n${header}\n\n`;
   }
   const body = rows
     .map((row) => {
@@ -1836,7 +1836,7 @@ export function renderOkfIndexMarkdownTable(rows, linkBase = 'docs') {
       return `| ${type} | [${title}](${href}) | ${description} |`;
     })
     .join('\n');
-  return `\n\n${openIgnore}\n${header}\n${body}\n${closeIgnore}\n\n`;
+  return `\n\n${openIgnore}\n${header}\n${body}\n\n`;
 }
 /** Escape a Markdown table cell so `|` and `\` cannot break the row. */
 export function escapeMarkdownTableCell(value) {
