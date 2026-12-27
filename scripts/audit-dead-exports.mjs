@@ -154,17 +154,67 @@ function tokenAt(pattern, text, index) {
 }
 /** How much of the code scanned so far `ScanState.look` keeps at most. */
 const LOOK_WINDOW = 512;
+/** What `ScanState.look` keeps in place of any braced Unicode escape (`\u{61}`,
+ * `\u{000061}`). Outside a literal such an escape is part of the identifier
+ * that holds it, whatever code point it names, and an identifier with an
+ * escape is never a keyword, so the digits decide nothing. An escape of any
+ * length takes five characters. The trim of the window can still start inside
+ * the stand-in, which matters only to a name or number that spans that cut:
+ * the long-name limit that `blankOutComments` names. */
+const ESCAPE_STAND_IN = '\\u{0}';
+/** Moves the reader of braced Unicode escapes past the code piece `piece`,
+ * and tells whether `piece` is the `}` that closes one. Only a single
+ * character of code continues an escape: a comment, a string, a template or a
+ * regex arrives as one longer piece and ends it. It runs before `piece` is
+ * added to the window, so `lookTotal` is the offset `piece` will have. */
+function advanceEscape(state, piece) {
+  const stage = state.escapeStage;
+  state.escapeStage = 'none';
+  if (piece === '\\') {
+    state.escapeStage = 'backslash';
+    state.escapeStart = state.lookTotal;
+  } else if (stage === 'backslash' && piece === 'u') {
+    state.escapeStage = 'u';
+  } else if (stage === 'u' && piece === '{') {
+    state.escapeStage = 'open';
+  } else if (
+    (stage === 'open' || stage === 'digits') &&
+    piece.length === 1 &&
+    HEX_DIGIT_PATTERN.test(piece)
+  ) {
+    state.escapeStage = 'digits';
+  } else if (stage === 'digits' && piece === '}') {
+    return true;
+  }
+  return false;
+}
+/** Replaces the braced Unicode escape that has just ended the window with
+ * `ESCAPE_STAND_IN`. An escape longer than the window loses its start to the
+ * trim otherwise, and its closing `}` then reads as the end of a block, so a
+ * `/` after `\u{000...061}return` opens a regex. `lookTotal` drops by the
+ * characters removed: every offset recorded earlier (`controlCloses`,
+ * `regexCloses`) lies before the escape and stays right, and later ones follow
+ * the stand-in. */
+function shortenEscape(state) {
+  const length = state.lookTotal - state.escapeStart;
+  const inWindow = Math.min(length, state.look.length);
+  state.look =
+    state.look.slice(0, state.look.length - inWindow) + ESCAPE_STAND_IN;
+  state.lookTotal -= length - ESCAPE_STAND_IN.length;
+}
 /** Adds the code piece `text` to the window of `state`. */
 function remember(state, text) {
-  let piece = text;
-  if (piece.trim() === '') {
-    if (state.look === '' || state.look.endsWith(' ')) {
-      return;
-    }
-    piece = ' ';
+  const blank = text.trim() === '';
+  const piece = blank ? ' ' : text;
+  const closesEscape = advanceEscape(state, piece);
+  if (blank && (state.look === '' || state.look.endsWith(' '))) {
+    return;
   }
   state.look += piece;
   state.lookTotal += piece.length;
+  if (closesEscape) {
+    shortenEscape(state);
+  }
   if (state.look.length > 2 * LOOK_WINDOW) {
     state.look = state.look.slice(-LOOK_WINDOW);
   }
@@ -192,7 +242,9 @@ function codePointBefore(before, end) {
  * `end` is not one. Outside a string, template or regex literal such an
  * escape is always part of an identifier (`\u{61}return` is the name
  * `areturn`), so its closing `}` belongs to the word. A bare `}` does not:
- * `}return /x/` is a block end followed by a keyword. */
+ * `}return /x/` is a block end followed by a keyword. The window holds each
+ * escape as `ESCAPE_STAND_IN`, so an escape is read whole except inside a name
+ * or number that the trim cuts (see `blankOutComments`). */
 function bracedEscapeStart(before, end) {
   if (before.charAt(end - 1) !== '}') {
     return -1;
@@ -521,6 +573,8 @@ function scanCode(text, from, inTemplateExpression) {
     open: [],
     look: '',
     lookTotal: 0,
+    escapeStage: 'none',
+    escapeStart: 0,
   };
   if (from === 0 && !inTemplateExpression && text.startsWith('#!')) {
     // A hashbang first line is a comment to the parser (ES2023).
@@ -593,10 +647,14 @@ function scanCode(text, from, inTemplateExpression) {
  * without a semicolon (for example after `let a`, `f()` or `import 'x'`),
  * which reads as a division or a postfix. The last two need the line break
  * that the look-behind window folds into one space, and the repository
- * writes semicolons. A misjudged `/` can leave a later comment on that line
- * unmasked, or hide code behind a `/*` in the regex; a backtick in it opens a
- * template that runs to the next backtick. No source in this repository has
- * such a `/`.
+ * writes semicolons. The window is bounded, so a name or number of about 500
+ * characters or more is read from its tail only (`a` and 1100 digits, then
+ * `.in`, reads as a number that ends in a dot). A braced Unicode escape that
+ * the scan reads as code is shortened to five characters of the window, so
+ * only the name around it, not its digits, counts toward that length. A
+ * misjudged `/` can leave a later comment on that line unmasked, or hide code
+ * behind a `/*` in the regex; a backtick in it opens a template that runs to
+ * the next backtick. No source in this repository has such a `/`.
  */
 export function blankOutComments(text) {
   return scanCode(text, 0, false).result;
