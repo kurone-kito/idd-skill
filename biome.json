@@ -68,21 +68,6 @@
     },
     {
       "includes": [
-        "idd-template/docs/idd-design-rationale.md",
-        "docs/idd-design-rationale.md",
-        "idd-template/docs/idd-helper-scripts.md",
-        "docs/idd-helper-scripts.md",
-        "idd-template/docs/idd-resume-detail.md",
-        "docs/idd-resume-detail.md"
-      ],
-      "markdown": {
-        "formatter": {
-          "enabled": false
-        }
-      }
-    },
-    {
-      "includes": [
         "idd-template/docs/idd-review-policy-profiles.md",
         "docs/idd-review-policy-profiles.md",
         "idd-template/docs/idd-workflow.md",
