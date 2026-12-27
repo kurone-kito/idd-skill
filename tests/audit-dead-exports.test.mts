@@ -1090,6 +1090,87 @@ test('a hashbang first line is blanked like a comment (#5749)', () => {
   );
 });
 
+test('a braced unicode escape longer than the look window stays whole (#5749)', () => {
+  // A braced escape with `zeros` padding zeros before its last digits. The
+  // source holds a literal backslash (`\\` in a plain string): a single `\u{61}`
+  // written as `'\u{61}'` would already be the letter `a`.
+  const bracedEscape = (zeros: number, digits: string): string =>
+    `\\u{${'0'.repeat(zeros)}${digits}}`;
+  assertCommentsStayComments([
+    // Each shape divides a name by 2 (`\u{61}return` is one name), but the
+    // escape is longer than the window, so its start is trimmed away.
+    [
+      'long-escape-before-keyword',
+      [`const q = ${bracedEscape(1100, '61')}return / 2; // onlyInComments()`],
+    ],
+    [
+      'long-escape-inside-name',
+      [`const q = a${bracedEscape(1100, '62')}return / 2; // onlyInComments()`],
+    ],
+    [
+      'long-escape-ends-name-before-bang',
+      [`const q = a${bracedEscape(1100, '62')}! / 2; // onlyInComments()`],
+    ],
+    // The digits may be letters too (`6a` is `j`, `E9` is an accented letter).
+    [
+      'long-escape-with-lowercase-hex-letter',
+      [`const q = ${bracedEscape(1100, '6a')}return / 2; // onlyInComments()`],
+    ],
+    [
+      'long-escape-with-uppercase-hex-letter',
+      [`const q = a${bracedEscape(1100, 'E9')}! / 2; // onlyInComments()`],
+    ],
+    // A window ten times larger would still not hold this one.
+    [
+      'very-long-escape-before-keyword',
+      [
+        `const q = ${bracedEscape(100000, '61')}return / 2; // onlyInComments()`,
+      ],
+    ],
+    // The escape ends a name that a digit and a dot follow, which is a member
+    // access and not the number `5.`.
+    [
+      'long-escape-then-digit-and-dot',
+      [
+        `const q = a${bracedEscape(1100, '62')}5.return / 2; // onlyInComments()`,
+      ],
+    ],
+    // After a shortened escape a regex is still a regex, and the `/` after
+    // that regex still divides.
+    [
+      'long-escape-then-regex-then-division',
+      [`const q = ${bracedEscape(1100, '61')} + /'/ / 2; // onlyInComments()`],
+    ],
+    [
+      'long-escape-then-regex-with-quote',
+      [
+        `const q = ${bracedEscape(1100, '61')} + /'/.test(s); // onlyInComments()`,
+      ],
+    ],
+    // These stay unused today and must stay so.
+    [
+      'short-escape-before-keyword',
+      [`const q = ${bracedEscape(100, '61')}return / 2; // onlyInComments()`],
+    ],
+    [
+      'return-after-block',
+      ["if (s) { s.trim(); }return /'/.test(s); // onlyInComments()"],
+    ],
+    [
+      'else-after-block',
+      ["if (s) { s.trim(); }else /'/.test(s); // onlyInComments()"],
+    ],
+    // A bare `}` after a long run of hex-looking letters is not an escape, so a
+    // fix that read every hex run that reaches the window start as one fails.
+    [
+      'long-hex-name-before-block-end',
+      [
+        `if (s) { ${'beef'.repeat(300)}}return /'/.test(s); // onlyInComments()`,
+      ],
+    ],
+  ]);
+});
+
 test('a namespace import (import * as x) credits every export the target module declares', () => {
   const root = makeFixtureRoot();
   try {
