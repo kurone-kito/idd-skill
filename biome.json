@@ -68,21 +68,6 @@
     },
     {
       "includes": [
-        "idd-template/docs/customization.md",
-        "docs/customization.md",
-        "idd-template/docs/idd-comment-minimization.md",
-        "docs/idd-comment-minimization.md",
-        "idd-template/docs/idd-concept-ownership.md",
-        "docs/idd-concept-ownership.md"
-      ],
-      "markdown": {
-        "formatter": {
-          "enabled": false
-        }
-      }
-    },
-    {
-      "includes": [
         "idd-template/docs/idd-design-rationale.md",
         "docs/idd-design-rationale.md",
         "idd-template/docs/idd-helper-scripts.md",
