@@ -40,7 +40,7 @@ The first publication path should stay Markdown-first:
 2. Use [docs/index.md](index.md) as the Pages entry point.
 3. Keep the current plain Markdown pages and avoid a generated site until
    the manual needs capabilities that plain Pages cannot provide.
-4. Continue validating docs with dprint, markdownlint, cspell, and the
+4. Continue validating docs with Biome, markdownlint, cspell, and the
    documentation audit before publication.
 
 This path avoids enabling a custom domain, theme, generated navigation,
