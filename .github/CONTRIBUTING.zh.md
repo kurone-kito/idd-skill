@@ -37,11 +37,11 @@ Node.js 25 及以上版本不再内置 corepack。如果 `corepack enable`
 失败,请先运行 `npm install -g corepack` 进行安装。
 
 pre-commit 钩子运行快速且提交安全的子集
-(`pnpm run lint:precommit`: Biome、dprint 和 markdownlint);完整的
+(`pnpm run lint:precommit`: Biome 和 markdownlint);完整的
 `pnpm run check` 套件在 CI 中运行(`pnpm run lint:minimum` 为兼容别名)。
 
 `pnpm run check` 依次运行 lint、typecheck、构建产物、测试和审计阶段。
-如只需单个阶段,可单独运行:`pnpm run lint`(Biome、dprint、cspell、
+如只需单个阶段,可单独运行:`pnpm run lint`(Biome、cspell、
 markdownlint 和源码检查)、`pnpm run typecheck`、`pnpm run test`、
 `pnpm run audit`,或 `pnpm run build:check`(不改写生成产物的校验)。
 `pnpm run lint:fix` 显式应用格式化和 lint 修复。`pnpm run doctor:github`

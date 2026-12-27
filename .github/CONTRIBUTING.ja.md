@@ -46,12 +46,12 @@ Node.js 25 以降は corepack を同梱しません。`corepack enable` が
 失敗する場合は、先に `npm install -g corepack` でインストールしてください。
 
 pre-commit hook は高速・コミット安全なサブセット
-(`pnpm run lint:precommit`: Biome・dprint・markdownlint)を実行し、
+(`pnpm run lint:precommit`: Biome・markdownlint)を実行し、
 完全な `pnpm run check` スイートは CI で実行されます(`pnpm run lint:minimum`
 は互換エイリアスです)。
 
 `pnpm run check` は lint・typecheck・ビルド成果物・テスト・監査の各段階を
-実行します。必要な段階だけを実行する場合は `pnpm run lint`(Biome・dprint・
+実行します。必要な段階だけを実行する場合は `pnpm run lint`(Biome・
 cspell・markdownlint・ソースの検査)、`pnpm run typecheck`、`pnpm run test`、
 `pnpm run audit`、`pnpm run build:check`(生成物を書き換えずに検証)を
 使ってください。`pnpm run lint:fix` は整形と lint の修正を明示的に適用します。
