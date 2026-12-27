@@ -157,8 +157,10 @@ const LOOK_WINDOW = 512;
 /** What `ScanState.look` keeps in place of any braced Unicode escape (`\u{61}`,
  * `\u{000061}`). Outside a literal such an escape is part of the identifier
  * that holds it, whatever code point it names, and an identifier with an
- * escape is never a keyword, so the digits decide nothing. Five characters
- * keep an escape of any length whole across the trim of the window. */
+ * escape is never a keyword, so the digits decide nothing. An escape of any
+ * length takes five characters. The trim of the window can still start inside
+ * the stand-in, which matters only to a name or number that spans that cut:
+ * the long-name limit that `blankOutComments` names. */
 const ESCAPE_STAND_IN = '\\u{0}';
 /** Moves the reader of braced Unicode escapes past the code piece `piece`,
  * and tells whether `piece` is the `}` that closes one. Only a single
@@ -241,7 +243,8 @@ function codePointBefore(before, end) {
  * escape is always part of an identifier (`\u{61}return` is the name
  * `areturn`), so its closing `}` belongs to the word. A bare `}` does not:
  * `}return /x/` is a block end followed by a keyword. The window holds each
- * escape as `ESCAPE_STAND_IN`, so it always reads one whole. */
+ * escape as `ESCAPE_STAND_IN`, so an escape is read whole except inside a name
+ * or number that the trim cuts (see `blankOutComments`). */
 function bracedEscapeStart(before, end) {
   if (before.charAt(end - 1) !== '}') {
     return -1;
@@ -644,13 +647,14 @@ function scanCode(text, from, inTemplateExpression) {
  * without a semicolon (for example after `let a`, `f()` or `import 'x'`),
  * which reads as a division or a postfix. The last two need the line break
  * that the look-behind window folds into one space, and the repository
- * writes semicolons. The window is bounded, so a name or number longer than
- * it is read from its tail only (`a` and 1100 digits, then `.in`, reads as a
- * number that ends in a dot); a braced Unicode escape that the scan reads as
- * code is the exception and is kept whole. A misjudged `/` can leave a later
- * comment on that line unmasked, or hide code behind a `/*` in the regex; a
- * backtick in it opens a template that runs to the next backtick. No source in
- * this repository has such a `/`.
+ * writes semicolons. The window is bounded, so a name or number of about 500
+ * characters or more is read from its tail only (`a` and 1100 digits, then
+ * `.in`, reads as a number that ends in a dot). A braced Unicode escape that
+ * the scan reads as code is shortened to five characters of the window, so
+ * only the name around it, not its digits, counts toward that length. A
+ * misjudged `/` can leave a later comment on that line unmasked, or hide code
+ * behind a `/*` in the regex; a backtick in it opens a template that runs to
+ * the next backtick. No source in this repository has such a `/`.
  */
 export function blankOutComments(text) {
   return scanCode(text, 0, false).result;
