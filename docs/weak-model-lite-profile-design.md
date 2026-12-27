@@ -167,7 +167,7 @@ neither open-ended selection nor F3-onward merge execution, yet still
 depend on model judgment a weak model is not confined to exercise: E4-E8
 review-triage classification and the F2 merge-readiness gate decision.
 
-<!-- dprint-ignore-start -->
+<!-- biome-ignore format: compact -->
 | Phase file | Scope | Rationale |
 | --- | --- | --- |
 | `idd-overview-core.instructions.md` | N/A (always-loaded) | Already read first regardless of tier, though the mechanism differs by agent: an unconditional runtime injection under Copilot's `applyTo: "**"`, versus the mandatory first-open every other agent surface's entry-point contract requires (see [Entry points and auto-load expectations](idd-workflow.md#entry-points-and-auto-load-expectations)) — no lite variant needed either way. Content principle 1 has each lite file inline its load-bearing rules instead of citing it. |
@@ -187,7 +187,6 @@ review-triage classification and the F2 merge-readiness gate decision.
 | `idd-merge.instructions.md` (F3-F5) | **No lite file** | The lite profile has no F3 file, and the lite handoff file does not run `gh pr merge`; a resolved `fully_autonomous_merge` continues at the standard handoff, which runs F3 after the existing gates. The older exclusion kept autonomous merge execution out of the lite instruction files. |
 | `idd-advisory-wait.instructions.md` | Split by caller | In scope via its E14 caller. The lite sibling still omits F2's prose fallback and the F3 call site. The lite profile has no F3 file, and the lite handoff file does not run `gh pr merge`; a resolved `fully_autonomous_merge` continues at the standard handoff, which runs F3 after the existing gates. |
 | `idd-roadmap-audit.instructions.md` (A1.5) | Excluded | Roadmap-level completion judgment, not single-issue execution. |
-<!-- dprint-ignore-end -->
 
 ## Delivery options
 

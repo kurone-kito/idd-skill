@@ -107,7 +107,7 @@ this snapshot to stay current).
 
 Two candidate granularities:
 
-<!-- dprint-ignore-start -->
+<!-- biome-ignore format: compact -->
 | Phase file | Bytes | Existing bundle | Candidate skill boundary |
 | --- | --- | --- | --- |
 | `idd-discover.instructions.md` | 32,388 | bundle-discovery | Option A: own skill. Option B: `idd-discover` bundle skill |
@@ -126,7 +126,6 @@ Two candidate granularities:
 | `idd-roadmap-audit.instructions.md` | 10,326 | _none_ | Option A: own skill. Option B: no existing bundle groups it |
 | `idd-ci.instructions.md` | 15,348 | review + merge (shared) | Cross-cuts both bundles either way — a boundary decision, not a bundle inheritance |
 | `idd-advisory-wait.instructions.md` | 14,172 | review + merge (shared) | Cross-cuts both bundles either way — a boundary decision, not a bundle inheritance |
-<!-- dprint-ignore-end -->
 
 - **Option A (one skill per phase file, ~16 skills)** maps 1:1 to today's
   file list, so no new content boundaries need to be invented, but it
