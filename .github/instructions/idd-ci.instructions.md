@@ -338,7 +338,7 @@ alert, even one failing this PR's own check. Pass `pr=<n>`.
 
 ## Interpretation
 
-<!-- dprint-ignore-start -->
+<!-- biome-ignore format: compact -->
 | State (required checks only, normalized) | Action |
 | --- | --- |
 | All required checks are generated and pass-equivalent | → **on-success** (caller-defined) |
@@ -346,7 +346,6 @@ alert, even one failing this PR's own check. Pass `pr=<n>`.
 | Any required check is non-pass `cancelled` or `timed_out` | Code-caused: fix, **fix-validate**, commit atomically, return to caller's pre-push step. Infra-caused: apply `ciWait.rerunPolicy`; rerun/re-push only within budget, otherwise hold and stop. |
 | Any required check is running (`pending`/`requested`/`waiting`/`expected`/...) | Continue waiting. After `ciWait.runningTimeout` (from server `startedAt`; default 30 min) with no completion, apply `ciWait.rerunPolicy` — rerun once and resume, or hold and stop if the route recurs or policy is `hold`. |
 | Required checks are not generated after `ciWait.generationTimeout` | Treat as running (default 10 min). If `idd-advisory-convergence` is the missing check and its workflow run concluded `startup_failure` on the PR head, apply Exception 4 of the non-pass row. If the workflow run doesn't exist at all when that window elapses, hold and escalate to a maintainer, then stop. |
-<!-- dprint-ignore-end -->
 
 ## Hold-and-report failure shapes
 

@@ -28,9 +28,9 @@ Make no claim-stage event/marker, branch/worktree, or issue-state change.
    `user-global`, or any profile that ships the helpers): run the commands
    first. If a helper is **missing, fails, returns invalid JSON, or
    disagrees with live GitHub state** → **stop and ask**. Do **not**
-   fall through to the written tables in that situation.
+   fall through to the written rules in that situation.
 2. **When the repository is `instructions-only`** (no helper runtime
-   shipped): skip the helper commands and use only the written tables;
+   shipped): skip the helper commands and use only the written rules;
    an issue-only handoff on an open PR stops. `--record-tokens` /
    `--read-tokens` use `docs/idd-helper-scripts.md`'s helper-free fallback.
 
@@ -109,13 +109,14 @@ node scripts/resume-claim-routing.mjs --issue <N> --claim-id <claim-id> --agent-
 Omit `--agent-id` only for a pre-rule claim; pass `--nonce` only if this session
 recorded one; `--worktree <path>` once the worktree exists.
 
-<!-- dprint-ignore-start -->
-| Top-level `state` / `action` | Meaning |
-| --- | --- |
-| `already_owned` / `keep` | Confirmed — see the two cases below |
-| `owner_evidence_required` / `stop` | Retry `--worktree <path>` once; else STOP unless `docs/idd-resume-detail.md` §FH checks pass (attached verified-chain included); other owner/lock mismatches STOP |
-| anything else | Not yours — forced-handoff: Stop-and-ask; else fall through below |
-<!-- dprint-ignore-end -->
+Read the top-level `state` / `action` of the helper's output:
+
+- `already_owned` / `keep`: Confirmed — see the two cases below
+- `owner_evidence_required` / `stop`: Retry `--worktree <path>` once; else STOP
+  unless `docs/idd-resume-detail.md` §FH checks pass (attached verified-chain
+  included); other owner/lock mismatches STOP
+- anything else: Not yours — forced-handoff: Stop-and-ask; else fall through
+  below
 
 `already_owned`/`keep` splits in two: with `--nonce` (resume/heartbeat),
 skip to Claim verification (or Heartbeat). Without it (first-time
@@ -130,14 +131,16 @@ verified released-owner retry), run write-gate before claim write:
 node scripts/resume-claim-routing.mjs --issue <N> --fresh-claim-gate
 ```
 
-<!-- dprint-ignore-start -->
-| Helper `fresh_claim_gate.verdict` | Action |
-| --- | --- |
-| `claimable` | Proceed to Claim execution (fresh) |
-| `stale-reclaimable` | Proceed to Claim execution (takeover) |
-| `already-claimed` | **STOP** unless `winning_claim_id` matches your verified released id |
-| `local-branch-present` | `reason` `local-branch-inheritable`: claim first, then `git worktree add <path> <branch>`, no `-b` (`docs/idd-resume-detail.md#local-only-branch-ref`); else **STOP**, keep the ref, no claim marker |
-<!-- dprint-ignore-end -->
+Act on the helper's `fresh_claim_gate.verdict`:
+
+- `claimable`: Proceed to Claim execution (fresh)
+- `stale-reclaimable`: Proceed to Claim execution (takeover)
+- `already-claimed`: **STOP** unless `winning_claim_id` matches your verified
+  released id
+- `local-branch-present`: `reason` `local-branch-inheritable`: claim first, then
+  `git worktree add <path> <branch>`, no `-b`
+  (`docs/idd-resume-detail.md#local-only-branch-ref`); else **STOP**, keep the
+  ref, no claim marker
 
 Written fallback (`instructions-only` profile only): read issue comments
 chronologically. **Trusted marker actor** = this session (after it posts and
@@ -218,15 +221,13 @@ unrelated, or non-prunable with no `rebase-*` dir and no
 `BISECT_START`. Otherwise (prunable, invalid, target, malformed,
 unreadable) → STOP as occupied/unreadable (#3154 review).
 
-<!-- dprint-ignore-start -->
-| Match found? | Action |
-| --- | --- |
-| No local/remote match | Proceed |
-| Stale/released + live/unknown | **STOP** — owner/FH + id |
-| Inheritable match, no live local worktree | Proceed — expected |
-| Non-corresponding match + active claim | **STOP** — concurrent |
-| Non-corresponding match + no active claim | **STOP** — hold/orphan review |
-<!-- dprint-ignore-end -->
+Act on the match found:
+
+- No local/remote match: Proceed
+- Stale/released + live/unknown: **STOP** — owner/FH + id
+- Inheritable match, no live local worktree: Proceed — expected
+- Non-corresponding match + active claim: **STOP** — concurrent
+- Non-corresponding match + no active claim: **STOP** — hold/orphan review
 
 Before activation, re-fetch the authoring label and paginated owner
 log. A current/incomplete hold blocks; only exact
