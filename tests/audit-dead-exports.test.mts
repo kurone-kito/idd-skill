@@ -1506,6 +1506,23 @@ test('a line break inside a literal counts as a line but splits no statement (#5
         `a ${name} after a ${shape} quote still starts a line`,
       );
     }
+    // The comment of an export-list item is looked up on its statement line.
+    for (const [shape, text] of [
+      [
+        'item-before-string',
+        `const h = 1;\nexport { h as H }; const s = '${terminator}'; // audit:ignore-dead-export: why\n`,
+      ],
+      [
+        'string-export-name',
+        `const h = 1;\nexport { h as H, h as 'x${terminator}y' }; // audit:ignore-dead-export: why\n`,
+      ],
+    ] as const) {
+      assert.deepEqual(
+        entriesOfFile(`literal-item-${shape}-${name}`, text, ['H']),
+        [{ ...unused('H', 1), suppressed: true }],
+        `a ${name} in a string leaves the comment on its export-list item`,
+      );
+    }
     // A later declarator of the same statement is still read.
     assert.deepEqual(
       entriesOfFile(
@@ -1543,6 +1560,15 @@ test('a line break inside a literal counts as a line but splits no statement (#5
       `a ${name} in a string moves the lines behind it by one`,
     );
   }
+  assert.deepEqual(
+    entriesOfFile(
+      'literal-item-template-carriage-return',
+      'const h = 1;\nexport { h as H }; const s = `a\rb`; // audit:ignore-dead-export: why\n',
+      ['H'],
+    ),
+    [{ ...unused('H', 1), suppressed: true }],
+    'a carriage return in a template leaves the comment on its export-list item',
+  );
   // An unescaped carriage return ends a string, so one only sits in a string
   // after a backslash (a line continuation), and in a template literal.
   assert.deepEqual(

@@ -105,7 +105,7 @@ export interface DeadExportAuditResult {
 // on the declaration's own line OR, since a multi-line signature makes
 // that cramped, as a standalone comment on the line immediately above the
 // declaration. For an `export { a, b };` list item, it is checked only on
-// that item's own physical line (see `parseBracedItems`).
+// that item's own statement line (see `parseBracedItems`).
 const IGNORE_EXPORT_PATTERN =
   /\/\/\s*audit:ignore-dead-export(?::\s*(.*))?\s*$/;
 
@@ -821,16 +821,6 @@ function endOfLine(text: string, from: number): number {
   return index;
 }
 
-/** Index where the line that holds `offset` starts: just past the line
- * terminator that precedes it, or 0. */
-function startOfLine(text: string, offset: number): number {
-  let index = offset;
-  while (index > 0 && !isLineTerminatorCode(text.charCodeAt(index - 1))) {
-    index -= 1;
-  }
-  return index;
-}
-
 /** Index just past the line break that starts at `index` in `text`, or -1 when
  * none starts there. A `\r\n` pair is one break. */
 function lineBreakEnd(text: string, index: number): number {
@@ -1117,10 +1107,12 @@ interface BracedItem {
 }
 
 /** Splits the raw content between `{`/`}` (exclusive) on top-level commas
- * and parses each item's optional `type` prefix and `as alias`. */
+ * and parses each item's optional `type` prefix and `as alias`. An item's
+ * suppression comment is looked up on its statement line, from `lineStarts`. */
 function parseBracedItems(
   originalText: string,
   strippedText: string,
+  lineStarts: readonly number[],
   contentStart: number,
   contentEnd: number,
 ): BracedItem[] {
@@ -1176,9 +1168,12 @@ function parseBracedItems(
       }
     }
     const line = lineNumberAt(strippedText, itemStart);
+    const lineIndex = lineIndexAt(lineStarts, itemStart);
     const lineText = originalText.slice(
-      startOfLine(originalText, itemStart),
-      endOfLine(originalText, itemStart),
+      lineStarts[lineIndex],
+      lineIndex + 1 < lineStarts.length
+        ? lineStarts[lineIndex + 1] - 1
+        : originalText.length,
     );
     const ignoreMatch = IGNORE_EXPORT_PATTERN.exec(lineText);
     items.push({
@@ -1638,6 +1633,7 @@ function parseFile(absPath: string, originalText: string): ParsedFile {
       const items = parseBracedItems(
         originalText,
         strippedText,
+        lineStarts,
         braceOffset + 1,
         closeIndex,
       );
@@ -1739,6 +1735,7 @@ function parseFile(absPath: string, originalText: string): ParsedFile {
       const items = parseBracedItems(
         originalText,
         strippedText,
+        lineStarts,
         braceOffset + 1,
         closeIndex,
       );
