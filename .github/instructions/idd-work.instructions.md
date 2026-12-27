@@ -167,14 +167,13 @@ Avoid the global `-y`/`--yes` flag; it skips all approvals.
 
 If WorkTrunk is unavailable, choose the correct case:
 
-<!-- dprint-ignore-start -->
+<!-- biome-ignore format: compact -->
 | Case | Command |
 | --- | --- |
 | Fresh claim | `git worktree add --no-track <path> -b <branch-name> origin/{development-branch}` |
 | Takeover — local branch exists | `git worktree add <path> <branch-name>` |
 | Takeover — remote branch only | `git fetch origin && git worktree add <path> -b <branch-name> origin/<branch-name>` |
 | Takeover — neither local nor remote (rare) | treat as fresh claim; preserve the inherited branch name |
-<!-- dprint-ignore-end -->
 
 On a fresh claim, do not use WorkTrunk create: its pre-start hook installs
 before the claim POST and before any lock. Create the worktree with the
