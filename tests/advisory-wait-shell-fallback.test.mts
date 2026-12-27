@@ -1650,7 +1650,7 @@ test('AW1 stops when the GraphQL reviewRequests list is truncated, even without 
 });
 
 // Pins for the GraphQL-only text in the template and its live copy (#5536).
-// Each text is compared with its whitespace collapsed, as the dprint line
+// Each text is compared with its whitespace collapsed, as the line
 // wrapping of a paragraph or list item is not part of the contract.
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const readCollapsed = (path: string): string =>

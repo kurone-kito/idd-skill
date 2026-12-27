@@ -114,7 +114,7 @@ outage (e.g. via status page or an org admin surface) before retrying.
 
 ### Caller mapping
 
-<!-- dprint-ignore-start -->
+<!-- biome-ignore format: compact -->
 | Outcome | D4 | E14 | F2 | F3 |
 | --- | --- | --- | --- | --- |
 | `SATISFIED` | `lastCopilotCommit` matches HEAD: rerun `idd-advisory-convergence`; resume D4. Elapsed-window `SATISFIED`: consult AW3-S first (see D4); `attempt` runs its cycle; then exit CI-wait; proceed to E1 | proceed to E15 | continue to CI check | proceed with merge |
@@ -124,7 +124,6 @@ outage (e.g. via status page or an org admin surface) before retrying.
 | `CAP_EXHAUSTED` | exit CI-wait; proceed to E1 | use `CAP_EXHAUSTED_ROUTE` | post cap-exhausted hold and stop | post cap-exhausted hold and stop |
 | `WAIT` | wait for Copilot's review; rerun `idd-advisory-convergence`; resume D4 | continue polling | poll then restart F2 from top | do not merge; return to F2 |
 | `HOLD` | post hold and stop | post hold and stop | post hold and stop | post hold and stop |
-<!-- dprint-ignore-end -->
 
 A caller that reads `outcome` may wait inside the helper with
 `--wait <duration>` (at most `PT8M`): set the execution-timeout override near
@@ -220,7 +219,7 @@ Rules:
 
 Evaluate top-to-bottom; first match wins.
 
-<!-- dprint-ignore-start -->
+<!-- biome-ignore format: compact -->
 | `LAST_COPILOT_COMMIT` | `COPILOT_PENDING` | Marker state | Head proof / cap | Elapsed | Outcome |
 | --- | --- | --- | --- | --- | --- |
 | `== PR_HEAD_SHA` | any | any | any same-head review holds (AW1, #4070) | any | `HOLD` (AW4) |
@@ -235,7 +234,6 @@ Evaluate top-to-bottom; first match wins.
 | `!= PR_HEAD_SHA` | `"false"` | marker exists | any | < `SETTLED_WINDOW_MINUTES` min | `WAIT` |
 | `!= PR_HEAD_SHA` | `"false"` | no same-head marker | `REQUEST_MARKER_COUNT` >= `REQUEST_CAP` | — | `CAP_EXHAUSTED` |
 | `!= PR_HEAD_SHA` | `"false"` | no same-head marker | `REQUEST_MARKER_COUNT` < `REQUEST_CAP` | — | `REQUEST_NEEDED` |
-<!-- dprint-ignore-end -->
 
 ### AW3-R — Recovery marker
 
