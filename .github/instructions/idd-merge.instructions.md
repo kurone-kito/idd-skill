@@ -89,8 +89,11 @@ F3 apply follows [the livelock rule](idd-review-triage.instructions.md#merge-dev
    `reviewPolicy: quiet-window`, re-fetch the HEAD SHA below, then skip
    AW1-AW3 and run the `advisory-wait-state` command from
    [Quiet-Window Profile](../../docs/idd-review-policy-profiles.md#quiet-window-profile)
-   instead: `SKIPPED`, `EARLY_EXIT`, or `QUIET_ELAPSED` permits the merge,
-   and `WAIT` returns to F2. Otherwise, the AW1 check below
+   instead (`helperRuntime` absent or its profile `instructions-only`: a
+   fresh run of its
+   [Helper-free procedure](../../docs/idd-review-policy-profiles.md#helper-free-procedure)):
+   `SKIPPED`, `EARLY_EXIT`, or `QUIET_ELAPSED` permits the merge, and `WAIT`
+   returns to F2. Otherwise, the AW1 check below
    is an instant state read, not itself a wait. If it escalates to a
    genuine wait, return to the F2 advisory bot wait check (backgrounds
    only if the topology-safety condition holds — confirmed to route
@@ -172,11 +175,15 @@ F3 apply follows [the livelock rule](idd-review-triage.instructions.md#merge-dev
      `f3Outcome` alone does not authorize a merge. A pending-window
      `SATISFIED` can keep `copilotPending` true and
      `LAST_COPILOT_COMMIT` off the head. **Manual-fallback
-     equivalent** (helper unavailable or discarded; not under
-     `quiet-window`, where no `reviewWait` object means stop and ask the
-     operator, and a delegated worker reports `held`): the AW1/AW2/AW3
-     decision table (`idd-advisory-wait.instructions.md`), run in full
-     for `PR_HEAD_SHA_F3`, returns `SATISFIED` — not merely any step 3
+     equivalent** (helper unavailable or discarded): under `quiet-window`,
+     with `helperRuntime` absent or its profile `instructions-only`, a fresh
+     run of the
+     [Helper-free procedure](../../docs/idd-review-policy-profiles.md#helper-free-procedure)
+     is the `reviewWait` object, and helper output without one means stop
+     and ask the operator (a delegated worker reports `held`); under any
+     other review policy, the AW1/AW2/AW3 decision table
+     (`idd-advisory-wait.instructions.md`), run in full for `PR_HEAD_SHA_F3`,
+     returns `SATISFIED` — not merely any step 3
      branch that says "proceed with the merge";
    - no unwaived `copilot-terminal-unavailable` (never raised under
      `quiet-window`) in the helper's `blockers[]` — separate from

@@ -465,7 +465,7 @@
         ".github/instructions/idd-merge.instructions.md",
         ".github/instructions/idd-pre-merge.instructions.md"
       ],
-      "limitBytes": 132300
+      "limitBytes": 133300
     },
     {
       "id": "bundle-onboarding-front-door",
@@ -603,9 +603,9 @@
         "bundle": "bundle-merge-phase",
         "standingClass": "budgetRaise",
         "ceilingPct": 10,
-        "limitBytes": 132300,
-        "issue": 5740,
-        "reason": "Re-measured on 2026-12-24 for issue #5740: bundle-merge-phase measures 128,866 bytes with the generated banner removed, as the documentation audit reports it. That is 98.75% of the earlier 130,500 limit, above the 98% enforcement ceiling (127,890). The standing 10% budgetRaise class that repository policy enables (standingApprovals.budgetRaise, maxRaisePct 10; enabled by the operator decision of 2026-11-06 on issue #4893) permits up to 141,700 bytes for that total, and the 98% ceiling requires a limit of at least 131,500 bytes, so the limit is set to 132,300, inside both bounds: 97.40% utilization, 788 bytes before the 98% threshold (129,654). The added text is the plan-limit rule that roadmap #5734 decided for the manual required-check discovery of idd-ci.instructions.md, about 1,200 bytes in a bundle that already read 127,652 bytes before it; the reserve is about 750 bytes. It supersedes the 130,500 limit of issue #5661."
+        "limitBytes": 133300,
+        "issue": 5780,
+        "reason": "Re-measured on 2026-12-27 for issue #5780: bundle-merge-phase measures 130,045 bytes with the generated banner removed, as the documentation audit reports it. That is 98.30% of the earlier 132,300 limit, above the 98% enforcement ceiling (129,654). The standing 10% budgetRaise class that repository policy enables (standingApprovals.budgetRaise, maxRaisePct 10; enabled by the operator decision of 2026-11-06 on issue #4893) permits up to 143,000 bytes for that total, and the 98% ceiling requires a limit of at least 132,700 bytes, so the limit is set to 133,300, inside both bounds: 97.56% utilization, 589 bytes before the 98% threshold (130,634). The added text names the Helper-free procedure in the two places of idd-merge.instructions.md that still stopped a session with no helper runtime, 421 bytes in a bundle that already read 129,624 bytes before it; the neighbouring sentence of the revalidation paragraph on backgrounding the AW poll loop (the topology-safety condition, which four other instruction files restate) was left as it is, so trimming cannot cover the need without changing a rule outside this issue; the reserve is about 590 bytes. It supersedes the 132,300 limit of issue #5740."
       },
       {
         "bundle": "bundle-review-snapshot-lite",
