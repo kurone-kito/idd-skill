@@ -68,21 +68,6 @@
     },
     {
       "includes": [
-        "idd-template/.github/instructions/idd-ci.instructions.md",
-        ".github/instructions/idd-ci.instructions.md",
-        "idd-template/.github/instructions/idd-claim.instructions.md",
-        ".github/instructions/idd-claim.instructions.md",
-        "idd-template/.github/instructions/lite/idd-claim-lite.instructions.md",
-        ".github/instructions/lite/idd-claim-lite.instructions.md"
-      ],
-      "markdown": {
-        "formatter": {
-          "enabled": false
-        }
-      }
-    },
-    {
-      "includes": [
         "idd-template/.github/instructions/idd-discover.instructions.md",
         ".github/instructions/idd-discover.instructions.md",
         "idd-template/.github/instructions/idd-merge.instructions.md",

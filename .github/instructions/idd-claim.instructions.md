@@ -215,7 +215,6 @@ issue (different slug variants).
    Strip `refs/heads/` before comparing results with the claim's `branch`.
 
 3. **Collision action tree**:
-
    - **No local worktree or remote branch matches `issue/<number>-*`**:
      proceed to claim posting.
    - **A matching live local worktree exists for a stale/inheritable
