@@ -195,16 +195,15 @@ $ DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:5432/vrc_event_calendar
 
 ```typescript
 // src/lib/db.ts
-import { PrismaClient } from "@prisma/client";
+import { PrismaClient } from '@prisma/client';
 
 const globalForPrisma = globalThis as unknown as {
   __prisma: PrismaClient | undefined;
 };
 
-export const prisma =
-  globalForPrisma.__prisma ?? new PrismaClient();
+export const prisma = globalForPrisma.__prisma ?? new PrismaClient();
 
-if (process.env.NODE_ENV !== "production") {
+if (process.env.NODE_ENV !== 'production') {
   globalForPrisma.__prisma = prisma;
 }
 ```
