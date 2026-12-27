@@ -83,20 +83,6 @@
     },
     {
       "includes": [
-        "docs/apm-distribution-strategy.md",
-        "docs/harness-orchestrated-execution-investigation.md",
-        "docs/okf-frontmatter.md",
-        "docs/skills-delivery-investigation.md",
-        "docs/weak-model-lite-profile-design.md"
-      ],
-      "markdown": {
-        "formatter": {
-          "enabled": false
-        }
-      }
-    },
-    {
-      "includes": [
         "skills/issue-authoring/references/contract.md",
         ".claude/skills/issue-authoring/references/contract.md",
         "docs/workshop/log-segments/03-data-layer.md",

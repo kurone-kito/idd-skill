@@ -74,7 +74,7 @@ APM's own primitive catalogue
 lists exactly the six the issue names, plus a seventh (Commands) that
 ships as a `prompts` sub-case:
 
-<!-- dprint-ignore-start -->
+<!-- biome-ignore format: compact -->
 | Primitive | One-liner | On-disk source |
 | --- | --- | --- |
 | Skills | Self-contained capability bundles (`SKILL.md` + scripts/references/assets) | `.apm/skills/<name>/SKILL.md` |
@@ -84,7 +84,6 @@ ships as a `prompts` sub-case:
 | Hooks | Runtime lifecycle event handlers | `.apm/hooks/*.json` (or `hooks/*.json`) |
 | Commands | Slash-command shortcuts | ships as a `.prompt.md`; no separate `.apm/commands/` |
 | MCP servers | Tool-server declarations | `dependencies.mcp:` in `apm.yml` (not a file primitive) |
-<!-- dprint-ignore-end -->
 
 Against the 61-file template set, this covers the phase-instruction
 corpus (`instructions`), the optional `skills/issue-authoring/`
@@ -320,13 +319,12 @@ left is `targets: [copilot]`-only, using `.apm/instructions/` as a new
 canonical source in place of `idd-template/.github/instructions/`. Copy
 count per phase-file edit, by option:
 
-<!-- dprint-ignore-start -->
+<!-- biome-ignore format: compact -->
 | Option | Copies per edit | Mechanisms |
 | --- | --- | --- |
 | **Today** | 2 (`idd-template/.github/instructions/idd-x.instructions.md` + generated `.github/instructions/idd-x.instructions.md`) | 1 (`sync-docs.mjs`, same-repo) |
 | **APM replaces the pair, Copilot-only target** | 2 (`.apm/instructions/idd-x.instructions.md` + compiled `.github/instructions/idd-x.instructions.md`) | 2 (`apm compile` for this pair; `sync-docs.mjs` still required for every non-primitive payload in §1) |
 | **APM adds a channel beside the existing template, multi-target** | 3+ (`idd-template/` retained for non-`apm` adopters + `.apm/instructions/` + N compiled per-target outputs) | 2 |
-<!-- dprint-ignore-end -->
 
 The Copilot-only replacement option holds the copy count flat but still
 **adds** a mechanism (a new external CLI dependency) beside

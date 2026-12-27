@@ -159,7 +159,7 @@ every write-side helper call (`post-idd-marker --apply`,
 immediately before the call, exactly as the written instructions already
 require of a human-or-model-driven session.
 
-<!-- dprint-ignore-start -->
+<!-- biome-ignore format: compact -->
 | Phase | Step | Helper called | Stop-and-ask condition (beyond the uniform missing/invalid rule above) |
 | --- | --- | --- | --- |
 | A5(a) | Issue-author approval | `claim-approval-gate` | `approved: false`, or helper output disagrees with a live re-check |
@@ -183,7 +183,6 @@ require of a human-or-model-driven session.
 | F2 | Pre-merge condition check (mechanical evidence read) | `pre-merge-readiness`, `advisory-wait-state` | helper evidence is missing/invalid/disagrees with live state **and** the harness cannot itself perform the written prose fallback — see Recommendation |
 | F2 | Pre-merge condition check (prose fallback) | **no deterministic helper — judgment-heavy, out of scope for this mode** | the harness cannot pass this gate; it must hand off |
 | F2.5 | Merge-policy handoff | routing only. A string applies to every tier and does not read a tier name. An object has `frontier`, `middle-tier`, and `lightweight`. A resolved `fully_autonomous_merge` continues at the standard handoff and then F3 after the existing gates. A resolved `human_merge` posts the handoff comment and keeps the claim. A resolved `separate_merge_agent` posts that comment and releases the claim only when `ready` is true and the guard passes. The lite file does not evaluate standard step 5. An unresolved object tier stays unrecognized. The lite profile has no F3 file. The lite file does not run `gh pr merge`; a resolved `fully_autonomous_merge` continues at the standard handoff, which runs F3. `mergePolicyAck` stays diagnostic | n/a — the resolved route is the in-scope outcome (see Recommendation) |
-<!-- dprint-ignore-end -->
 
 F3 is not a separate row: a resolved `fully_autonomous_merge` continues at the
 standard handoff, which runs F3 after the existing gates. A recorded value is
@@ -247,7 +246,7 @@ model occasionally misreading a rule it could in principle re-read.
 
 ## 3. Boundaries — pure/offline vs. live GitHub state
 
-<!-- dprint-ignore-start -->
+<!-- biome-ignore format: compact -->
 | Helper | Live state required? | Notes |
 | --- | --- | --- |
 | `branch-name` | **No** — pure/offline | own `--help` text states "Deterministic and network-free" |
@@ -269,7 +268,6 @@ model occasionally misreading a rule it could in principle re-read.
 | `advisory-wait-state` | **Yes** | reads live PR state |
 | `audit-pr-cleanup` | **Yes**, and can write under `--apply` | dry-run by default; `--apply` minimizes candidate comments and requires claim evidence |
 | `claim-lock` | **No** (same-machine only) | local filesystem lock, not a GitHub call — the same-machine complement to the live claim checks, not a substitute |
-<!-- dprint-ignore-end -->
 
 The implication: a harness can rehearse its own control flow, marker
 rendering, and branch-naming **fully offline** with `branch-name`,
