@@ -2456,7 +2456,6 @@ const MERGE_INSTRUCTION_DOC_COPIES = [
   'idd-template/.github/instructions/idd-merge.instructions.md',
   '.github/instructions/idd-merge.instructions.md',
 ] as const;
-const CALLER_MAPPING_END = '<!-- dprint-ignore-end -->';
 const WAIT_ROW =
   "| `WAIT` | wait for Copilot's review; rerun `idd-advisory-convergence`; resume D4 | continue polling | poll then restart F2 from top | do not merge; return to F2 |";
 
@@ -2466,15 +2465,23 @@ for (const path of ADVISORY_WAIT_DOC_COPIES) {
     assert.equal(doc.split(WAIT_ROW).length - 1, 1, 'the WAIT row changed');
     const heading = doc.indexOf('### Caller mapping');
     assert.notEqual(heading, -1);
-    const tableEnd = doc.indexOf(CALLER_MAPPING_END, heading);
-    assert.notEqual(tableEnd, -1);
+    // The table is the run of consecutive lines that start with `|`, from the
+    // first such line after the heading; it ends with the last of them.
+    const lines = doc.slice(heading).split('\n');
+    const first = lines.findIndex((line) => line.startsWith('|'));
+    assert.notEqual(first, -1, 'no table after the heading');
+    let last = first;
+    while (last + 1 < lines.length && lines[last + 1].startsWith('|')) {
+      last += 1;
+    }
+    const tableEnd = heading + lines.slice(0, last + 1).join('\n').length;
     assert.ok(
       tableEnd > doc.indexOf(WAIT_ROW),
       'the sentence is not in the table',
     );
-    // The first paragraph after the table, with dprint's line wrapping undone.
+    // The first paragraph after the table, with line wrapping undone.
     const paragraph = doc
-      .slice(tableEnd + CALLER_MAPPING_END.length)
+      .slice(tableEnd)
       .trim()
       .split(/\n\s*\n/)[0]
       .replace(/\s+/g, ' ');
