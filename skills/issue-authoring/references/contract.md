@@ -4182,7 +4182,6 @@ claim of the confirmation review is released:
    take the ordinary path. A record of the anchor that asks for a rework under
    a handoff for the open set, but that the check cannot verify (an unreadable
    policy, an untrusted record, a refused replay), refuses the call too:
-
    - the handoff names this anchor, the generation's opening marker carries the
      handoff's session (so a resumed set still verifies), and the set is not
      closed in the verified owner history, former-child memberships included;

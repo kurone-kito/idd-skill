@@ -80,19 +80,6 @@
           "enabled": false
         }
       }
-    },
-    {
-      "includes": [
-        "skills/issue-authoring/references/contract.md",
-        ".claude/skills/issue-authoring/references/contract.md",
-        "docs/workshop/log-segments/03-data-layer.md",
-        "docs/workshop/workshop-log.md"
-      ],
-      "markdown": {
-        "formatter": {
-          "enabled": false
-        }
-      }
     }
   ]
 }
