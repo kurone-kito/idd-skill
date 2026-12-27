@@ -1171,6 +1171,544 @@ test('a braced unicode escape longer than the look window stays whole (#5749)', 
   ]);
 });
 
+/** What the audit says of one export. */
+interface EntryFacts {
+  readonly name: string;
+  readonly category: string;
+  readonly line: number;
+  readonly suppressed: boolean;
+}
+
+/** The facts of the exports `names` in a one-file tree whose file holds
+ * `text`. */
+function entriesOfFile(
+  name: string,
+  text: string,
+  names: readonly string[],
+): EntryFacts[] {
+  const root = makeFixtureRoot();
+  try {
+    write(root, `src/scripts/${name}.mts`, text);
+    const result = collectDeadExportAuditResult(root);
+    return names.map((entryName) => {
+      const { category, line, suppressed } = findByName(result, entryName);
+      return { name: entryName, category, line, suppressed };
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+/** The facts of an unsuppressed export at `line`. */
+function unused(name: string, line: number, suppressed = false): EntryFacts {
+  return { name, category: 'unused', line, suppressed };
+}
+
+test('a lone carriage return, U+2028 and U+2029 start a new line in the declaration scan (#5749)', () => {
+  const declaration = 'export function foo(): number { return 1; }';
+  for (const [name, terminator] of [
+    ['carriage-return', '\r'],
+    ['line-separator', '\u2028'],
+    ['paragraph-separator', '\u2029'],
+  ] as const) {
+    for (const [shape, first] of [
+      ['plain', 'export const a = 1;'],
+      ['after-comment', 'export const a = 1; // note'],
+    ] as const) {
+      assert.deepEqual(
+        entriesOfFile(
+          `${name}-${shape}`,
+          `${first}${terminator}${declaration}\n`,
+          ['foo'],
+        ),
+        [unused('foo', 2)],
+        `a declaration after a ${name} (${shape}) starts its own line`,
+      );
+    }
+  }
+  // The two terminators that already worked stay as they are, and a CRLF
+  // pair is one break.
+  for (const [name, terminator] of [
+    ['line-feed', '\n'],
+    ['crlf', '\r\n'],
+  ] as const) {
+    assert.deepEqual(
+      entriesOfFile(name, `export const a = 1;${terminator}${declaration}\n`, [
+        'foo',
+      ]),
+      [unused('foo', 2)],
+    );
+  }
+  assert.deepEqual(
+    entriesOfFile(
+      'crlf-three',
+      'export const a = 1;\r\nexport const b = 2;\r\nexport const c = 3;\r\n',
+      ['a', 'b', 'c'],
+    ),
+    [unused('a', 1), unused('b', 2), unused('c', 3)],
+  );
+  // Each text gives the same names, categories, lines and suppressions with
+  // every terminator as with a line feed in its place. The last item of each
+  // is the names that carry an ignore comment.
+  const pairs: ReadonlyArray<
+    readonly [
+      string,
+      (terminator: string) => string,
+      readonly string[],
+      readonly string[],
+    ]
+  > = [
+    ['block-comment', (t) => `/* a${t}b */\n${declaration}\n`, ['foo'], []],
+    [
+      'export-list',
+      (t) =>
+        `const a2 = 1;\nconst b = 2;\nexport { a2 as A2 };${t}` +
+        'export { b as B2 }; // audit:ignore-dead-export: why\n',
+      ['A2', 'B2'],
+      ['B2'],
+    ],
+    // A marker in a block comment before an item on the same line still covers
+    // it, as it did before.
+    [
+      'ignore-comment-before-item',
+      (t) =>
+        `const a = 1;\nexport {${t}/* // audit:ignore-dead-export: x */ a as A };\n`,
+      ['A'],
+      ['A'],
+    ],
+    [
+      'export-list-item',
+      (t) =>
+        `const c = 1;\nconst d = 2;\nexport {${t}  c as C2,${t}  d as D2, // audit:ignore-dead-export: why\n};\n`,
+      ['C2', 'D2'],
+      ['D2'],
+    ],
+  ];
+  for (const [shape, build, names, ignored] of pairs) {
+    const expected = entriesOfFile(`pair-${shape}-lf`, build('\n'), names);
+    assert.deepEqual(
+      expected.filter((entry) => entry.suppressed).map((entry) => entry.name),
+      ignored,
+      `the ${shape} shape with line feeds suppresses only its ignore comment`,
+    );
+    for (const [name, terminator] of [
+      ['carriage-return', '\r'],
+      ['line-separator', '\u2028'],
+      ['paragraph-separator', '\u2029'],
+    ] as const) {
+      assert.deepEqual(
+        entriesOfFile(`pair-${shape}-${name}`, build(terminator), names),
+        expected,
+        `the ${shape} shape reads the same with a ${name} as with a line feed`,
+      );
+    }
+  }
+});
+
+test('a multi-line export list and a column-zero item count lines the same with every terminator (#5749)', () => {
+  // The brace-list scan jumps over the lines of a list by line number, so a
+  // count that disagrees with the line list would skip or repeat lines.
+  for (const [name, terminator] of [
+    ['line-feed', '\n'],
+    ['crlf', '\r\n'],
+    ['carriage-return', '\r'],
+    ['line-separator', '\u2028'],
+    ['paragraph-separator', '\u2029'],
+  ] as const) {
+    assert.deepEqual(
+      entriesOfFile(
+        `list-${name}`,
+        [
+          'const a = 1;',
+          'const b = 2;',
+          'export {',
+          '  a,',
+          '  b',
+          '};',
+          'export const c = 3;',
+          'export const d = 4;',
+          '',
+        ].join(terminator),
+        ['a', 'b', 'c', 'd'],
+      ),
+      [unused('a', 1), unused('b', 2), unused('c', 7), unused('d', 8)],
+      `the lines after a list that spans lines hold with a ${name}`,
+    );
+    assert.deepEqual(
+      entriesOfFile(
+        `column-zero-${name}`,
+        ["import { x } from './y.mts';", 'export {', 'x', '};', ''].join(
+          terminator,
+        ),
+        ['x'],
+      ).map((entry) => entry.line),
+      [3],
+      `a list item at column zero is on its own line with a ${name}`,
+    );
+  }
+});
+
+test('a stray quote or an open regex cannot swallow later lines in a file with lone line breaks (#5749)', () => {
+  // `++` at the start of a line after an operand reads as postfix, which makes
+  // the `/` after it a division (a documented limit), so the quote after it
+  // opens a string; that string must end at any of the three line breaks a
+  // string cannot hold.
+  for (const [name, terminator] of [
+    ['line-feed', '\n'],
+    ['carriage-return', '\r'],
+    ['crlf', '\r\n'],
+  ] as const) {
+    assert.deepEqual(
+      entriesOfFile(
+        `stray-quote-${name}`,
+        [
+          'let a = 1',
+          "++/'/.lastIndex;",
+          'export function foo(): number { return 1; }',
+          '// foo is only a note',
+          'export const z = 1;',
+          '',
+        ].join(terminator),
+        ['foo', 'z'],
+      ),
+      [unused('foo', 3), unused('z', 5)],
+      `the quote ends at the ${name}`,
+    );
+  }
+  // U+2028 and U+2029 can sit inside a string, so they do not end one: the text
+  // after them is still string content and not a comment.
+  for (const [name, terminator] of [
+    ['line-separator', '\u2028'],
+    ['paragraph-separator', '\u2029'],
+  ] as const) {
+    assert.deepEqual(
+      entriesOfFile(
+        `string-with-${name}`,
+        [
+          ONLY_IN_COMMENTS_DECLARATION,
+          `export const s = 'a${terminator}// onlyInComments()';`,
+          '',
+        ].join('\n'),
+        ['onlyInComments'],
+      ).map((entry) => entry.category),
+      ['production'],
+      `a ${name} inside a string does not end it`,
+    );
+  }
+  // A regex literal holds no line break of any kind, so a `/` with no closing
+  // `/` on its line is not a regex and the next line stays a comment.
+  for (const [name, terminator] of [
+    ['line-feed', '\n'],
+    ['carriage-return', '\r'],
+    ['line-separator', '\u2028'],
+    ['paragraph-separator', '\u2029'],
+  ] as const) {
+    assert.deepEqual(
+      entriesOfFile(
+        `open-regex-${name}`,
+        [
+          ONLY_IN_COMMENTS_DECLARATION,
+          'export const z = /a',
+          '// onlyInComments()',
+          '',
+        ].join(terminator),
+        ['onlyInComments'],
+      ),
+      [unused('onlyInComments', 1)],
+      `a slash with no closing slash before a ${name} is not a regex`,
+    );
+  }
+});
+
+/** The names of every export the audit lists for a one-file tree whose file
+ * holds `text`. */
+function exportNamesOfFile(name: string, text: string): string[] {
+  const root = makeFixtureRoot();
+  try {
+    write(root, `src/scripts/${name}.mts`, text);
+    return collectDeadExportAuditResult(root).all.map((entry) => entry.name);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test('a line break inside a literal counts as a line but splits no statement (#5749)', () => {
+  // A string may hold a raw U+2028 or U+2029, and a template literal any raw
+  // break, so the text after one is still part of the same statement. The
+  // parser counts such a break as a line, which moves the lines behind it.
+  for (const [name, terminator] of [
+    ['line-separator', '\u2028'],
+    ['paragraph-separator', '\u2029'],
+  ] as const) {
+    // A trailing suppression comment still covers the declaration.
+    assert.deepEqual(
+      entriesOfFile(
+        `literal-suppressed-${name}`,
+        `export const SEP = '${terminator}'; // audit:ignore-dead-export: why\n`,
+        ['SEP'],
+      ),
+      [{ ...unused('SEP', 1), suppressed: true }],
+      `a ${name} in a string leaves its line comment on the declaration`,
+    );
+    assert.deepEqual(
+      entriesOfFile(
+        `literal-continuation-${name}`,
+        `export const SEP = 'a\\${terminator}b'; // audit:ignore-dead-export: why\n`,
+        ['SEP'],
+      ),
+      [{ ...unused('SEP', 1), suppressed: true }],
+      `a ${name} after a backslash in a string leaves its line comment`,
+    );
+    // The same inside the `${...}` of a template literal.
+    assert.deepEqual(
+      entriesOfFile(
+        `literal-expression-${name}`,
+        `export const SEP = \`x\${'a${terminator}b'}\`; // audit:ignore-dead-export: why\n`,
+        ['SEP'],
+      ),
+      [{ ...unused('SEP', 1), suppressed: true }],
+      `a ${name} in a string inside a template expression leaves the comment`,
+    );
+    // The jumps over a brace list use the statement lines, not the count.
+    for (const [shape, list] of [
+      ['export-list', ['export {', '  s as A', '};']],
+      ['import-list', ['import {', '  x', "} from './y.mts';"]],
+      ['export-type-list', ['export type {', '  T', "} from './y.mts';"]],
+      ['import-type-list', ['import type {', '  T', "} from './y.mts';"]],
+    ] as const) {
+      assert.deepEqual(
+        entriesOfFile(
+          `literal-jump-${shape}-${name}`,
+          [
+            `const s = 'a${terminator}b';`,
+            ...list,
+            'export const C = 1;',
+            '',
+          ].join('\n'),
+          ['C'],
+        ),
+        [unused('C', 6)],
+        `the line after a ${shape} that follows a ${name} in a string is read`,
+      );
+    }
+    // A stray quote is no string, so a break after it still splits.
+    for (const [shape, text, line] of [
+      [
+        'stray-regex',
+        `if (x) {}\n/'/.test(y);${terminator}export const B = 1;\n`,
+        3,
+      ],
+      ['unterminated', `const a = 'oops;${terminator}export const B = 1;\n`, 2],
+    ] as const) {
+      assert.deepEqual(
+        entriesOfFile(`literal-${shape}-${name}`, text, ['B']),
+        [unused('B', line)],
+        `a ${name} after a ${shape} quote still starts a line`,
+      );
+    }
+    // The comment of an export-list item is looked up on its statement line.
+    for (const [shape, text] of [
+      [
+        'item-before-string',
+        `const h = 1;\nexport { h as H }; const s = '${terminator}'; // audit:ignore-dead-export: why\n`,
+      ],
+      [
+        'string-export-name',
+        `const h = 1;\nexport { h as H, h as 'x${terminator}y' }; // audit:ignore-dead-export: why\n`,
+      ],
+    ] as const) {
+      assert.deepEqual(
+        entriesOfFile(`literal-item-${shape}-${name}`, text, ['H']),
+        [{ ...unused('H', 1), suppressed: true }],
+        `a ${name} in a string leaves the comment on its export-list item`,
+      );
+    }
+    // A later declarator of the same statement is still read.
+    assert.deepEqual(
+      entriesOfFile(
+        `literal-declarator-${name}`,
+        `const sep = '${terminator}', helper = 1;\nexport { helper as Pub };\n`,
+        ['Pub'],
+      ),
+      [unused('Pub', 2)],
+      `a declarator after a ${name} in a string is still found`,
+    );
+    // Text that looks like a declaration inside a literal is not one.
+    for (const [shape, literal] of [
+      ['string', `'a${terminator}export const x = 1'`],
+      ['template', `\`a${terminator}export const x = 1\``],
+      ['string-continuation', `'a\\${terminator}export const x = 1'`],
+      ['template-continuation', `\`a\\${terminator}export const x = 1\``],
+    ] as const) {
+      assert.deepEqual(
+        exportNamesOfFile(
+          `literal-phantom-${shape}-${name}`,
+          `const s = ${literal};\nexport const y = 1;\n`,
+        ),
+        ['y'],
+        `a ${name} in a ${shape} starts no declaration`,
+      );
+    }
+    // The lines behind the break still count it, as the parser does.
+    assert.deepEqual(
+      entriesOfFile(
+        `literal-count-${name}`,
+        `const s = 'a${terminator}b';\nexport const after = 1;\n`,
+        ['after'],
+      ),
+      [unused('after', 3)],
+      `a ${name} in a string moves the lines behind it by one`,
+    );
+  }
+  assert.deepEqual(
+    entriesOfFile(
+      'literal-item-template-carriage-return',
+      'const h = 1;\nexport { h as H }; const s = `a\rb`; // audit:ignore-dead-export: why\n',
+      ['H'],
+    ),
+    [{ ...unused('H', 1), suppressed: true }],
+    'a carriage return in a template leaves the comment on its export-list item',
+  );
+  // An unescaped carriage return ends a string, so one only sits in a string
+  // after a backslash (a line continuation), and in a template literal.
+  assert.deepEqual(
+    entriesOfFile(
+      'literal-continuation-carriage-return',
+      "export const SEP = 'a\\\rb'; // audit:ignore-dead-export: why\n",
+      ['SEP'],
+    ),
+    [{ ...unused('SEP', 1), suppressed: true }],
+    'a carriage return after a backslash in a string leaves its comment',
+  );
+  assert.deepEqual(
+    exportNamesOfFile(
+      'literal-phantom-template-carriage-return',
+      'const s = `a\rexport const x = 1`;\nexport const y = 1;\n',
+    ),
+    ['y'],
+    'a carriage return in a template starts no declaration',
+  );
+  // A line feed in a template literal splits, as it always has, and so does a
+  // `\r\n` pair.
+  for (const [name, terminator] of [
+    ['line-feed', '\n'],
+    ['crlf', '\r\n'],
+  ] as const) {
+    assert.deepEqual(
+      exportNamesOfFile(
+        `literal-template-${name}`,
+        `const s = \`a${terminator}export const x = 1\`;${terminator}export const y = 1;${terminator}`,
+      ),
+      ['x', 'y'],
+      `a ${name} in a template still starts a line`,
+    );
+  }
+});
+
+test('a name longer than the look window keeps its dot a member access (#5749)', () => {
+  const longName = (digits: number): string => `a${'1'.repeat(digits)}`;
+  const memberAccess = (name: string): readonly string[] => [
+    `const ${name} = { in: 1 };`,
+    `export const Z = ${name}.in / 2; // onlyInComments()`,
+  ];
+  assertCommentsStayComments([
+    ['long-name-1100', memberAccess(longName(1100))],
+    ['long-name-100000', memberAccess(longName(100000))],
+    // The same cut through the other tokens that end in a digit.
+    [
+      'long-hex-number',
+      [
+        'export const Z = 0x' +
+          '1'.repeat(1100) +
+          '.in / 2; // onlyInComments()',
+      ],
+    ],
+    [
+      'long-exponent-number',
+      [
+        'export const Z = 1e' +
+          '1'.repeat(1100) +
+          '.in / 2; // onlyInComments()',
+      ],
+    ],
+    [
+      'long-fraction-number',
+      [
+        'export const Z = 1.' +
+          '1'.repeat(1100) +
+          '.in / 2; // onlyInComments()',
+      ],
+    ],
+    [
+      'long-hex-number-with-separators',
+      [
+        'export const Z = 0x1' +
+          '_1'.repeat(600) +
+          '.in / 2; // onlyInComments()',
+      ],
+    ],
+    // These stay unused today and must stay so.
+    ['short-name-100', memberAccess(longName(100))],
+    [
+      'number-with-trailing-dot',
+      ["export const A = 1. in /'/; // onlyInComments()"],
+    ],
+    [
+      'long-number-with-trailing-dot',
+      [`export const B = ${'1'.repeat(1100)}. in /'/; // onlyInComments()`],
+    ],
+    // A trailing-dot number with separators ends in a digit, so a limit that
+    // dropped the digits past its cap and kept an underscore last would fail.
+    [
+      'long-number-with-separators-and-trailing-dot',
+      [`export const B = 1${'_1'.repeat(600)}. in /'/; // onlyInComments()`],
+    ],
+    [
+      'number-with-trailing-dot-seven-digits',
+      ["export const B = 1234567. in /'/; // onlyInComments()"],
+    ],
+  ]);
+});
+
+test('a long name keeps its dot a member access at every phase of the window trim (#5749)', () => {
+  const comment = '// c';
+  const shapes: ReadonlyArray<readonly [string, string, string]> = [
+    ['digits', `a${'1'.repeat(1100)}`, `.in / 2; ${comment}`],
+    ['n1-units', `x${'n1'.repeat(600)}`, `.in / 2; ${comment}`],
+    ['12n-units', `x${'12n'.repeat(600)}`, `.in / 2; ${comment}`],
+    ['1e1n-units', `x${'1e1n'.repeat(400)}`, `.in / 2; ${comment}`],
+    ['hex-letters', `0x${'1a'.repeat(500)}1`, `.in / 2; ${comment}`],
+    // The cut can fall inside the stand-in that an escape leaves in the window,
+    // and inside a character outside the Basic Multilingual Plane.
+    [
+      'escape-then-1n-units',
+      `\\u{61}${'1n'.repeat(260)}1`,
+      `.in / 2; ${comment}`,
+    ],
+    [
+      'escape-in-name-then-12n-units',
+      `a\\u{62}${'12n'.repeat(200)}`,
+      `.in / 2; ${comment}`,
+    ],
+    ['astral-units', `x${'\u{1d7ce}1'.repeat(400)}`, `.in / 2; ${comment}`],
+    // A real number that ends in a dot ends there, however many digits it has.
+    ['long-trailing-dot', '1'.repeat(1100), `. in /'/; ${comment}`],
+  ];
+  // Each statement before the name is one character, so 520 of them move the
+  // name across every alignment of the trim of the window.
+  for (const [name, head, tail] of shapes) {
+    for (let pad = 0; pad <= 520; pad += 1) {
+      const source = `${';'.repeat(pad)}export const Z = ${head}${tail}\n`;
+      const expected = source.replace(comment, ' '.repeat(comment.length));
+      if (blankOutComments(source) !== expected) {
+        assert.fail(
+          `the comment after the ${name} fixture leaks at pad ${pad}`,
+        );
+      }
+    }
+  }
+});
+
 test('a namespace import (import * as x) credits every export the target module declares', () => {
   const root = makeFixtureRoot();
   try {
