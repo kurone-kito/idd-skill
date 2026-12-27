@@ -1171,6 +1171,255 @@ test('a braced unicode escape longer than the look window stays whole (#5749)', 
   ]);
 });
 
+/** What the audit says of one export. */
+interface EntryFacts {
+  readonly name: string;
+  readonly category: string;
+  readonly line: number;
+  readonly suppressed: boolean;
+}
+
+/** The facts of the exports `names` in a one-file tree whose file holds
+ * `text`. */
+function entriesOfFile(
+  name: string,
+  text: string,
+  names: readonly string[],
+): EntryFacts[] {
+  const root = makeFixtureRoot();
+  try {
+    write(root, `src/scripts/${name}.mts`, text);
+    const result = collectDeadExportAuditResult(root);
+    return names.map((entryName) => {
+      const { category, line, suppressed } = findByName(result, entryName);
+      return { name: entryName, category, line, suppressed };
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+/** The facts of an unsuppressed export at `line`. */
+function unused(name: string, line: number, suppressed = false): EntryFacts {
+  return { name, category: 'unused', line, suppressed };
+}
+
+test('a lone carriage return, U+2028 and U+2029 start a new line in the declaration scan (#5749)', () => {
+  const declaration = 'export function foo(): number { return 1; }';
+  for (const [name, terminator] of [
+    ['carriage-return', '\r'],
+    ['line-separator', '\u2028'],
+    ['paragraph-separator', '\u2029'],
+  ] as const) {
+    for (const [shape, first] of [
+      ['plain', 'export const a = 1;'],
+      ['after-comment', 'export const a = 1; // note'],
+    ] as const) {
+      assert.deepEqual(
+        entriesOfFile(
+          `${name}-${shape}`,
+          `${first}${terminator}${declaration}\n`,
+          ['foo'],
+        ),
+        [unused('foo', 2)],
+        `a declaration after a ${name} (${shape}) starts its own line`,
+      );
+    }
+  }
+  // The two terminators that already worked stay as they are, and a CRLF
+  // pair is one break.
+  for (const [name, terminator] of [
+    ['line-feed', '\n'],
+    ['crlf', '\r\n'],
+  ] as const) {
+    assert.deepEqual(
+      entriesOfFile(name, `export const a = 1;${terminator}${declaration}\n`, [
+        'foo',
+      ]),
+      [unused('foo', 2)],
+    );
+  }
+  assert.deepEqual(
+    entriesOfFile(
+      'crlf-three',
+      'export const a = 1;\r\nexport const b = 2;\r\nexport const c = 3;\r\n',
+      ['a', 'b', 'c'],
+    ),
+    [unused('a', 1), unused('b', 2), unused('c', 3)],
+  );
+  // Each text gives the same names, categories, lines and suppressions with
+  // every terminator as with a line feed in its place. The last item of each
+  // is the names that carry an ignore comment.
+  const pairs: ReadonlyArray<
+    readonly [
+      string,
+      (terminator: string) => string,
+      readonly string[],
+      readonly string[],
+    ]
+  > = [
+    ['block-comment', (t) => `/* a${t}b */\n${declaration}\n`, ['foo'], []],
+    [
+      'export-list',
+      (t) =>
+        `const a2 = 1;\nconst b = 2;\nexport { a2 as A2 };${t}` +
+        'export { b as B2 }; // audit:ignore-dead-export: why\n',
+      ['A2', 'B2'],
+      ['B2'],
+    ],
+    // A marker in a block comment before an item on the same line still covers
+    // it, as it did before.
+    [
+      'ignore-comment-before-item',
+      (t) =>
+        `const a = 1;\nexport {${t}/* // audit:ignore-dead-export: x */ a as A };\n`,
+      ['A'],
+      ['A'],
+    ],
+    [
+      'export-list-item',
+      (t) =>
+        `const c = 1;\nconst d = 2;\nexport {${t}  c as C2,${t}  d as D2, // audit:ignore-dead-export: why\n};\n`,
+      ['C2', 'D2'],
+      ['D2'],
+    ],
+  ];
+  for (const [shape, build, names, ignored] of pairs) {
+    const expected = entriesOfFile(`pair-${shape}-lf`, build('\n'), names);
+    assert.deepEqual(
+      expected.filter((entry) => entry.suppressed).map((entry) => entry.name),
+      ignored,
+      `the ${shape} shape with line feeds suppresses only its ignore comment`,
+    );
+    for (const [name, terminator] of [
+      ['carriage-return', '\r'],
+      ['line-separator', '\u2028'],
+      ['paragraph-separator', '\u2029'],
+    ] as const) {
+      assert.deepEqual(
+        entriesOfFile(`pair-${shape}-${name}`, build(terminator), names),
+        expected,
+        `the ${shape} shape reads the same with a ${name} as with a line feed`,
+      );
+    }
+  }
+});
+
+test('a multi-line export list and a column-zero item count lines the same with every terminator (#5749)', () => {
+  // The brace-list scan jumps over the lines of a list by line number, so a
+  // count that disagrees with the line list would skip or repeat lines.
+  for (const [name, terminator] of [
+    ['line-feed', '\n'],
+    ['crlf', '\r\n'],
+    ['carriage-return', '\r'],
+    ['line-separator', '\u2028'],
+    ['paragraph-separator', '\u2029'],
+  ] as const) {
+    assert.deepEqual(
+      entriesOfFile(
+        `list-${name}`,
+        [
+          'const a = 1;',
+          'const b = 2;',
+          'export {',
+          '  a,',
+          '  b',
+          '};',
+          'export const c = 3;',
+          'export const d = 4;',
+          '',
+        ].join(terminator),
+        ['a', 'b', 'c', 'd'],
+      ),
+      [unused('a', 1), unused('b', 2), unused('c', 7), unused('d', 8)],
+      `the lines after a list that spans lines hold with a ${name}`,
+    );
+    assert.deepEqual(
+      entriesOfFile(
+        `column-zero-${name}`,
+        ["import { x } from './y.mts';", 'export {', 'x', '};', ''].join(
+          terminator,
+        ),
+        ['x'],
+      ).map((entry) => entry.line),
+      [3],
+      `a list item at column zero is on its own line with a ${name}`,
+    );
+  }
+});
+
+test('a stray quote or an open regex cannot swallow later lines in a file with lone line breaks (#5749)', () => {
+  // `++` at the start of a line after an operand reads as postfix, which makes
+  // the `/` after it a division (a documented limit), so the quote after it
+  // opens a string; that string must end at any of the three line breaks a
+  // string cannot hold.
+  for (const [name, terminator] of [
+    ['line-feed', '\n'],
+    ['carriage-return', '\r'],
+    ['crlf', '\r\n'],
+  ] as const) {
+    assert.deepEqual(
+      entriesOfFile(
+        `stray-quote-${name}`,
+        [
+          'let a = 1',
+          "++/'/.lastIndex;",
+          'export function foo(): number { return 1; }',
+          '// foo is only a note',
+          'export const z = 1;',
+          '',
+        ].join(terminator),
+        ['foo', 'z'],
+      ),
+      [unused('foo', 3), unused('z', 5)],
+      `the quote ends at the ${name}`,
+    );
+  }
+  // U+2028 and U+2029 can sit inside a string, so they do not end one: the text
+  // after them is still string content and not a comment.
+  for (const [name, terminator] of [
+    ['line-separator', '\u2028'],
+    ['paragraph-separator', '\u2029'],
+  ] as const) {
+    assert.deepEqual(
+      entriesOfFile(
+        `string-with-${name}`,
+        [
+          ONLY_IN_COMMENTS_DECLARATION,
+          `export const s = 'a${terminator}// onlyInComments()';`,
+          '',
+        ].join('\n'),
+        ['onlyInComments'],
+      ).map((entry) => entry.category),
+      ['production'],
+      `a ${name} inside a string does not end it`,
+    );
+  }
+  // A regex literal holds no line break of any kind, so a `/` with no closing
+  // `/` on its line is not a regex and the next line stays a comment.
+  for (const [name, terminator] of [
+    ['line-feed', '\n'],
+    ['carriage-return', '\r'],
+    ['line-separator', '\u2028'],
+    ['paragraph-separator', '\u2029'],
+  ] as const) {
+    assert.deepEqual(
+      entriesOfFile(
+        `open-regex-${name}`,
+        [
+          ONLY_IN_COMMENTS_DECLARATION,
+          'export const z = /a',
+          '// onlyInComments()',
+          '',
+        ].join(terminator),
+        ['onlyInComments'],
+      ),
+      [unused('onlyInComments', 1)],
+      `a slash with no closing slash before a ${name} is not a regex`,
+    );
+  }
+});
+
 test('a namespace import (import * as x) credits every export the target module declares', () => {
   const root = makeFixtureRoot();
   try {

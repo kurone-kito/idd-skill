@@ -649,8 +649,10 @@ function regexMayStartAfter(state: ScanState): boolean {
 
 /** Index just past the single- or double-quoted string literal that opens at
  * `start`. A backslash skips the next character (a CRLF line break counts as
- * one character), and a newline ends an unterminated literal, so a stray
- * quote can never swallow later lines. */
+ * one character), and a line feed or carriage return ends an unterminated
+ * literal, so a stray quote ends at the next such break. U+2028 and U+2029 can
+ * sit inside a string, so they do not end it, and a file whose only breaks are
+ * those two can lose a line to a stray quote. */
 function endOfQuotedString(text: string, start: number): number {
   const quote = text.charAt(start);
   let index = start + 1;
@@ -660,7 +662,7 @@ function endOfQuotedString(text: string, start: number): number {
       index += text.startsWith('\r\n', index + 1) ? 3 : 2;
     } else if (char === quote) {
       return index + 1;
-    } else if (char === '\n') {
+    } else if (char === '\n' || char === '\r') {
       return index;
     } else {
       index += 1;
@@ -671,7 +673,8 @@ function endOfQuotedString(text: string, start: number): number {
 
 /** Index just past the regex literal that opens at `start`, or -1 when the
  * line holds no closing `/` (so the `/` was not a regex after all). A `/`
- * inside a character class does not close it. */
+ * inside a character class does not close it, and any line terminator ends the
+ * line. */
 function endOfRegexLiteral(text: string, start: number): number {
   let index = start + 1;
   let inClass = false;
@@ -681,7 +684,7 @@ function endOfRegexLiteral(text: string, start: number): number {
       index += 2;
       continue;
     }
-    if (char === '\n') {
+    if (isLineTerminatorCode(char.charCodeAt(0))) {
       return -1;
     }
     if (inClass) {
@@ -720,27 +723,50 @@ function scanTemplateLiteral(text: string, start: number): ScanResult {
   return { result, next: text.length };
 }
 
+/** True when the UTF-16 code unit `code` is one of the four line terminators
+ * of the language: `\n`, `\r`, U+2028 and U+2029. */
+function isLineTerminatorCode(code: number): boolean {
+  return code === 0x0a || code === 0x0d || code === 0x2028 || code === 0x2029;
+}
+
 /** Index of the first line terminator (`\n`, `\r`, U+2028 or U+2029) at or
  * after `from`, which ends a `//` comment or a hashbang line, or the length of
  * `text` when none follows. */
 function endOfLine(text: string, from: number): number {
   let index = from;
-  while (index < text.length) {
-    const code = text.charCodeAt(index);
-    if (code === 0x0a || code === 0x0d || code === 0x2028 || code === 0x2029) {
-      return index;
-    }
+  while (index < text.length && !isLineTerminatorCode(text.charCodeAt(index))) {
     index += 1;
   }
-  return text.length;
+  return index;
+}
+
+/** Index where the line that holds `offset` starts: just past the line
+ * terminator that precedes it, or 0. */
+function startOfLine(text: string, offset: number): number {
+  let index = offset;
+  while (index > 0 && !isLineTerminatorCode(text.charCodeAt(index - 1))) {
+    index -= 1;
+  }
+  return index;
+}
+
+/** Index just past the line break that starts at `index` in `text`, or -1 when
+ * none starts there. A `\r\n` pair is one break. */
+function lineBreakEnd(text: string, index: number): number {
+  const code = text.charCodeAt(index);
+  if (code === 0x0d) {
+    return text.charCodeAt(index + 1) === 0x0a ? index + 2 : index + 1;
+  }
+  return isLineTerminatorCode(code) ? index + 1 : -1;
 }
 
 /** Blanks every UTF-16 code unit of `text` from `index` to `stop`, keeping
- * newlines. The pattern has no `u` flag on purpose: with it an astral
- * character (an emoji in a comment) would become one space instead of two,
- * and the result would be shorter than `text`. */
+ * line terminators so the lines of the result are those of `text`. The pattern
+ * has no `u` flag on purpose: with it an astral character (an emoji in a
+ * comment) would become one space instead of two, and the result would be
+ * shorter than `text`. */
 function blankSpan(text: string, index: number, stop: number): string {
-  return text.slice(index, stop).replace(/[^\n]/g, ' ');
+  return text.slice(index, stop).replace(/[^\n\r\u2028\u2029]/g, ' ');
 }
 
 /** Scans code from `from`, blanking comments and copying string, template
@@ -848,11 +874,24 @@ export function blankOutComments(text: string): string {
   return scanCode(text, 0, false).result;
 }
 
+/** The 1-based line that holds `offset` in `text`. A line break (`\n`, `\r`,
+ * `\r\n`, U+2028 or U+2029) starts the next line once it is behind `offset`, so
+ * the `\n` of a `\r\n` pair still belongs to the line it ends. Like a line feed
+ * in a template literal, a raw U+2028, U+2029 or carriage return inside a
+ * literal counts as a break here, as it does for the parser, so the lines
+ * after it are one higher than in an editor that counts line feeds only. */
 function lineNumberAt(text: string, offset: number): number {
   let line = 1;
-  for (let i = 0; i < offset && i < text.length; i += 1) {
-    if (text[i] === '\n') {
-      line += 1;
+  let index = 0;
+  while (index < offset && index < text.length) {
+    const end = lineBreakEnd(text, index);
+    if (end === -1) {
+      index += 1;
+    } else {
+      if (end <= offset) {
+        line += 1;
+      }
+      index = end;
     }
   }
   return line;
@@ -986,10 +1025,10 @@ function parseBracedItems(
       }
     }
     const line = lineNumberAt(strippedText, itemStart);
-    const lineStart = originalText.lastIndexOf('\n', itemStart) + 1;
-    const nextNewline = originalText.indexOf('\n', itemStart);
-    const lineEnd = nextNewline === -1 ? originalText.length : nextNewline;
-    const lineText = originalText.slice(lineStart, lineEnd);
+    const lineText = originalText.slice(
+      startOfLine(originalText, itemStart),
+      endOfLine(originalText, itemStart),
+    );
     const ignoreMatch = IGNORE_EXPORT_PATTERN.exec(lineText);
     items.push({
       name,
@@ -1219,9 +1258,13 @@ function parseFile(absPath: string, originalText: string): ParsedFile {
   const claimedNoFromExposedNames = new Set<string>();
 
   const lineStarts: number[] = [0];
-  for (let i = 0; i < strippedText.length; i += 1) {
-    if (strippedText[i] === '\n') {
-      lineStarts.push(i + 1);
+  for (let i = 0; i < strippedText.length; ) {
+    const end = lineBreakEnd(strippedText, i);
+    if (end === -1) {
+      i += 1;
+    } else {
+      lineStarts.push(end);
+      i = end;
     }
   }
 
