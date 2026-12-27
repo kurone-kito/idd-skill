@@ -126,7 +126,6 @@
     "@kurone-kito/markdownlint-config": "^0.23.0",
     "@types/node": "^26.6.11",
     "cspell": "^10.7.0",
-    "dprint": "^0.66.1",
     "husky": "^9.1.7",
     "markdownlint-cli2": "^0.24.2",
     "typescript": "~7.0.2"
