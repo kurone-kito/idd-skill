@@ -69,7 +69,6 @@ rule by line number and the number pointed at the wrong text (issue
 The glossary for checklist item 3 has exactly these six terms; each
 links to the heading that defines it.
 
-<!-- dprint-ignore-start -->
 <!-- markdownlint-disable MD013 -->
 - **Candidate files**: the `## Candidate files` list of repository paths an issue expects to edit; the effort limit counts these paths ([definition](skills/issue-authoring/references/contract.md#candidate-files-format)).
 - **Authoring hold**: the authoring label (default `status:authoring`) that keeps a published draft out of Discover and claim until a release is approved ([definition](skills/issue-authoring/references/contract.md#authoring-hold-and-release)).
@@ -78,7 +77,6 @@ links to the heading that defines it.
 - **Non-primary advisory bot**: a bot listed in `advisoryBotLogins` or `secondaryBotLogin`, other than the primary; the advisory-wait gate tracks only the primary bot ([definition](docs/policy-constants.md#advisory-review-defaults)).
 - **Advisory-convergence waiver**: a `maintainer-authorized` exception that lets the merge gate pass when the advisory-convergence loop cannot converge, available only after the convergence deadline; it applies only to `kurone-kito/idd-skill` ([definition](docs/repository-policy-evidence.md#advisory-convergence-waiver-backstop)).
 <!-- markdownlint-enable MD013 -->
-<!-- dprint-ignore-end -->
 
 ## Minimum requirements
 
@@ -132,8 +130,9 @@ links to the heading that defines it.
   emphasis, for the same corrupting-space reason (issue `#2876`).
 - **Bare issue/PR reference wrapping**: a bare `#NNN` reference must
   never be the first token of a paragraph, list item, or wrapped
-  continuation line in prose Markdown — `dprint fmt`'s automatic
-  line-wrap can relocate it there, and markdownlint's MD018 rule
+  continuation line in prose Markdown — a line rewrap can relocate it
+  there (dprint, this repository's Markdown formatter before Biome, did
+  so automatically), and markdownlint's MD018 rule
   (`no-missing-space-atx`) then flags it as a malformed ATX heading.
   MD018 only fires at zero leading indentation, so it misses the same
   drift inside an indented list-item continuation line — do not rely
@@ -149,7 +148,6 @@ distributed defaults. Supporting context and measurements are in
 `## Branch strategy` and `## Commit rules` below cover those rule sets in
 full.
 
-<!-- dprint-ignore-start -->
 <!-- markdownlint-disable MD013 -->
 - **Merge policy**: Run F3 only after all claim, freshness, CI, advisory, review, and unresolved-thread gates pass. See [evidence](docs/repository-policy-evidence.md).
 - **Discover concurrency**: A4 spreads same-score candidates across sessions with `discover.selectionDesync: session-offset`. See [evidence](docs/repository-policy-evidence.md).
@@ -174,7 +172,6 @@ full.
 - **Repository instructions opt-in**: This repository sets `instructionsSource: repository-local`, so an installed gate that supports the opt-in still routes a session here to its own instruction files if a harness reaches that gate; sessions here do not depend on it (see [User-global isolation](#user-global-isolation)). Remove both the field and the `instructions-source-dogfood` rule to opt out. See [evidence](docs/repository-policy-evidence.md).
 - **Outage mode**: While GitHub Actions and the Copilot review are unavailable, required CI is the `local/ci` and `local/idd-doctor` statuses that `node scripts/local-ci-status.mjs --pr <number> --apply` posts, no Copilot review is requested, and the Claude routine review is a non-gating reviewer whose threads E1 triages; D4, E1, E5, E6, E13, E14, F2, and F3 follow these rules until issue `#5653` restores the Actions checks. See [evidence](docs/repository-policy-evidence.md#outage-mode).
 <!-- markdownlint-enable MD013 -->
-<!-- dprint-ignore-end -->
 
 ## Branch strategy
 

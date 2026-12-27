@@ -9453,7 +9453,7 @@ test('a seeded unknown flag in the CLI-assisted onboarding section is caught by 
 // This repo's `lint.yml` CI job deliberately dogfoods a toolless bare-node
 // adopter path -- it runs `node --test tests/*.test.mts` with NO
 // package-manager install, so node_modules/.bin/* is absent there by
-// design (dprint/cspell/markdownlint-cli2 run separately, once, in
+// design (Biome/cspell/markdownlint-cli2 run separately, once, in
 // pnpm-boundary.yml). The end-to-end test below self-skips when the
 // binaries it needs are not installed, instead of failing that lane.
 // ---------------------------------------------------------------------------
