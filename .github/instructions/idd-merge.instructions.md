@@ -179,9 +179,10 @@ F3 apply follows [the livelock rule](idd-review-triage.instructions.md#merge-dev
      with `helperRuntime` absent or its profile `instructions-only`, a fresh
      run of the
      [Helper-free procedure](../../docs/idd-review-policy-profiles.md#helper-free-procedure)
-     is the `reviewWait` object, and helper output without one means stop
-     and ask the operator (a delegated worker reports `held`); under any
-     other review policy, the AW1/AW2/AW3 decision table
+     is the `reviewWait` object; with any other `helperRuntime`, no
+     `reviewWait` object (the helper failed, or its output lacks one) means
+     stop and ask the operator (a delegated worker reports `held`); under
+     any other review policy, the AW1/AW2/AW3 decision table
      (`idd-advisory-wait.instructions.md`), run in full for `PR_HEAD_SHA_F3`,
      returns `SATISFIED` — not merely any step 3
      branch that says "proceed with the merge";
