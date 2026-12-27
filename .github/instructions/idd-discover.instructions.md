@@ -453,7 +453,6 @@ apply this decision tree — do not silently expand scope:
    issues are available. Do you want to expand the search scope for this
    run? If so, specify the alternate scope." An agent is **unattended**
    if it cannot wait for and receive a same-run operator reply.
-
    - **Unattended mode, or the operator declines/does not respond**:
      abort and report.
    - **Operator grants opt-in**: use the operator-specified scope for
