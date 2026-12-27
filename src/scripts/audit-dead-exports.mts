@@ -207,6 +207,11 @@ interface ScanResult {
   readonly next: number;
 }
 
+/** Offsets of the U+2028, U+2029 and lone carriage return characters that sit
+ * inside the text of a string or template literal. A literal may hold them, so
+ * they join the line count but never split a statement (`SourceScan`). */
+type LiteralBreaks = Set<number>;
+
 /** Words after which a `/` opens a regex literal, not a division. `of` is not
  * listed: it is a keyword only in a `for` header (`isForOfOperator`) and a plain
  * name elsewhere (`of / 2`). `await` and `yield` are reserved words in the
@@ -712,13 +717,18 @@ function regexMayStartAfter(state: ScanState): boolean {
   );
 }
 
-/** Index just past the single- or double-quoted string literal that opens at
- * `start`. A backslash skips the next character (a CRLF line break counts as
- * one character), and a line feed or carriage return ends an unterminated
- * literal, so a stray quote ends at the next such break. U+2028 and U+2029 can
- * sit inside a string, so they do not end it, and a file whose only breaks are
- * those two can lose a line to a stray quote. */
-function endOfQuotedString(text: string, start: number): number {
+/** The end of a quoted string literal and whether its closing quote was found. */
+interface QuotedString {
+  readonly end: number;
+  readonly closed: boolean;
+}
+
+/** Scans the single- or double-quoted string literal that opens at `start`.
+ * A backslash skips the next character (a CRLF line break counts as one
+ * character), and a line feed or carriage return ends an unterminated
+ * literal, so a stray quote ends at the next such break, with `closed` false.
+ * U+2028 and U+2029 can sit inside a string, so they do not end it. */
+function scanQuotedString(text: string, start: number): QuotedString {
   const quote = text.charAt(start);
   let index = start + 1;
   while (index < text.length) {
@@ -726,14 +736,14 @@ function endOfQuotedString(text: string, start: number): number {
     if (char === '\\') {
       index += text.startsWith('\r\n', index + 1) ? 3 : 2;
     } else if (char === quote) {
-      return index + 1;
+      return { end: index + 1, closed: true };
     } else if (char === '\n' || char === '\r') {
-      return index;
+      return { end: index, closed: false };
     } else {
       index += 1;
     }
   }
-  return text.length;
+  return { end: text.length, closed: false };
 }
 
 /** Index just past the regex literal that opens at `start`, or -1 when the
@@ -766,22 +776,28 @@ function endOfRegexLiteral(text: string, start: number): number {
 
 /** Scans the template literal that opens at `start`, keeping its text and
  * blanking comments only inside its `${...}` expressions. */
-function scanTemplateLiteral(text: string, start: number): ScanResult {
+function scanTemplateLiteral(
+  text: string,
+  start: number,
+  literalBreaks: LiteralBreaks,
+): ScanResult {
   let result = '`';
   let index = start + 1;
   while (index < text.length) {
     const char = text.charAt(index);
     if (char === '\\') {
       result += text.slice(index, index + 2);
+      noteLiteralBreaks(text, index, index + 2, literalBreaks);
       index += 2;
     } else if (char === '`') {
       return { result: `${result}\``, next: index + 1 };
     } else if (char === '$' && text.charAt(index + 1) === '{') {
-      const inner = scanCode(text, index + 2, true);
+      const inner = scanCode(text, index + 2, true, literalBreaks);
       result += `\${${inner.result}`;
       index = inner.next;
     } else {
       result += char;
+      noteLiteralBreaks(text, index, index + 1, literalBreaks);
       index += 1;
     }
   }
@@ -825,6 +841,29 @@ function lineBreakEnd(text: string, index: number): number {
   return isLineTerminatorCode(code) ? index + 1 : -1;
 }
 
+/** Records in `literalBreaks` every U+2028, U+2029 and carriage return that
+ * is not part of a `\r\n` pair in `text` from `from` up to `stop`, the text of
+ * a string or template literal. A line feed is left out on purpose: one inside
+ * a template literal has always split the scan, and a `\r\n` pair counts by
+ * its `\n`. */
+function noteLiteralBreaks(
+  text: string,
+  from: number,
+  stop: number,
+  literalBreaks: LiteralBreaks,
+): void {
+  for (let index = from; index < stop; index += 1) {
+    const code = text.charCodeAt(index);
+    if (
+      code === 0x2028 ||
+      code === 0x2029 ||
+      (code === 0x0d && text.charCodeAt(index + 1) !== 0x0a)
+    ) {
+      literalBreaks.add(index);
+    }
+  }
+}
+
 /** Blanks every UTF-16 code unit of `text` from `index` to `stop`, keeping
  * line terminators so the lines of the result are those of `text`. The pattern
  * has no `u` flag on purpose: with it an astral character (an emoji in a
@@ -835,12 +874,16 @@ function blankSpan(text: string, index: number, stop: number): string {
 }
 
 /** Scans code from `from`, blanking comments and copying string, template
- * and regex literals through untouched. With `inTemplateExpression` it stops
- * at the `}` that closes the surrounding `${`, without consuming it. */
+ * and regex literals through untouched, and notes in `literalBreaks` the
+ * U+2028, U+2029 and carriage return characters that sit inside a closed
+ * string or a template literal (`noteLiteralBreaks`). With
+ * `inTemplateExpression` it stops at the `}` that closes the surrounding `${`,
+ * without consuming it. */
 function scanCode(
   text: string,
   from: number,
   inTemplateExpression: boolean,
+  literalBreaks: LiteralBreaks,
 ): ScanResult {
   let result = '';
   let index = from;
@@ -873,10 +916,15 @@ function scanCode(
       stop = endOfLine(text, index);
       kept = blankSpan(text, index, stop);
     } else if (char === '"' || char === "'") {
-      stop = endOfQuotedString(text, index);
+      const quoted = scanQuotedString(text, index);
+      stop = quoted.end;
       kept = text.slice(index, stop);
+      if (quoted.closed) {
+        // A stray quote is no string, so a break after it still splits.
+        noteLiteralBreaks(text, index + 1, stop, literalBreaks);
+      }
     } else if (char === '`') {
-      const template = scanTemplateLiteral(text, index);
+      const template = scanTemplateLiteral(text, index, literalBreaks);
       stop = template.next;
       kept = template.result;
     } else if (char === '/' && regexMayStartAfter(state)) {
@@ -933,22 +981,40 @@ function scanCode(
  * digit inside a word starts with `a` instead, so a dot after a long name of
  * digits, or of letters and digits, reads as a member access (`a` and 1100
  * digits, then `.in`) and a dot after a long decimal number still ends it. A
- * braced Unicode escape that the scan reads as
- * code is shortened to five characters of the window, so only the name around
- * it, not its digits, counts toward that length. A misjudged `/` can leave a later comment on that line unmasked, or hide code
- * behind a `/*` in the regex; a backtick in it opens a template that runs to
- * the next backtick. No source in this repository has such a `/`.
+ * braced Unicode escape that the scan reads as code is shortened to five
+ * characters of the window, so only the name around it, not its digits, counts
+ * toward that length. A misjudged `/` can leave a later comment on that line
+ * unmasked, or hide code behind a `/*` in the regex; a backtick in it opens a
+ * template that runs to the next backtick. No source in this repository has
+ * such a `/`.
  */
 export function blankOutComments(text: string): string {
-  return scanCode(text, 0, false).result;
+  return scanCode(text, 0, false, new Set()).result;
 }
 
-/** The 1-based line that holds `offset` in `text`. A line break (`\n`, `\r`,
- * `\r\n`, U+2028 or U+2029) starts the next line once it is behind `offset`, so
- * the `\n` of a `\r\n` pair still belongs to the line it ends. Like a line feed
- * in a template literal, a raw U+2028, U+2029 or carriage return inside a
- * literal counts as a break here, as it does for the parser, so the lines
- * after it are one higher than in an editor that counts line feeds only. */
+/** What the declaration scan reads of a source file: its text with comments
+ * blanked, as `blankOutComments` gives it, and the offsets of the line breaks
+ * inside string and template literals. */
+interface SourceScan {
+  readonly stripped: string;
+  readonly literalBreaks: LiteralBreaks;
+}
+
+/** Scans `text` once for the comment-free text and the literal line breaks. */
+function scanSource(text: string): SourceScan {
+  const literalBreaks: LiteralBreaks = new Set();
+  return {
+    stripped: scanCode(text, 0, false, literalBreaks).result,
+    literalBreaks,
+  };
+}
+
+/** The 1-based line that holds `offset` in `text`, counted the way the parser
+ * counts. A line break (`\n`, `\r`, `\r\n`, U+2028 or U+2029) starts the next
+ * line once it is behind `offset`, so the `\n` of a `\r\n` pair still belongs to
+ * the line it ends. A raw U+2028, U+2029 or carriage return inside a literal
+ * counts too, so the lines after it are one higher than in an editor that
+ * counts line feeds only; it still does not split a statement (`SourceScan`). */
 function lineNumberAt(text: string, offset: number): number {
   let line = 1;
   let index = 0;
@@ -964,6 +1030,22 @@ function lineNumberAt(text: string, offset: number): number {
     }
   }
   return line;
+}
+
+/** The index in `lineStarts` of the statement line that holds `offset`: the
+ * last start at or before it. */
+function lineIndexAt(lineStarts: readonly number[], offset: number): number {
+  let low = 0;
+  let high = lineStarts.length - 1;
+  while (low < high) {
+    const middle = (low + high + 1) >> 1;
+    if (lineStarts[middle] <= offset) {
+      low = middle;
+    } else {
+      high = middle - 1;
+    }
+  }
+  return low;
 }
 
 /** Finds the index of the `}` matching the `{` at `openIndex`, scanning
@@ -1258,7 +1340,7 @@ function scanBareConstDeclarators(
  * suppression-comment text and self-reference scanning; every structural
  * match runs against `strippedText` (comments blanked out). */
 function parseFile(absPath: string, originalText: string): ParsedFile {
-  const strippedText = blankOutComments(originalText);
+  const { stripped: strippedText, literalBreaks } = scanSource(originalText);
   const declared: ParsedFile['declared'] = new Map();
   const reExports: ReExportEdge[] = [];
   const imports: RawImport[] = [];
@@ -1326,13 +1408,23 @@ function parseFile(absPath: string, originalText: string): ParsedFile {
   const pendingNoFromItems: PendingNoFromItem[] = [];
   const claimedNoFromExposedNames = new Set<string>();
 
+  // One entry per statement line. A break inside a string or template
+  // literal (U+2028, U+2029 or a lone carriage return) starts no line, since
+  // the literal goes on past it, but it still counts toward `reportedLines`,
+  // the number the audit reports for a line.
   const lineStarts: number[] = [0];
+  const reportedLines: number[] = [1];
+  let reportedLine = 1;
   for (let i = 0; i < strippedText.length; ) {
     const end = lineBreakEnd(strippedText, i);
     if (end === -1) {
       i += 1;
     } else {
-      lineStarts.push(end);
+      reportedLine += 1;
+      if (!literalBreaks.has(i)) {
+        lineStarts.push(end);
+        reportedLines.push(reportedLine);
+      }
       i = end;
     }
   }
@@ -1361,7 +1453,7 @@ function parseFile(absPath: string, originalText: string): ParsedFile {
         lineIndex =
           closeIndex === -1
             ? lineIndex + 1
-            : lineNumberAt(strippedText, closeIndex) - 1;
+            : lineIndexAt(lineStarts, closeIndex);
       }
       lineIndex += 1;
       continue;
@@ -1374,7 +1466,7 @@ function parseFile(absPath: string, originalText: string): ParsedFile {
         lineIndex =
           closeIndex === -1
             ? lineIndex + 1
-            : lineNumberAt(strippedText, closeIndex) - 1;
+            : lineIndexAt(lineStarts, closeIndex);
       }
       lineIndex += 1;
       continue;
@@ -1416,7 +1508,7 @@ function parseFile(absPath: string, originalText: string): ParsedFile {
       // always ends exactly where the identifier ends).
       const nameOffset = start + (declMatch[0].length - declMatch[1].length);
       declared.set(name, {
-        line: lineIndex + 1,
+        line: reportedLines[lineIndex],
         suppressed: !!ignoreMatch,
         reason: (ignoreMatch?.[1] ?? '').trim(),
         localName: name,
@@ -1621,7 +1713,7 @@ function parseFile(absPath: string, originalText: string): ParsedFile {
           }
         }
       }
-      lineIndex = lineNumberAt(strippedText, closeIndex) - 1;
+      lineIndex = lineIndexAt(lineStarts, closeIndex);
       lineIndex += 1;
       continue;
     }
@@ -1661,7 +1753,7 @@ function parseFile(absPath: string, originalText: string): ParsedFile {
           imports.push({ name: item.name, targetFile, importerFile: absPath });
         }
       }
-      lineIndex = lineNumberAt(strippedText, closeIndex) - 1;
+      lineIndex = lineIndexAt(lineStarts, closeIndex);
       lineIndex += 1;
       continue;
     }
