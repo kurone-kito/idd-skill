@@ -1336,7 +1336,6 @@ against an unrelated branch, and none has an observed incident of its own
    refuses before any mutation unless all of these hold, and the helper
    reads conditions 1, 4, 5, and 6 again right before step 3, under the clone
    lock:
-
    1. The trusted read reports `worktreeRemnant` as `enabled`, and a
       `stale-claim-` reason has a stale age of at least `PT24H`: the stale age the
       routing used, which is the repository's configured `claimTiming.staleAge`,
@@ -1451,7 +1450,6 @@ against an unrelated branch, and none has an observed incident of its own
    (`idd-merge.instructions.md`); tag-only detached history is not
    counted, but local refs are:
    See issue `#3540` for the observed upstream-tag incident.
-
    - `git -C <path> status --porcelain --ignored --untracked-files=normal`
    - `git -C <path> log @{u}..HEAD` (or all commits when there is no
      upstream) for this worktree's own unpushed commits

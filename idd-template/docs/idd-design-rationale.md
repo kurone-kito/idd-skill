@@ -2928,12 +2928,12 @@ Equality is tested before ancestry because `is-ancestor` is non-strict:
 a HEAD equal to the head satisfies it too. The `git switch` clause is
 dropped, since after the branch check it could never act.
 
-| # | Case                         | Outcome                          | Sentence applied                    |
-| - | ---------------------------- | -------------------------------- | ----------------------------------- |
-| 1 | HEAD equals the fetched head | Proceeds, worktree untouched     | step 4, equality                    |
-| 2 | Clean and strictly behind    | Advances by ff-only, then equals | step 4, ff-only after re-validation |
-| 3 | HEAD ahead of the head       | Holds, commits kept              | step 4, any other relation          |
-| 4 | Head moved after the fetch   | Returns to E1                    | step 1, fetched SHA comparison      |
+| #   | Case                         | Outcome                          | Sentence applied                    |
+| --- | ---------------------------- | -------------------------------- | ----------------------------------- |
+| 1   | HEAD equals the fetched head | Proceeds, worktree untouched     | step 4, equality                    |
+| 2   | Clean and strictly behind    | Advances by ff-only, then equals | step 4, ff-only after re-validation |
+| 3   | HEAD ahead of the head       | Holds, commits kept              | step 4, any other relation          |
+| 4   | Head moved after the fetch   | Returns to E1                    | step 1, fetched SHA comparison      |
 
 Known limit this entry does not remove (preventive; no observed
 incident yet): an ignored file `tmp` that
