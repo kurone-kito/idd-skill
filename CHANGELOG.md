@@ -14,6 +14,217 @@ discipline and has no tag.
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-28
+
+Release cut after the `quiet-window` review policy, the evidence-based and
+capped self-review, and the plan-limited CI settings. The distributed review
+policy is now `quiet-window` and several gates are stricter, so read the default
+changes before re-syncing. The signed tag is the separate operator-gated
+follow-up issue #5799.
+
+### Added
+
+- Add the `quiet-window` review policy and its `reviewWait` settings. Any bot or
+  person may review under it: the session requests the logins in
+  `reviewWait.requestReviewers`, and the review wait ends when no review
+  activity has appeared for `reviewWait.quietWindow` (default `PT30M`), when a
+  counted review is on the head, every known reviewer has reviewed it, and no
+  review request or thread is pending or unresolved, or when the operator skips
+  the wait for that head. `reviewWait` is a repository-owned policy field
+  (#5694, #5702).
+- Add the `review-wait-skip` marker, which records the operator's decision to
+  skip the review wait for one head. It is an operational marker, and the
+  review-activity read of E1 does not count it (#5686, #5690, #5692).
+- Report the quiet-window outcome from `advisory-wait-state` and gate pre-merge
+  readiness on it. Under `quiet-window`, advisory convergence reports not
+  applicable and review triage counts the reviews of every reviewer
+  (#5685, #5689, #5695, #5703, #5704, #5707).
+- Describe the `quiet-window` procedures, including a wait that needs no helper,
+  and route the advisory-wait, F2, F3, D4, E1, E12, E14, triage, and Lite review
+  phases to them. The guides and the README name `quiet-window` as the
+  distributed review policy (#5706, #5711, #5712, #5714, #5717, #5777;
+  follow-ups #5718, #5725, #5727, #5728, #5730, #5755, #5762, #5763, #5766,
+  plus #5768, #5773, #5781, #5784, #5787).
+- Add the `ciGate.substituteRequiredChecks` setting for a repository whose plan
+  removed server-side required checks. `ci-wait-state`, pre-merge readiness, and
+  `idd-doctor` handle a plan-limited protection read, and the CI instructions
+  say what to do on one. With the setting unset, such a read is still held.
+  `ci-wait-state` reports it as `plan-limited` and the manual path posts the
+  hold `cannot determine required checks: protection/ruleset reads are
+  plan-limited (no server-side gate)`, where the `v0.20.0` helpers ended with an
+  error and the manual path posted the hold `cannot determine required checks:
+  protection/ruleset unreadable` (#5741, #5743, #5746, #5747).
+- Name the check behind a refused distribution selection: each refused
+  `idd-onboard --distribution inspect` report carries a `cause` with a closed
+  `code` (#5571).
+- Document how to create the activation launchers and how to migrate a
+  copy-managed home, where the installer owns the receipt, in the user-global
+  install guide (#5570, #5590).
+
+### Changed
+
+- Default changes, read these before re-syncing:
+  - The distributed review policy is now `quiet-window`.
+    `idd-template/.github/idd/config.json` sets `"reviewPolicy": "quiet-window"`
+    and no longer carries the `advisoryWait` object, whose only setting was the
+    default value. The onboarding hearing offers `quiet-window` as its default.
+    Under `quiet-window` any bot or person may review: the session requests the
+    logins in `reviewWait.requestReviewers` (none by default), and the review
+    wait ends when no review activity has appeared for `reviewWait.quietWindow`
+    (default `PT30M`), when a counted review is on the head, every known
+    reviewer has reviewed it, and no review request or thread is pending or
+    unresolved, or when the operator skips the wait for that head. The
+    advisory-convergence check reports not applicable. A repository that already
+    has `.github/idd/config.json` keeps its own `reviewPolicy`, and
+    `copilot-advisory` and `external-bot` keep their behavior (#5720, #5723).
+    Migration: a new import now starts on `quiet-window`; to keep the Copilot
+    review wait, set `reviewPolicy` to `copilot-advisory` (deprecated since
+    0.21.0), and to shorten or drop the quiet-window wait, set
+    `reviewWait.quietWindow` (`PT0M` means no wait).
+  - `idd-doctor` now warns about deprecated policy settings. The deprecated
+    values and fields are `reviewPolicy` values `copilot-advisory` and
+    `external-bot`, `externalAdvisoryBot`, `advisoryWait`, and
+    `advisoryConvergence`; the schema marks each `deprecated`, and roadmap
+    `#5654` plans their removal no earlier than the third later minor release,
+    or at the next major release. A `v0.20.0` template config
+    (`copilot-advisory` plus `advisoryWait`) now gets two `WARN` lines. The exit
+    code does not change, because the warnings never count as errors
+    (#5688, #5722). Migration: none is required, because the warnings never fail
+    `idd-doctor`; to clear them, set `reviewPolicy` to `quiet-window` and drop
+    the deprecated settings you do not need, or keep them and accept the
+    warnings until they are removed.
+  - Under `copilot-advisory` with the default Copilot primary bot, a pull
+    request whose complete changed-file list is under `docs/` or `tests/`, with
+    no renamed file and no safety path (`src/`, `scripts/`, `bin/`,
+    `.github/workflows/`, `.github/idd/`, `.github/instructions/`,
+    `idd-template/`, `package.json`, `pnpm-lock.yaml`), that has no Copilot
+    review at all and no pending Copilot request, is now settled without one.
+    The advisory-convergence check passes, the advisory-wait outcome is
+    `SATISFIED`, and E14 does not request a review; at `v0.20.0` such a head
+    stayed pending, and the session requested Copilot and waited. No policy
+    setting turns this off, and `quiet-window` ignores it (#5517, #5538, #5558,
+    plus #5584, #5593, #5754; documented in #5521 and #5594). Migration: no IDD
+    setting turns the tier off; a repository that wants Copilot to review every
+    head keeps GitHub's automatic Copilot review on (the `copilot_code_review`
+    ruleset rule or the user setting), because the tier never settles a head
+    that has a pending Copilot request or an earlier Copilot review.
+  - Under `copilot-advisory`, a Copilot review request that exists only as a
+    GraphQL `reviewRequests` entry now holds the merge when its same-head marker
+    is at or past the pending window. The advisory-wait helper reports
+    `f3Outcome` `WAIT` where `v0.20.0` reported `SATISFIED`, and the pre-merge
+    readiness report now reads that list too. The shell fallback adds a GraphQL
+    read to AW1, which exits with status 2 when the read fails, is malformed, or
+    is truncated, and a non-boolean paging flag counts as malformed. On the
+    shell fallback, the E14 polling-loop text also names
+    `COPILOT_PENDING_GRAPHQL_ONLY` `true` with a same-head marker as an entry
+    condition and in its refresh list; the helper profile is unchanged by that
+    text. A waiver does not clear the hold (#5584, #5592, #5604, #5609, #5616).
+    Migration: the hold lasts while the GraphQL list names Copilot as a
+    requested reviewer and the REST list does not, and it ends when Copilot
+    reviews the head or the request is removed.
+  - `advisory-wait-state` and the manual advisory-wait procedure now read the
+    policy from the pull request's base branch, not from the working tree and
+    the user-global layers. A pull request that edits `.github/idd/config.json`
+    is no longer judged by its own values, and a failed non-404 read or a
+    malformed base file stops the helper with an `internal` failure
+    (#5757, #5759). Migration: merge changes to `.github/idd/config.json` into
+    the base branch before relying on them in a pull request's review wait, and
+    make sure `gh` can read repository contents.
+  - A review thread whose newest IDD reply says "Awaiting maintainer decision"
+    no longer counts as settled when it is resolved by an untrusted account. At
+    `v0.20.0` any resolved thread counted. Only an IDD agent login, a trusted
+    marker login, or an account with admin or maintain permission settles it
+    now; an advisory bot, a write-only collaborator, and an account whose lookup
+    fails do not. F2 and advisory-convergence hold, and the instructions tell
+    the session to reopen the thread (#5572, #5574, #5577). Migration: reopen
+    any Awaiting thread that an untrusted account resolved, wait for the
+    maintainer's decision, and then post a new settled reply.
+  - When `markerPrefix` is not `idd-skill`, `idd-doctor` warns about a
+    `commands` value that names a tool of this repository's own lint chain in
+    other than the documented form for that command name. The tools are now
+    `biome`, `dprint`, `markdownlint-cli2`, and `cspell`, where `biome` is new,
+    and the documented `fix-validate`, `pre-push-validate`, and
+    `post-fix-validate` forms now use Biome instead of `dprint`. An exact old
+    `dprint` form is therefore no longer exempt, and a `biome` command that
+    differs from the documented form for its command name is newly flagged. The
+    finding is a warning, and the exit code does not change (#5750). Migration:
+    none is required, and the warning is the only effect. The check compares
+    each `&&`-separated segment of a `commands` value. The segments exempt from
+    the warning are, for `fix-validate` and `post-fix-validate`, `npx biome
+    check --write --error-on-warnings`, `npx markdownlint-cli2 --fix "**/*.md"`,
+    `npx markdownlint-cli2 "**/*.md"`, and `npx cspell lint "**" --no-progress`;
+    and for `pre-push-validate`, `npx biome check --error-on-warnings`, `npx
+    markdownlint-cli2 "**/*.md"`, and `npx cspell lint "**" --no-progress`. Any
+    other command that names one of the four tools warns, and an adopter accepts
+    that warning.
+  - The C phase, in the standard and Lite profiles, now Rejects each critique
+    finding that names no evidence (a quoted line with its path and line, a
+    command and its output, a live GitHub record, or a concrete input whose
+    result contradicts an acceptance criterion) unless a quick check reproduces
+    it, and runs at most two critique passes (C6 returns to C1 only after the
+    first pass). The review-fix phase's E10 applies the same evidence rule. At
+    `v0.20.0` the loop repeated until a pass accepted no finding, or until only
+    Low findings remained once the loop count passed
+    `critiqueLoop.cPhaseLowSeveritySkipAfter` (default `2`).
+    `critiqueLoop.cPhaseLowSeveritySkipAfter` now has an effect only at the
+    value `1` (#5724, #5735, #5760, #5764). Migration: no setting restores the
+    longer loop; a repository that wants more critique passes edits C6 in its
+    copy of the standard and Lite work instructions.
+  - The completed-draft adversarial review in the issue-authoring skill is now
+    one round plus at most two scoped verification reviews, a finding counts
+    only with evidence, and the session stops and asks the operator whether one
+    more scoped verification review runs when a finding that breaks an
+    acceptance criterion or a safety invariant remains after the cap, or when a
+    late revision other than writing child numbers into a roadmap's `## Tracks`
+    changes more than wording. At `v0.20.0` the review repeated after every
+    substantive revision (#5731, #5761, #5765). Migration: no setting changes
+    the cap; after the cap, a session asks the operator before publishing only
+    when a finding that breaks an acceptance criterion or a safety invariant
+    remains or a late revision other than writing child numbers into a roadmap's
+    `## Tracks` changes more than wording, and the operator's answer decides
+    whether one more scoped verification review runs. Every other remaining
+    finding becomes a follow-up issue or a needs-decision item.
+- Document which consumers accept each helper-runtime `packageSpec` form,
+  qualify the pin verdict and the lowercase hex rule, and condition the
+  repository-local pin exemption (#5569, #5578, #5579).
+- Describe Biome, not dprint, as the Markdown formatter in the table-alignment
+  section of the policy constants guide, which now names the `biome-ignore
+  format: compact` comment (#5790).
+- Format the Markdown files under `idd-template/` with Biome. Their
+  `dprint-ignore` comments are replaced by `biome-ignore` comments where a
+  compact table remains, and many of the files were laid out again, so a
+  repository that formats imported IDD files with dprint may see formatting
+  differences after re-syncing and can exclude those files from dprint
+  (#5790, #5791, #5792, #5793, #5794, #5795, #5796, #5802, #5803, #5806).
+- Add guide text for the helper and review flows: which pull requests Resume
+  relates to an issue, how to recover a stale `idd-advisory-convergence` rollup
+  after the rerun budget is spent and how the companion refresh timing works,
+  the operator-question checklist in the issue-authoring copies, and the reasons
+  for evidence-grounded self-review with a round cap (#5560, #5617, #5618,
+  plus #5644, #5742, #5748).
+
+### Fixed
+
+- `idd-activation` no longer reports `binding-required` when `idd-onboard
+  --distribution bind` would refuse for the same session. It reports `not-ready`
+  with the recovery `migrate` or `none` instead, so the entry text no longer
+  loops on the refusal. This is a fix and not a default change: it applies only
+  where bind would refuse, where the old route looped on the refusal, and a
+  checkout whose bind can succeed still reports `binding-required` (#5565).
+- On Windows, `idd-onboard --distribution prepare` no longer exits with status 1
+  after it wrote the prepared set, because the prepared manifest is now read
+  through the no-follow helper (#5568).
+- The install plan names the kept unowned files, and the printed helper commands
+  use the commit-archive install spec instead of the unpublished package name
+  (#5566).
+- Refusal hints name the value each flag expects: a full commit SHA passed as
+  `--prior-base-ref` gets its own refusal, and the unclaim recovery hint gives
+  the full command (#5559).
+- Name `--allow-root` in the `idd-onboard --distribution` help and in the helper
+  docs (#5561).
+- `idd-doctor` no longer crashes on a `commands` entry named `constructor`
+  (#5772).
+
 ## [0.20.0] - 2026-12-06
 
 Release cut for the repository-local instruction opt-in. The opt-in is off by
