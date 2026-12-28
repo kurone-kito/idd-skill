@@ -1843,7 +1843,6 @@ future inventory reviews do not need to re-infer their role from code.
 
   Limits of the line comparison, each a reason to read the report as a lead
   rather than a verdict:
-
   - an overlay line identical to some previous-version line is not detected;
   - a reverted line that also occurs elsewhere in the import file counts as
     surviving;
@@ -4225,6 +4224,11 @@ The adopted helper boundaries are intentionally narrow:
 - with `--wait`, it polls inside the helper until the state settles or a
   bound of at most `PT8M` elapses, and stays read-only (see Advisory-wait
   evidence below)
+- its policy values (trusted marker actors, advisory bot logins, the review
+  policy and the wait windows) come from `.github/idd/config.json` at the PR's
+  base ref, never from the PR branch's working tree (#5753); a policy read
+  that fails for any reason other than a missing file ends the run with an
+  `internal` failure
 
 - `ci-wait-policy.mjs` is read-only, resolves `ciWait.*` defaults from
   `.github/idd/config.json`, and can evaluate whether the current rerun
@@ -4740,7 +4744,9 @@ Rules:
   `defer` still needs `--override` under `enforce`.
 - **Review-count cap.** Under `severity-tiered` without `--lite`, the
   helper reads `critiqueLoop.deferAllAfterRounds` and compares it with the
-  Copilot review count it already reads for the relax step. At or above the
+  Copilot review count it already reads for the relax step. Under
+  `reviewPolicy: quiet-window`, it counts counted reviews from any login.
+  At or above the
   cap it returns `verdict defer` with no `blocked` part for each scored
   finding that no block reason holds, except the safety class, which
   keeps with `blocked safety-class`.
@@ -6201,7 +6207,7 @@ marker field, and no change to any F2/F3 result. The tests whose names start
 with `scope-overrun historical evidence` in `tests/pre-merge-readiness.test.mts`
 pin the facts below against the unchanged `resolveScopeOverrunReadiness()`.
 
-<!-- dprint-ignore-start -->
+<!-- biome-ignore format: compact -->
 | Binding | What current records and live reads supply | Reconstructible from current records |
 | --- | --- | --- |
 | Claim identity | A record carries only a self-reported `agent=` token. `resolveScopeOverrunEvidence()` and the readiness input take no claim ID, and the audit reads every comment on the claimed issue. | No. An agent-id and timestamp comparison against `claimed-by` markers could approximate it, but no helper binds a record to one claim lineage. |
@@ -6212,7 +6218,6 @@ pin the facts below against the unchanged `resolveScopeOverrunReadiness()`.
 | Canonical path sets | The earlier set is the record's `files=` list, supplied by the caller through `--candidate-files` and never recomputed from Git. That flag is the live changed-path set, not the issue body's `## Candidate files` section. The current set is recomputed live from changed files, rename sources, sync targets, and generated mirrors read at the merge base. A lineage holds one set: every record must share `effort` and the sorted set, so a record with another set is `record-conflict`. When the recorded list and the live set differ, the scope-overrun blocker detail names both sorted lists. | Current set: yes. Earlier set: only as the author's list; no helper recomputes it at a recorded head, and the lineage cannot hold a second set for the current head. |
 | Record authorship | The GitHub comment author (`authorLogin`) is checked against the trusted marker actors resolved at audit time. `agent=` is self-reported, and a shared GitHub login cannot say which process or person wrote an unmarked comment. | Author login: yes. Which actor wrote it: no. |
 | Edit status | `lastEditedAt` must be explicitly `null` for each record and decision; any other value or an unknown one is `record-edited-or-unknown` or `decision-edited-or-unknown`. | Whether a comment was edited at all: yes. What an edited comment said before: no. |
-<!-- dprint-ignore-end -->
 
 For the historical pair, an earlier head over the estimate and a current head
 inside the declared scope with no owner acceptance of the current head, the
@@ -6531,7 +6536,7 @@ Recommendation: no existing source proves another owner decision. The exact comm
   discovery candidate, remove it from Candidates and continue the Decision
   Flow loop; an explicit-target caller follows A0-T's report-and-stop route.
   See the [A4.5 high-confidence coordination-close
-  path](../.github/instructions/idd-suitability.instructions.md#mutation-policy-and-coordination-rule)
+path](../.github/instructions/idd-suitability.instructions.md#mutation-policy-and-coordination-rule)
   for the evidence boundary and the helper-capable execution path.
 
 ### Claim approval evidence
@@ -8581,8 +8586,29 @@ to post it is the consuming track's job.
   `allRequiredPassing`, `anyRequiredPending`, `anyRequiredFailing`,
   `anyRequiredUnknown`, `requiredCheckSourcePinned`,
   `requiredCheckSourcePinnedUnresolved`, `protectionReadsUnreadable`,
-  and a top-level `status` of
-  `success|pending|failing|missing|no-required-checks|source-pinned|unreadable`)
+  an optional `serverSideGate` (see the plan-limited bullet below), and a
+  top-level `status` of
+  `success|pending|failing|missing|no-required-checks|source-pinned|unreadable|plan-limited`)
+- **Plan-limited protection reads**: when the branch-rules or
+  branch-protection read fails with a `403` whose text contains
+  `upgrade to github pro` (case-insensitive), the repository's plan has no
+  server-side gate, so the helper reads that failure as an empty list
+  instead of ending with an error. With `ciGate.substituteRequiredChecks`
+  unset, `status` is `plan-limited` and `protectionReadsUnreadable` is
+  `true`, which holds the gate. With the list set, the checks judged are
+  the declared names together with the names the readable reads give, the
+  hold is lifted, and `status` follows those names as usual. Either way
+  `serverSideGate` is `false`. A `403` with other text (for example
+  `Resource not accessible by integration` or a rate limit) and any other
+  failure still end the helper. A `404` read that is not trusted as empty
+  (`ciGate.trustEmptyProtectionReads`) keeps `status` at `unreadable` and
+  drops `serverSideGate`, with the list ignored. `serverSideGate` is also
+  absent when every read is readable, and the list is then ignored.
+  `pre-merge-readiness` reports the same field on its `ci` block and, when
+  no list is declared, names the plan limit in its `ci` blocker detail.
+  With no list declared, `post-idd-marker --type watermark --from-pr`
+  refuses with a `ci-read` reason that names the plan limit and the
+  setting, because no check result can clear the hold.
 - **Source-pinned required checks**: when a ruleset `workflows` rule or an
   app/integration-pinned classic required check is in force but cannot be
   enumerated by name, `requiredCheckSourcePinned` is `true` and `status` is
@@ -8614,7 +8640,8 @@ to post it is the consuming track's job.
   `status` is `unreadable`, taking precedence over every other status
   (including `success`) so a passing subset of a possibly incomplete
   required-check set is never reported as settled. An explicit `403` on
-  either read still fails the command closed with a non-zero exit,
+  either read that is not a recognized plan `403` (see the plan-limited
+  bullet above) still fails the command closed with a non-zero exit,
   unchanged from before. This command resolves `.github/idd/config.json`
   from the PR's trusted base ref (via the same `loadTrustedIddConfig`
   `pre-merge-readiness` uses, #2373), never the PR worktree's own local
@@ -9886,11 +9913,12 @@ dispositioned.
   `nextActions: []`. `ready` does not depend on this field, and
   `reasons[]` stays diagnostic state -- do not overload it.
 - **Review-policy applicability (`#2137`)**: this helper reads
-  `reviewPolicy` from `.github/idd/config.json`. Exact
-  `human-required` or `no-advisory` classifies the PR `not_applicable`
+  `reviewPolicy` from `.github/idd/config.json`. Exact `human-required`,
+  `no-advisory`, or `quiet-window` classifies the PR `not_applicable`
   (reasons `review-policy-human-required` /
-  `review-policy-no-advisory`) so `--assert` exits 0 through the
-  existing `scopeNotApplicable` path, not by faking `converged`.
+  `review-policy-no-advisory` / `review-policy-quiet-window`) so
+  `--assert` exits 0 through the existing `scopeNotApplicable` path, not
+  by faking `converged`.
   Copilot review/thread clauses do not apply; human approval and
   conversation resolution stay on branch protection and the phase
   files. `copilot-advisory`, absent, or an invalid value keep today's
@@ -10000,7 +10028,8 @@ dispositioned.
   decision-rule approval above); the terminal state alone never sets
   `ready: true`. A
   `not_applicable` applicability (including `reviewPolicy`
-  `human-required` / `no-advisory`) is an independent ready path and
+  `human-required` / `no-advisory` / `quiet-window`) is an independent
+  ready path and
   does not change this waiver rule. Observed incident:
   kurone-kito/idd-skill#1562. See `idd-advisory-wait.instructions.md`'s
   Terminal routing section for the full hold/rerun sequence.
@@ -10172,16 +10201,30 @@ the same order the `eligible` conjunction is written in
 `eligible` itself reduces from -- the array and the boolean are
 structurally unable to disagree.
 
-<!-- dprint-ignore-start -->
-| Token                                    | Fires when...                                                                                                                                          |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `scope-not-applicable`                    | `applicability.status` is `not_applicable` OR `indeterminate` (#1686) -- either `advisoryWait.convergenceScope: "idd-claimed"` and this PR has no verified linked claim/branch or has a broken/ambiguous claim linkage, or (#1906) `advisoryWait.exemptBotAuthoredPrs: true` under `"all-prs"` scope exempted a Bot-authored PR with no claim history. Offering a same-HEAD reroll is pointless in any of these cases. |
-| `review-pending`                          | The primary bot has not yet reviewed current HEAD (`pending: true`). Always co-occurs with `review-item-count-unknown` below, since an off-HEAD review reports no usable item count. |
-| `unresolved-copilot-threads`              | `threads.satisfied` is `false` -- at least one Copilot-authored thread is neither resolved nor validly dispositioned (a thread that holds a pending decision counts as resolved only when a trusted account resolved it). |
-| `missing-regular-comment-disposition`     | `dispositionEvidence.missingRegularCommentCount` is non-zero -- an outstanding regular (non-thread) PR comment still lacks a fresh disposition marker.  |
-| `review-item-count-unknown`               | The latest review's comment count is unavailable -- either the review is off-HEAD (co-firing with `review-pending` above, since `resolveLatestCopilotReviewClause` reports `itemCount: null` for any non-matching-HEAD review), or it is on current HEAD but the count itself is unavailable (a GraphQL nullable-field edge case). |
-| `review-item-count-not-positive`          | The latest review's `itemCount` is a known `0` AND `suppressedCount` (#1880) is also `0` -- already fully converged, nothing (posted or suppressed) to reroll for.                        |
-<!-- dprint-ignore-end -->
+- `scope-not-applicable`: `applicability.status` is `not_applicable` OR
+  `indeterminate` (#1686) -- either `advisoryWait.convergenceScope:
+  "idd-claimed"` and this PR has no verified linked claim/branch or has a
+  broken/ambiguous claim linkage, or (#1906) `advisoryWait.exemptBotAuthoredPrs:
+  true` under `"all-prs"` scope exempted a Bot-authored PR with no claim
+  history. Offering a same-HEAD reroll is pointless in any of these cases.
+- `review-pending`: The primary bot has not yet reviewed current HEAD (`pending:
+  true`). Always co-occurs with `review-item-count-unknown` below, since an
+  off-HEAD review reports no usable item count.
+- `unresolved-copilot-threads`: `threads.satisfied` is `false` -- at least one
+  Copilot-authored thread is neither resolved nor validly dispositioned (a
+  thread that holds a pending decision counts as resolved only when a trusted
+  account resolved it).
+- `missing-regular-comment-disposition`:
+  `dispositionEvidence.missingRegularCommentCount` is non-zero -- an outstanding
+  regular (non-thread) PR comment still lacks a fresh disposition marker.
+- `review-item-count-unknown`: The latest review's comment count is unavailable
+  -- either the review is off-HEAD (co-firing with `review-pending` above, since
+  `resolveLatestCopilotReviewClause` reports `itemCount: null` for any
+  non-matching-HEAD review), or it is on current HEAD but the count itself is
+  unavailable (a GraphQL nullable-field edge case).
+- `review-item-count-not-positive`: The latest review's `itemCount` is a known
+  `0` AND `suppressedCount` (#1880) is also `0` -- already fully converged,
+  nothing (posted or suppressed) to reroll for.
 
 **Updated by kurone-kito/idd-skill#2050** (revised after PR #2054 review --
 scoped to the LATEST review, not the PR-wide `copilotThreadCount`): when
@@ -10651,7 +10694,6 @@ same as `AW4`/`AW5`.
   (netlify, sentry, coderabbitai, codecov, cursor, claude) stayed queued for
   more than 70 minutes with no check run, the run list was empty, and the
   hold lasted until GitHub reported `CLEAN` on its own. The suite rules are:
-
   - A suite that has a check run is judged through that run, so it is never
     listed twice. Only the newest suite of each producer (its app, and the
     Actions workflow when there is one) governs, and suites that share the
@@ -12773,7 +12815,7 @@ trusted-marker data and a reviewer can rerun that computation. `Worker
 assertion` means the binding rests on what the worker wrote, or on a value that
 neither F2/F3 nor D2 rechecks against an owner act.
 
-<!-- dprint-ignore-start -->
+<!-- biome-ignore format: compact -->
 | Binding | Where it comes from | Trust | What it does not show |
 | --- | --- | --- | --- |
 | Active claim | The `claim-ownership` gate reads the trusted `claimed-by` markers and the activation nonce winner; D2 runs `resume-claim-routing --assert` with the worktree lock and token record | Verified evidence | Who owns the work. The scope audit takes no claim input, so a held claim does not soften the count, and a lost claim keeps its own blocker next to it |
@@ -12784,7 +12826,6 @@ neither F2/F3 nor D2 rechecks against an owner act.
 | Numerical audit | The `effort-candidate-file-limit` finding of `audit-authored-issue`, run on the body and on the body led by the canonical paths | Verified evidence | Intent, complexity, safety, or the ability to finish. It measures breadth only, and anyone can rerun the arithmetic |
 | Canonical change set | The pull request's changed files plus rename sources, minus sync targets and generated mirrors read at the merge base, in UTF-8 byte order | Verified evidence | That the paths serve the accepted intent. A different deliverable can reuse the same names and the same count |
 | B2 plan comment | A free-form comment the worker posts on the issue | Worker assertion | Anything the audit reads: neither F2/F3 nor D2 reads it, and the trusted-login filter cannot tell a worker's comment from an owner's when both post as one login |
-<!-- dprint-ignore-end -->
 
 A checksum, a self-authored plan, and matching file names do not by themselves
 show the same intent. Anyone can recompute a checksum from the public inputs,

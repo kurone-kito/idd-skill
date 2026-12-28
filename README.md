@@ -51,9 +51,10 @@ with no helper runtime.
   helper scripts you can read and audit.
 - **Agent choice** — works across GitHub Copilot, Claude Code, OpenAI
   Codex CLI, OpenCode, Grok Build, Cursor CLI, and Antigravity CLI
-  (formerly Gemini CLI);
+  (formerly Gemini CLI); the default review wait accepts reviews from any
+  bot or person and passes after a quiet window, and
   [review policy profiles](docs/idd-review-policy-profiles.md) let you
-  swap the default Copilot advisory gate.
+  choose another review policy.
 - **No service to operate** — no server, scheduler, or additional SaaS
   account; import the template files and start.
 

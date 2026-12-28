@@ -23,6 +23,7 @@
         "advisory-recovery",
         "advisory-reroll",
         "review-ack",
+        "review-wait-skip",
         "copilot-unavailable",
         "out-of-loop",
         "idd-hold",

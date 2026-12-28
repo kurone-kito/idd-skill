@@ -1417,7 +1417,7 @@ MISSING_REGULAR=$(printf '%s\n' "${COMMENTS_JSON}" "${DISPOSITION_JSON}" | jq -s
       and (((.body | sub("^\\s+"; "")) as $b
           | $b | (test("^<!--\\s*(claimed-by|unclaimed-by|review-watermark|review-baseline|zero-accepted-path-a-gate|idd-external-check-waiver|idd-local-validation-evidence):"; "i")
               or test("^<!--\\s*advisory-wait:")
-              or test("^(advisory-wait:|advisory-wait-recovery:|advisory-reroll:|review-ack:|copilot-unavailable:)")
+              or test("^(advisory-wait:|advisory-wait-recovery:|advisory-reroll:|review-ack:|review-wait-skip:|copilot-unavailable:)")
               or startswith("<!-- idd-cleanup-evidence:")))
         or ((.body | sub("^﻿"; "") | (split("\n") | .[0]) | sub("\\r$"; "") | sub("\\s+$"; ""))
             | IN("<!-- idd-live-status: current -->", "<!-- idd-live-status: historical -->", "<!-- idd-live-status-repair: v1 -->")));

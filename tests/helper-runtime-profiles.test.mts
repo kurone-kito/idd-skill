@@ -350,11 +350,11 @@ test('idd-doctor does not warn when commands match the documented worked-example
       ...REQUIRED_CONFIG_BASE,
       commands: {
         'fix-validate':
-          'npx dprint fmt "**/*.md" && npx markdownlint-cli2 --fix "**/*.md" && npx markdownlint-cli2 "**/*.md"',
+          'npx biome check --write --error-on-warnings && npx markdownlint-cli2 --fix "**/*.md" && npx markdownlint-cli2 "**/*.md"',
         'pre-push-validate':
-          'npx dprint check "**/*.md" && npx markdownlint-cli2 "**/*.md" && npx cspell lint "**" --no-progress',
+          'npx biome check --error-on-warnings && npx markdownlint-cli2 "**/*.md" && npx cspell lint "**" --no-progress',
         'post-fix-validate':
-          'npx dprint fmt "**/*.md" && npx markdownlint-cli2 --fix "**/*.md" && npx markdownlint-cli2 "**/*.md" && npx cspell lint "**" --no-progress',
+          'npx biome check --write --error-on-warnings && npx markdownlint-cli2 --fix "**/*.md" && npx markdownlint-cli2 "**/*.md" && npx cspell lint "**" --no-progress',
         'install-deps': 'true',
       },
     },
@@ -426,13 +426,13 @@ test('idd-doctor does not warn on a fix-validate that documents the cspell-only 
   );
 });
 
-test('idd-doctor still warns when a documented segment appears under the wrong command key', (t) => {
+test('idd-doctor warns on a leftover dprint fix-validate segment', (t) => {
   const root = createDoctorFixtureRepoFromConfig(
     {
       ...REQUIRED_CONFIG_BASE,
       commands: {
-        'fix-validate': 'npm run lint',
-        'pre-push-validate': 'npx dprint fmt "**/*.md"',
+        'fix-validate': 'npx dprint fmt "**/*.md"',
+        'pre-push-validate': 'npm run lint',
         'post-fix-validate': 'npm run test',
         'install-deps': 'true',
       },
@@ -445,6 +445,92 @@ test('idd-doctor still warns when a documented segment appears under the wrong c
   const report = runDoctor({ root, requireGithub: false });
 
   assert.equal(report.errors.length, 0);
+  assert.ok(
+    report.warnings.some((warning) =>
+      warning.includes(
+        'toolchain residue detected for marker prefix "example-team"',
+      ),
+    ),
+  );
+});
+
+test('idd-doctor warns on a Biome fix-validate segment that differs from the documented form', (t) => {
+  const root = createDoctorFixtureRepoFromConfig(
+    {
+      ...REQUIRED_CONFIG_BASE,
+      commands: {
+        'fix-validate': 'npx biome format --write .',
+        'pre-push-validate': 'npm run lint',
+        'post-fix-validate': 'npm run test',
+        'install-deps': 'true',
+      },
+    },
+    {
+      markerPrefix: 'example-team',
+    },
+  );
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const report = runDoctor({ root, requireGithub: false });
+
+  assert.equal(report.errors.length, 0);
+  assert.ok(
+    report.warnings.some((warning) =>
+      warning.includes(
+        'toolchain residue detected for marker prefix "example-team"',
+      ),
+    ),
+  );
+});
+
+test('idd-doctor still warns when a documented segment appears under the wrong command key', (t) => {
+  const root = createDoctorFixtureRepoFromConfig(
+    {
+      ...REQUIRED_CONFIG_BASE,
+      commands: {
+        'fix-validate': 'npm run lint',
+        'pre-push-validate': 'npx biome check --write --error-on-warnings',
+        'post-fix-validate': 'npm run test',
+        'install-deps': 'true',
+      },
+    },
+    {
+      markerPrefix: 'example-team',
+    },
+  );
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const report = runDoctor({ root, requireGithub: false });
+
+  assert.equal(report.errors.length, 0);
+  assert.ok(
+    report.warnings.some((warning) =>
+      warning.includes(
+        'toolchain residue detected for marker prefix "example-team"',
+      ),
+    ),
+  );
+});
+
+test('idd-doctor reports residue for a commands key that names an inherited property instead of throwing (#5751)', (t) => {
+  // `constructor` is not an own property of the documented-segments table,
+  // yet `table['constructor']` is `Object`, a function without `includes`.
+  const root = createDoctorFixtureRepoFromConfig(
+    {
+      ...REQUIRED_CONFIG_BASE,
+      commands: {
+        'fix-validate': 'npm run lint',
+        'pre-push-validate': 'npm run lint',
+        'post-fix-validate': 'npm run test',
+        'install-deps': 'true',
+        constructor: 'npx biome check',
+      },
+    },
+    {
+      markerPrefix: 'example-team',
+    },
+  );
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const report = runDoctor({ root, requireGithub: false });
+
   assert.ok(
     report.warnings.some((warning) =>
       warning.includes(
@@ -467,7 +553,7 @@ test('idd-doctor documented toolchain segments cover the config commands', () =>
       .split('&&')
       .map((segment) => segment.trim());
     for (const segment of segments) {
-      if (!/\b(?:dprint|markdownlint-cli2|cspell)\b/i.test(segment)) {
+      if (!/\b(?:biome|dprint|markdownlint-cli2|cspell)\b/i.test(segment)) {
         continue;
       }
       assert.ok(

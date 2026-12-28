@@ -26,6 +26,7 @@ import {
   resolveWaitFlags,
   waitForAdvisoryWaitState,
 } from '../src/scripts/advisory-wait-state.mts';
+import type { loadTrustedIddConfig } from '../src/scripts/idd-config.mts';
 import type { ChangedFilesRecord } from '../src/scripts/low-risk-tier-files.mts';
 import {
   NOW_FLAG_USAGE_MESSAGE,
@@ -1557,6 +1558,12 @@ interface GhStubOptions {
   failHeadFrom: number;
   /** GraphQL comment nodes served for the pull request. */
   commentNodes: unknown[];
+  /**
+   * Issue #5753: what the contents read of `.github/idd/config.json` at the
+   * base ref returns. `absent` (the default) is a 404, `error` is a 500, and
+   * an object is served as the file.
+   */
+  policyConfig?: 'absent' | 'error' | Record<string, unknown>;
 }
 
 function advisoryWaitGhStubBody(
@@ -1581,6 +1588,26 @@ if (args[0] === 'auth') {
 }
 if (args[0] === 'api' && args[1] === 'user') {
   process.stdout.write('viewer\\n');
+  process.exit(0);
+}
+if (args[0] === 'pr' && args[1] === 'view' && !args.includes('--jq')) {
+  // Issue #5753: the head, author and base ref read; it is not a head-SHA read.
+  process.stdout.write(JSON.stringify({
+    headRefOid: CONFIG.head,
+    author: { login: 'author' },
+    baseRefName: 'main',
+  }));
+  process.exit(0);
+}
+if (
+  args[0] === 'api' &&
+  String(args[1]).endsWith('/contents/.github/idd/config.json')
+) {
+  // Issue #5753: the policy read at the base ref.
+  const policy = CONFIG.policyConfig === undefined ? 'absent' : CONFIG.policyConfig;
+  if (policy === 'error') fail('Internal Server Error (HTTP 500)');
+  if (policy === 'absent') fail('Not Found (HTTP 404)');
+  process.stdout.write(Buffer.from(JSON.stringify(policy)).toString('base64') + '\\n');
   process.exit(0);
 }
 if (args[0] === 'pr' && args[1] === 'view') {
@@ -1728,6 +1755,9 @@ const WAIT_INPUT = {
   trustedMarkerLogins: '',
   claimId: '',
   agentId: '',
+  // Issue #5753: the policy is read at the base ref, so no file is loaded and
+  // the distributed defaults apply.
+  loadTrustedConfig: () => null,
 };
 const CLAIMED_WAIT_INPUT = {
   ...WAIT_INPUT,
@@ -1737,6 +1767,8 @@ const CLAIMED_WAIT_INPUT = {
 // The provider reads one run of the helper makes. Anything else is refused.
 const WAIT_READ_METHODS = new Set([
   'resolveViewerLoginSafe',
+  'getChangeRequestHeadShaAndAuthor',
+  'getRepositoryDefaultBranch',
   'getChangeRequestHeadSha',
   'listReviews',
   'getChangeRequestRequestedReviewerLogins',
@@ -1784,6 +1816,13 @@ function waitFixture(
   return {
     viewerLogin: 'idd-bot',
     changeRequestHeadShas: { [WAIT_PR]: WAIT_SHA },
+    changeRequestHeadShaAndAuthor: {
+      [WAIT_PR]: {
+        headSha: WAIT_SHA,
+        authorLogin: 'author',
+        baseRefName: 'main',
+      },
+    },
     reviews: { [WAIT_PR]: overrides.reviews ?? [] },
     comments: {
       [WAIT_PR]: [
@@ -1826,7 +1865,12 @@ function meteredPort(fixture: FakeProviderFixture): MeteredPort {
   return { port, reads: () => reads, denied };
 }
 
-/** Run `run` with the working directory set to an empty directory, so the policy is the distributed default. */
+/**
+ * Run `run` with the working directory set to an empty directory. Since issue
+ * #5753 the policy comes from `loadTrustedConfig` (a null loader gives the
+ * distributed default), so this only keeps a run away from the repository's
+ * own working tree.
+ */
 function withEmptyCwd<T>(run: () => T): T {
   const previous = process.cwd();
   const dir = mkdtempSync(join(tmpdir(), 'idd-aw-wait-'));
@@ -2338,6 +2382,70 @@ test('bin/idd-advisory-wait-state.mjs: a failing second read ends with the same 
   assert.equal(headReads, '3');
 });
 
+test('bin/idd-advisory-wait-state.mjs: a policy read at the base ref that fails with a non-404 error ends the run with the internal envelope (#5753)', () => {
+  const result = withAdvisoryWaitGhStub(
+    {
+      failHeadFrom: 99,
+      commentNodes: [],
+      policyConfig: 'error',
+    },
+    (cwd) =>
+      spawnHelperBinWithEnvelope('idd-advisory-wait-state.mjs', [...CLI_ARGS], {
+        cwd,
+      }),
+  );
+  assert.notEqual(result.status, 0, JSON.stringify(result));
+  assert.equal(result.stdout, '', 'no report is printed');
+  assert.ok(result.envelope, JSON.stringify(result));
+  // A loader error is neither a transport nor a not-found failure: the
+  // loader rethrows a plain error, so the helper classifies it `internal`.
+  assert.equal(result.envelope.kind, 'internal', JSON.stringify(result));
+  assert.match(
+    String(result.envelope.message),
+    /cannot confirm \.github\/idd\/config\.json/,
+  );
+});
+
+test('bin/idd-advisory-wait-state.mjs: the policy comes from the base ref, not from the working tree (#5753)', () => {
+  const printed = (
+    policyConfig: GhStubOptions['policyConfig'],
+    workingTree: Record<string, unknown> | null,
+  ) => {
+    const result = withAdvisoryWaitGhStub(
+      { failHeadFrom: 99, commentNodes: [], policyConfig },
+      (cwd) => {
+        if (workingTree !== null) {
+          mkdirSync(join(cwd, '.github', 'idd'), { recursive: true });
+          writeFileSync(
+            join(cwd, '.github', 'idd', 'config.json'),
+            JSON.stringify(workingTree),
+          );
+        }
+        return spawnHelperBinWithEnvelope(
+          'idd-advisory-wait-state.mjs',
+          [...CLI_ARGS],
+          { cwd },
+        );
+      },
+    );
+    assert.equal(result.status, 0, JSON.stringify(result));
+    return JSON.parse(result.stdout) as Record<string, unknown>;
+  };
+  // The base ref holds requestCap 9; the working tree holds 7.
+  assert.equal(
+    printed(
+      { advisoryWait: { requestCap: 9 } },
+      { advisoryWait: { requestCap: 7 } },
+    ).requestCap,
+    9,
+  );
+  // No file at the base ref: the defaults, whatever the working tree holds.
+  assert.equal(
+    printed('absent', { advisoryWait: { requestCap: 7 } }).requestCap,
+    30,
+  );
+});
+
 // --- #4378: the instruction sentence and the helper reference ----------------
 
 const ADVISORY_WAIT_DOC_COPIES = [
@@ -2348,7 +2456,6 @@ const MERGE_INSTRUCTION_DOC_COPIES = [
   'idd-template/.github/instructions/idd-merge.instructions.md',
   '.github/instructions/idd-merge.instructions.md',
 ] as const;
-const CALLER_MAPPING_END = '<!-- dprint-ignore-end -->';
 const WAIT_ROW =
   "| `WAIT` | wait for Copilot's review; rerun `idd-advisory-convergence`; resume D4 | continue polling | poll then restart F2 from top | do not merge; return to F2 |";
 
@@ -2358,15 +2465,23 @@ for (const path of ADVISORY_WAIT_DOC_COPIES) {
     assert.equal(doc.split(WAIT_ROW).length - 1, 1, 'the WAIT row changed');
     const heading = doc.indexOf('### Caller mapping');
     assert.notEqual(heading, -1);
-    const tableEnd = doc.indexOf(CALLER_MAPPING_END, heading);
-    assert.notEqual(tableEnd, -1);
+    // The table is the run of consecutive lines that start with `|`, from the
+    // first such line after the heading; it ends with the last of them.
+    const lines = doc.slice(heading).split('\n');
+    const first = lines.findIndex((line) => line.startsWith('|'));
+    assert.notEqual(first, -1, 'no table after the heading');
+    let last = first;
+    while (last + 1 < lines.length && lines[last + 1].startsWith('|')) {
+      last += 1;
+    }
+    const tableEnd = heading + lines.slice(0, last + 1).join('\n').length;
     assert.ok(
       tableEnd > doc.indexOf(WAIT_ROW),
       'the sentence is not in the table',
     );
-    // The first paragraph after the table, with dprint's line wrapping undone.
+    // The first paragraph after the table, with line wrapping undone.
     const paragraph = doc
-      .slice(tableEnd + CALLER_MAPPING_END.length)
+      .slice(tableEnd)
       .trim()
       .split(/\n\s*\n/)[0]
       .replace(/\s+/g, ' ');
@@ -2440,13 +2555,18 @@ test('F3 requires claim-bound stale recovery evidence before allowing a merge', 
 
 // --- #5525: the settled low-risk tier flag ----------------------------------
 
-/** A changed-file record as the production reader returns it. */
+/**
+ * A changed-file record as the production reader returns it. A `complete`
+ * record names the head it was read at, which is the head of the fixtures
+ * ({@link WAIT_SHA}) unless a test passes another one (kurone-kito/idd-skill#5589).
+ */
 function changedRecord(
   paths: string[],
   previousPaths: string[] = [],
   state: 'complete' | 'files-unknown' = 'complete',
+  headRefOid: string | null = state === 'complete' ? WAIT_SHA : null,
 ): ChangedFilesRecord {
-  return { number: WAIT_PR, state, paths, previousPaths };
+  return { number: WAIT_PR, state, paths, previousPaths, headRefOid };
 }
 
 const LOW_RISK_RECORD = changedRecord(['docs/guide.md']);
@@ -2514,25 +2634,14 @@ function recoveryMarkerComment(
   };
 }
 
-/** Run `run` in an empty directory whose policy config holds `advisoryWait`. */
-function withAdvisoryConfigCwd<T>(
+/**
+ * A loader for the pull request's base ref whose policy config holds
+ * `advisoryWait` (issue #5753: the helper never reads the working tree).
+ */
+function advisoryLoader(
   advisoryWait: Record<string, unknown>,
-  run: () => T,
-): T {
-  const previous = process.cwd();
-  const dir = mkdtempSync(join(tmpdir(), 'idd-aw-config-'));
-  mkdirSync(join(dir, '.github', 'idd'), { recursive: true });
-  writeFileSync(
-    join(dir, '.github', 'idd', 'config.json'),
-    JSON.stringify({ advisoryWait }),
-  );
-  process.chdir(dir);
-  try {
-    return run();
-  } finally {
-    process.chdir(previous);
-    rmSync(dir, { recursive: true, force: true });
-  }
+): typeof loadTrustedIddConfig {
+  return (() => ({ advisoryWait })) as typeof loadTrustedIddConfig;
 }
 
 /** A port whose `listReviews` answers `responses` in call order, then repeats the last. */
@@ -2574,6 +2683,76 @@ test('#5525 flag: a settled head with no Copilot review and no same-head marker 
   assert.deepEqual(validate(report, advisoryWaitStateSchema), []);
 });
 
+// --- kurone-kito/idd-skill#5589: the files must be bound to the head -------
+
+test('#5589 flag: files read at another head give no exemption, though every head check returns the captured head (A to B to A)', () => {
+  // The captured head is WAIT_SHA (A). The record describes B's docs-only list,
+  // the independent read agrees with it, and the head read after both returns A.
+  const stub = readerStub(
+    changedRecord(['docs/guide.md'], [], 'complete', WAIT_OTHER_SHA),
+  );
+  const report = withEmptyCwd(() =>
+    readAdvisoryWaitState(meteredPort(settledFixture()).port, {
+      ...WAIT_READ,
+      readChangedFilesRecord: stub.reader,
+    }),
+  );
+  assert.equal(report.outcome, 'REQUEST_NEEDED');
+  assert.equal(stub.calls.length, 1);
+});
+
+for (const [name, record] of [
+  ['no head', changedRecord(['docs/guide.md'], [], 'complete', null)],
+  [
+    'a head that is not a commit name',
+    changedRecord(['docs/guide.md'], [], 'complete', 'not-a-commit'),
+  ],
+] as const) {
+  test(`#5589 flag: a record with ${name} gives no exemption`, () => {
+    const stub = readerStub(record);
+    const report = withEmptyCwd(() =>
+      readAdvisoryWaitState(meteredPort(settledFixture()).port, {
+        ...WAIT_READ,
+        readChangedFilesRecord: stub.reader,
+      }),
+    );
+    assert.equal(report.outcome, 'REQUEST_NEEDED');
+  });
+}
+
+test('#5589 flag: a record at the captured head in another letter case still settles the head', () => {
+  // WAIT_SHA is made of digits, so its upper-case form is the same string.
+  // This head holds letters, so the two spellings differ and the case-blind
+  // comparison at the wait site is what lets the record bind.
+  const lettered = 'ab'.repeat(20);
+  assert.notEqual(lettered.toUpperCase(), lettered);
+  const fixture = {
+    ...settledFixture(),
+    changeRequestHeadShas: { [WAIT_PR]: lettered },
+  };
+  const stub = readerStub(
+    changedRecord(['docs/guide.md'], [], 'complete', lettered.toUpperCase()),
+  );
+  const report = withEmptyCwd(() =>
+    readAdvisoryWaitState(meteredPort(fixture).port, {
+      ...WAIT_READ,
+      readChangedFilesRecord: stub.reader,
+    }),
+  );
+  assert.equal(report.outcome, 'SATISFIED');
+  // Control: the same head with a record at another head is refused.
+  const other = readerStub(
+    changedRecord(['docs/guide.md'], [], 'complete', 'cd'.repeat(20)),
+  );
+  const refused = withEmptyCwd(() =>
+    readAdvisoryWaitState(meteredPort(fixture).port, {
+      ...WAIT_READ,
+      readChangedFilesRecord: other.reader,
+    }),
+  );
+  assert.equal(refused.outcome, 'REQUEST_NEEDED');
+});
+
 for (const [name, record] of [
   ['null', null],
   ['files-unknown', changedRecord([], [], 'files-unknown')],
@@ -2596,22 +2775,20 @@ test('#5525 flag: with the cap reached, a settled head keeps the secondary reque
     comments: [markerComment(2, WAIT_OTHER_SHA, 30)],
   });
   const config = { requestCap: 1, secondaryBotLogin: 'secondary-bot' };
-  const flagged = withAdvisoryConfigCwd(config, () =>
-    readAdvisoryWaitState(meteredPort(fixture).port, {
-      ...WAIT_READ,
-      readChangedFilesRecord: readerStub(LOW_RISK_RECORD).reader,
-    }),
-  );
+  const flagged = readAdvisoryWaitState(meteredPort(fixture).port, {
+    ...WAIT_READ,
+    readChangedFilesRecord: readerStub(LOW_RISK_RECORD).reader,
+    loadTrustedConfig: advisoryLoader(config),
+  });
   assert.equal(flagged.requestCap, 1);
   assert.deepEqual(flagged.secondaryBotLogins, ['secondary-bot']);
   assert.equal(flagged.outcome, 'SATISFIED');
   assert.equal(flagged.secondaryRequestNeeded, true);
-  const unflagged = withAdvisoryConfigCwd(config, () =>
-    readAdvisoryWaitState(meteredPort(fixture).port, {
-      ...WAIT_READ,
-      readChangedFilesRecord: readerStub(null).reader,
-    }),
-  );
+  const unflagged = readAdvisoryWaitState(meteredPort(fixture).port, {
+    ...WAIT_READ,
+    readChangedFilesRecord: readerStub(null).reader,
+    loadTrustedConfig: advisoryLoader(config),
+  });
   assert.equal(unflagged.outcome, 'CAP_EXHAUSTED');
   assert.equal(unflagged.secondaryRequestNeeded, true);
 });
@@ -2807,14 +2984,11 @@ test('#5525 flag: a safety path in the changed-file record keeps the flag false'
 
 test('#5525 flag: a non-default primary bot never reads the changed files', () => {
   const stub = readerStub(LOW_RISK_RECORD);
-  const report = withAdvisoryConfigCwd(
-    { primaryBotLogin: 'coderabbitai' },
-    () =>
-      readAdvisoryWaitState(meteredPort(settledFixture()).port, {
-        ...WAIT_READ,
-        readChangedFilesRecord: stub.reader,
-      }),
-  );
+  const report = readAdvisoryWaitState(meteredPort(settledFixture()).port, {
+    ...WAIT_READ,
+    readChangedFilesRecord: stub.reader,
+    loadTrustedConfig: advisoryLoader({ primaryBotLogin: 'coderabbitai' }),
+  });
   assert.equal(report.outcome, 'REQUEST_NEEDED');
   assert.deepEqual(stub.calls, []);
   // Control: under the default bot the same head settles and reads the files.
@@ -2895,27 +3069,25 @@ test('#5525 stale verdict: a settled head at the recovery cap is not-applicable,
     changedFiles: { [WAIT_PR]: ['docs/guide.md'] },
   };
   const config = { recoveryCycleCap: 1 };
-  const flagged = withAdvisoryConfigCwd(config, () =>
-    readAdvisoryWaitState(meteredPort(fixture).port, {
-      ...CLAIMED_WAIT_INPUT,
-      now: '',
-      clock: () => WAIT_START_MS,
-      readChangedFilesRecord: readerStub(LOW_RISK_RECORD).reader,
-    }),
-  );
+  const flagged = readAdvisoryWaitState(meteredPort(fixture).port, {
+    ...CLAIMED_WAIT_INPUT,
+    now: '',
+    clock: () => WAIT_START_MS,
+    readChangedFilesRecord: readerStub(LOW_RISK_RECORD).reader,
+    loadTrustedConfig: advisoryLoader(config),
+  });
   assert.equal(flagged.copilotRecovery.remainingBudget, 0);
   assert.deepEqual(flagged.staleRequestRecovery, {
     action: 'not-applicable',
     reason: 'low-risk-tier-head',
   });
-  const unflagged = withAdvisoryConfigCwd(config, () =>
-    readAdvisoryWaitState(meteredPort(fixture).port, {
-      ...CLAIMED_WAIT_INPUT,
-      now: '',
-      clock: () => WAIT_START_MS,
-      readChangedFilesRecord: readerStub(null).reader,
-    }),
-  );
+  const unflagged = readAdvisoryWaitState(meteredPort(fixture).port, {
+    ...CLAIMED_WAIT_INPUT,
+    now: '',
+    clock: () => WAIT_START_MS,
+    readChangedFilesRecord: readerStub(null).reader,
+    loadTrustedConfig: advisoryLoader(config),
+  });
   assert.deepEqual(unflagged.staleRequestRecovery, {
     action: 'cap-exhausted',
     reason: 'recovery-cap-exhausted',
@@ -3085,7 +3257,7 @@ for (const method of [
   });
 }
 
-test('#5525 second read: agreeing paths and renamed-from paths keep the flag, so the outcome is SATISFIED', () => {
+test('#5525 second read: agreeing paths and renamed-from paths no longer keep the flag, because a renamed file is refused the exemption (#5589)', () => {
   const fixture = {
     ...settledFixture(),
     changedFiles: { [WAIT_PR]: ['docs/new.md'] },
@@ -3098,7 +3270,9 @@ test('#5525 second read: agreeing paths and renamed-from paths keep the flag, so
       readChangedFilesRecord: stub.reader,
     }),
   );
-  assert.equal(report.outcome, 'SATISFIED');
+  // The rename sources come from a read that names no head, so the record is
+  // not bound to the head and the docs-only rename loses the exemption.
+  assert.equal(report.outcome, 'REQUEST_NEEDED');
   assert.deepEqual(stub.calls, [['o', 'r', WAIT_PR]]);
 });
 

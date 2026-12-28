@@ -108,13 +108,24 @@
     },
     "reviewPolicy": {
       "type": "string",
-      "enum": [
-        "copilot-advisory",
-        "human-required",
-        "no-advisory",
-        "external-bot"
+      "oneOf": [
+        {
+          "enum": [
+            "quiet-window",
+            "human-required",
+            "no-advisory"
+          ]
+        },
+        {
+          "enum": [
+            "copilot-advisory",
+            "external-bot"
+          ],
+          "deprecated": true,
+          "description": "Deprecated since 0.21.0; use quiet-window."
+        }
       ],
-      "description": "Selects the PR review-authority profile enforced by the E/F-phase instructions. Required; the distributed default is the Copilot-advisory profile, where CI, branch protection, and claim checks still gate the merge. `advisory-convergence` also reads this field: `human-required` and `no-advisory` make the check `not_applicable` (ready without Copilot clauses); `copilot-advisory`, `external-bot`, absent, or an invalid value keep today's Copilot/`primaryBotLogin` applicability. Do not register `idd-advisory-convergence` as a required check unless this policy actually wants an advisory-bot gate."
+      "description": "Selects the PR review-authority profile enforced by the E/F-phase instructions. Required; the distributed default is the quiet-window profile, where CI, branch protection, and claim checks still gate the merge. `advisory-convergence` also reads this field: `human-required`, `no-advisory`, and `quiet-window` make the check `not_applicable` (ready without Copilot clauses); `copilot-advisory`, `external-bot`, absent, or an invalid value keep today's Copilot/`primaryBotLogin` applicability. Do not register `idd-advisory-convergence` as a required check unless this policy actually wants an advisory-bot gate. `quiet-window` makes the review wait follow the reviewWait settings and is the only value that reads them. The values copilot-advisory and external-bot are deprecated."
     },
     "threadResolutionPolicy": {
       "type": "string",
@@ -271,7 +282,8 @@
     "externalAdvisoryBot": {
       "type": "string",
       "minLength": 1,
-      "description": "Free-text record naming an external advisory bot for a non-default review policy, kept for onboarding and documentation. Optional; `advisoryWait.primaryBotLogin` is the field the advisory-wait runtime actually reads."
+      "deprecated": true,
+      "description": "Deprecated since 0.21.0; the quiet-window review wait does not read it. Free-text record naming an external advisory bot for a non-default review policy, kept for onboarding and documentation. Optional; `advisoryWait.primaryBotLogin` is the field the advisory-wait runtime actually reads."
     },
     "maintainerApprovalActorPolicy": {
       "type": "string",
@@ -468,7 +480,38 @@
           "description": "Declaration-scoped `advisoryWait` timing overrides (#2554), applied only while an active outage declaration (top-level `providerOutage`) covers the idd-advisory-convergence service. Optional; omitting it keeps `terminalWindow` unconditional."
         }
       },
-      "description": "Container for Copilot/primary-bot advisory review timing, caps, and bot identity. Optional; omitting any nested key keeps that key's own distributed default."
+      "deprecated": true,
+      "description": "Deprecated since 0.21.0; the quiet-window review wait does not read it. Container for Copilot/primary-bot advisory review timing, caps, and bot identity. Optional; omitting any nested key keeps that key's own distributed default."
+    },
+    "reviewWait": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "quietWindow": {
+          "type": "string",
+          "pattern": "^P(?=(?:\\d+D|T\\d+[HM]))(?:\\d+D)?(?:T(?=\\d+[HM])(?:\\d+H)?(?:\\d+M)?)?$",
+          "description": "Whole-minute ISO 8601 duration with no new review activity after which the review wait ends. PT0M means no wait. Optional; defaults to PT30M."
+        },
+        "requestReviewers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^/\\s]+$"
+          },
+          "description": "User or bot logins whose review is requested through GitHub after the pull request opens and after each push. Team entries are not supported. Optional; defaults to an empty list."
+        },
+        "expectedReviewers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^/\\s]+$"
+          },
+          "description": "Logins that review without being requested, such as review apps; the early exit waits for each of them to review the current head. Optional; defaults to an empty list."
+        }
+      },
+      "description": "Review-wait settings, read only when reviewPolicy is quiet-window. The wait ends when no review activity has appeared for quietWindow, when every known reviewer has reviewed the current head, or when the operator skips it for that head."
     },
     "advisoryConvergence": {
       "type": "object",
@@ -485,7 +528,8 @@
           "description": "ISO 8601 duration ceiling, across all re-checks, for the same bounded poll. Optional; defaults to `PT10M` (#3944: a re-review of a new head needs 3 to 7 minutes, so the former `PT60S` ceiling was raised)."
         }
       },
-      "description": "Container for the idd-advisory-convergence required check's own short, bounded Copilot-review poll (#2333). Optional; omitting any nested key keeps that key's own distributed default."
+      "deprecated": true,
+      "description": "Deprecated since 0.21.0; the quiet-window review wait does not read it. Container for the idd-advisory-convergence required check's own short, bounded Copilot-review poll (#2333). Optional; omitting any nested key keeps that key's own distributed default."
     },
     "ciWait": {
       "type": "object",
@@ -597,6 +641,17 @@
         "allowNoRequiredChecksInGlobalOnly": {
           "type": "boolean",
           "description": "Opt-in toggle (issue #4011) that lets a global-only run with zero required checks pass the CI gate (default false; absent means false). Default `false` keeps the gate fail-closed: a repository with no required checks and no present check runs is held as `noRequiredChecksConfigured`. The toggle passes that state only when the global-only profile is active (`pre-merge-readiness --global-only` with the activation and base/head workflow checks of docs/global-only-profile.md) AND no present check run exists (`presentRunConclusion` is `none`). A pending or failing present run still holds the gate, and so does an unprotected run outside the global-only profile. The readiness output names this setting when it is the reason the gate passed. Set `true` only when the repository operator has recorded that this profile may merge with no required check; this is a git-committed, human-authorized decision, not a runtime check."
+        },
+        "substituteRequiredChecks": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S",
+            "description": "The exact name of a check run or commit status, for example `local/ci`. Each entry must contain a non-whitespace character; there is no glob and no match mode."
+          },
+          "description": "Optional list of required check names (exact, no glob) that the CI gate uses when the server-side required checks cannot be read because the repository's plan removed rulesets and branch protection. It counts only in that plan-limited case, a repository whose protection reads succeed ignores it, and it never replaces a readable required-check set. Absent means unset; an empty array, a non-array, or an entry that is empty or whitespace-only normalizes to unset."
         }
       },
       "description": "Container for repo-external CI-check classification and the maintainer-authorized external-check waiver policy. Optional; omitting it keeps no external overrides and disabled waivers."
@@ -844,7 +899,7 @@
         "cPhaseLowSeveritySkipAfter": {
           "type": "integer",
           "minimum": 1,
-          "description": "Loop-count threshold after which C4 may skip remaining Low-severity Accepted findings, once the objective diff validation floor has also passed. Optional; defaults to `2`."
+          "description": "Loop-count threshold after which C4 may skip remaining Low-severity Accepted findings, once the objective diff validation floor has also passed. Optional; defaults to `2`. Since the C phase runs at most two critique passes, only the value 1 has an effect."
         },
         "e10NoProgressHoldAfter": {
           "type": "integer",
@@ -863,7 +918,7 @@
         "deferAfterRounds": {
           "type": "integer",
           "minimum": 1,
-          "description": "Review-fix loop round-count threshold (counted from the pull request's total, paginated `copilot-pull-request-reviewer[bot]` review-submission count, PR-wide, not scoped to one claim-id lineage) at or above which E4/E5 dispositions a still-undispositioned wording-only Low-severity PATH A item (a change to wording or formatting only, changing no behavior) `Reject (defer)` into a bundled follow-up issue instead of accepting it when neither adopt-now clause (a) nor (b) holds. Factual and correctness findings are not subject to this mandatory rule and keep their existing eligibility and judgment, as do other Low-severity items. Never affects Medium/High-severity items or an item already Accepted and mid-fix from an earlier round (see `e10NoProgressHoldAfter` above). Optional; defaults to `12` — recalibrated from `15` using a month of real review-fix-loop data; see `docs/idd-design-rationale.md`."
+          "description": "Review-fix loop round-count threshold (counted from the pull request's total, paginated `copilot-pull-request-reviewer[bot]` review-submission count, PR-wide, not scoped to one claim-id lineage) at or above which E4/E5 dispositions a still-undispositioned wording-only Low-severity PATH A item (a change to wording or formatting only, changing no behavior) `Reject (defer)` into a bundled follow-up issue instead of accepting it when neither adopt-now clause (a) nor (b) holds. Factual and correctness findings are not subject to this mandatory rule and keep their existing eligibility and judgment, as do other Low-severity items. Never affects Medium/High-severity items or an item already Accepted and mid-fix from an earlier round (see `e10NoProgressHoldAfter` above). Optional; defaults to `12` — recalibrated from `15` using a month of real review-fix-loop data; see `docs/idd-design-rationale.md`. Under `reviewPolicy: quiet-window`, the count covers counted reviews from any login instead."
         },
         "deferByUrgency": {
           "type": "string",
@@ -878,7 +933,7 @@
         "deferAllAfterRounds": {
           "type": ["integer", "null"],
           "minimum": 1,
-          "description": "Review-count cap for `deferByUrgency: \"severity-tiered\"` (#4750). An integer of at least 1, compared with the same pull-request-wide, paginated `copilot-pull-request-reviewer[bot]` review count that `deferRelaxAtRounds` uses. Default: 5. JSON `null` turns the cap off; `0` is rejected. The cap is reached at or above the value: every PATH A finding defers at any relax step, except a safety-class finding, which is kept. The existing exclusions keep their verdicts: PATH B, `--scope-fence`, `--protected-authority`, `--accepted-mid-fix`, and an awaiting-maintainer-decision hold (which this helper never sets). Adopt-now condition (d) and `--adopt-now` then turn no defer into keep. The cap acts only under `severity-tiered` and never with `--lite`, which reads no review count. Optional."
+          "description": "Review-count cap for `deferByUrgency: \"severity-tiered\"` (#4750). An integer of at least 1, compared with the same pull-request-wide, paginated `copilot-pull-request-reviewer[bot]` review count that `deferRelaxAtRounds` uses. Default: 5. JSON `null` turns the cap off; `0` is rejected. The cap is reached at or above the value: every PATH A finding defers at any relax step, except a safety-class finding, which is kept. The existing exclusions keep their verdicts: PATH B, `--scope-fence`, `--protected-authority`, `--accepted-mid-fix`, and an awaiting-maintainer-decision hold (which this helper never sets). Adopt-now condition (d) and `--adopt-now` then turn no defer into keep. The cap acts only under `severity-tiered` and never with `--lite`, which reads no review count. Optional. Under `reviewPolicy: quiet-window`, the helper counts counted reviews from any login instead of only `copilot-pull-request-reviewer[bot]` reviews."
         },
         "deferRelaxAtRounds": {
           "type": ["array", "null"],
@@ -887,7 +942,7 @@
             "type": "integer",
             "minimum": 1
           },
-          "description": "Wave gradient for `deferByUrgency: \"severity-tiered\"`: one or two strictly ascending positive integers (default `[4]`; JSON `null` turns the gradient off), the pull request's PR-wide, paginated `copilot-pull-request-reviewer[bot]` review counts (the same count `deferAfterRounds` uses) at which the rule relaxes. A pull request's relax step is the number of thresholds less than or equal to its review count, so `[4, 7]` gives step 1 at counts 4 to 6 and step 2 at 7 and above. Each step raises the highest urgency at which a tier may still defer, and from step 1 a High-tier finding of `high` urgency and a safety-class finding never defer under `deferByUrgency` (`deferAfterRounds` is unchanged); see `docs/idd-review-policy-profiles.md`. The cap takes precedence over this gradient at or above `deferAllAfterRounds` (see `deferByUrgency`). Has no effect unless `deferByUrgency` is `severity-tiered`. Optional; defaults to `[4]`. JSON `null` turns the gradient off, and the helper treats an invalid value, such as more than two entries or entries that are not strictly ascending, the same way (the schema cannot express that length and order, so the helper enforces it)."
+          "description": "Wave gradient for `deferByUrgency: \"severity-tiered\"`: one or two strictly ascending positive integers (default `[4]`; JSON `null` turns the gradient off), the pull request's PR-wide, paginated `copilot-pull-request-reviewer[bot]` review counts (the same count `deferAfterRounds` uses) at which the rule relaxes. A pull request's relax step is the number of thresholds less than or equal to its review count, so `[4, 7]` gives step 1 at counts 4 to 6 and step 2 at 7 and above. Each step raises the highest urgency at which a tier may still defer, and from step 1 a High-tier finding of `high` urgency and a safety-class finding never defer under `deferByUrgency` (`deferAfterRounds` is unchanged); see `docs/idd-review-policy-profiles.md`. The cap takes precedence over this gradient at or above `deferAllAfterRounds` (see `deferByUrgency`). Has no effect unless `deferByUrgency` is `severity-tiered`. Optional; defaults to `[4]`. JSON `null` turns the gradient off, and the helper treats an invalid value, such as more than two entries or entries that are not strictly ascending, the same way (the schema cannot express that length and order, so the helper enforces it). Under `reviewPolicy: quiet-window`, the helper counts counted reviews from any login instead of only `copilot-pull-request-reviewer[bot]` reviews."
         },
         "deferNeedsDecision": {
           "type": "string",

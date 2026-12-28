@@ -302,13 +302,12 @@ otherwise read repo `.github/idd/config.json`. Repo-only:
 Read `mergeGate`, `ciGate`, and trusted-base from PR base; stop if the
 repo config fails canonical schema.
 
-<!-- dprint-ignore -->
 Absent values keep the gate enabled and default approval actors to `owners-and-maintainers-only`.
 
 `node scripts/<name>.mjs` means `vendored-node`; other profiles:
 `docs/idd-helper-scripts.md`.
 
-<!-- dprint-ignore-start -->
+<!-- biome-ignore format: compact -->
 | Name | Entries |
 | --- | --- |
 | **fix-validate** | `commands.fix-validate` |
@@ -317,7 +316,6 @@ Absent values keep the gate enabled and default approval actors to `owners-and-m
 | **install-deps** | `commands.install-deps` |
 | **issue-scope** | `roadmap-first` |
 | **orphan-first-policy** | `none` |
-<!-- dprint-ignore-end -->
 
 **Full-profile validation.** Read `commands` and
 `localExec.admission.testCommand` from repo `.github/idd/config.json`;
@@ -358,7 +356,7 @@ else `true`. Others: `true`.
 
 Read this file, the appendix unless routed to `lite/`, then your phase file.
 
-<!-- dprint-ignore-start -->
+<!-- biome-ignore format: compact -->
 | Situation | Read this file |
 | --- | --- |
 | Starting fresh with a static fan-out candidate (see [live execution-mode decision](../../docs/idd-workflow.md#live-capability-decision)) | `idd-orchestrator.instructions.md` (select the live execution mode before fan-out setup), then `idd-discover.instructions.md` |
@@ -377,7 +375,6 @@ Read this file, the appendix unless routed to `lite/`, then your phase file.
 | Ready for pre-merge gate check | `idd-pre-merge.instructions.md` |
 | All pre-merge conditions satisfied | `idd-merge-handoff.instructions.md` (F2.5) |
 | Autonomous merge path confirmed | `idd-merge.instructions.md` (F3–F5) |
-<!-- dprint-ignore-end -->
 
 **Fan-out mode selection:** A worker-table row is a support hint, not proof
 that the current session can use that mechanism. For a static fan-out

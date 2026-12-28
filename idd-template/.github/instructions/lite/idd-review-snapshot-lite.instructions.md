@@ -1,6 +1,6 @@
 # IDD — Review Snapshot Phase (Lite) (E1-E3)
 
-Lite profile for claimed PRs; `instructions-only` uses standard file.
+Lite profile for claimed PRs.
 
 ## Helper runtime contract
 
@@ -26,7 +26,7 @@ branch-sync/F1/F2 unverified.
 ## Pre-mutation guard
 
 Before any commit, comment, marker post, reply, resolve, or other
-GitHub side effect, confirm all of the following:
+GitHub side effect, confirm all:
 
 1. The active claim still uses this session's claim id.
 2. If this session posted an activation nonce for the current claim,
@@ -50,7 +50,17 @@ GitHub side effect, confirm all of the following:
 
 ### CI-completion precondition (for Step 2)
 
-Run AW1 with `--pr`, `--claim-id`, `--agent-id`,
+Under `reviewPolicy: quiet-window`, require `ci-wait-state` and its
+`requiredChecks.status` rules here, plus a `reviewWait.outcome` of
+`SKIPPED`, `EARLY_EXIT`, or `QUIET_ELAPSED`; `WAIT` is advisory pending
+(E14). Run AW1 for `reviewWait`, but ignore the `outcome`,
+`copilotRecovery`, `lastCopilotCommit`, and `staleRequestRecovery`
+requirements below. Once per head, E14 included, request
+`reviewWait.requestReviewers` per
+[requesting reviews](../../../docs/idd-review-policy-profiles.md#requesting-reviews),
+then rerun AW1 and use its `reviewWait.outcome`.
+
+Run AW1 (`advisory-wait-state`) with `--pr`, `--claim-id`, `--agent-id`,
 `--trusted-marker-logins`, then profile-selected `ci-wait-state` with
 `--pr` (plus `--global-only` if global-only; see
 `docs/idd-helper-scripts.md`). `requiredChecks.status: success`;
@@ -92,7 +102,6 @@ E1.
 4. From that raw set, exclude trusted-agent operational marker comments
    whose body starts with one of these prefixes, authored by a trusted
    marker actor:
-
    - `<!-- review-watermark:`
    - `<!-- review-baseline:`
    - `<!-- zero-accepted-path-a-gate:`
@@ -103,6 +112,7 @@ E1.
    - `<!-- advisory-wait:`
    - `advisory-reroll:`
    - `review-ack:`
+   - `review-wait-skip:`
    - `copilot-unavailable:`
    - `<!-- idd-external-check-waiver:` (also from
      `github-actions[bot]` when that login is not configured)
@@ -209,8 +219,8 @@ rejection/confirmation remains valid there.
 
 ## E2 — Critique pass
 
-Run one critique pass on the branch's changes every E1-E3 pass (always).
-Add any newly found issues to
+Run one critique pass on the branch's changes every E1-E3 pass.
+Add newly found issues to
 ReviewItems_snapshot.
 
 Per-agent E2: bound delegated waits by `critiqueLoop.subagentWaitCeiling`
@@ -241,8 +251,8 @@ discard the pass and return to E1; otherwise post a baseline pinned to
 the captured SHA: `node
 scripts/post-idd-marker.mjs --type baseline --target pr {pr-number}
 --agent-id <id> --claim-id <id> --sha {e2-review-head-SHA} --apply`, or
-the package-manager equivalent. Never record a newer SHA; reread HEAD
-after posting and return to E1 if it changed. Rendered body:
+the package-manager equivalent. Reread HEAD after posting and return to
+E1 if it changed. Rendered body:
 
 ```markdown
 <!-- review-baseline: {agent-id} {claim-id} {SHA} -->
@@ -250,7 +260,7 @@ after posting and return to E1 if it changed. Rendered body:
 _{agent-id}: critique baseline — IDD automation marker. Do not edit._
 ```
 
-Match the PR body's language; nothing may follow the note here either.
+Match the PR body's language; nothing may follow the note.
 
 ## E3 — Empty/non-empty routing
 
@@ -306,5 +316,4 @@ surviving claimed worktree:
    zero items.
 
 Clean worktree, no local-ahead commits: E3's routing applies unchanged;
-a fresh or lost worktree falls back to edge case 1, re-triaged from
-scratch.
+a fresh or lost worktree falls back to edge case 1, re-triaged.

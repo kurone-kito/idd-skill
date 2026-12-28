@@ -768,6 +768,11 @@ export const POLICY_DEFAULTS = Object.freeze({
     // opt-in lets that run pass, and only while the global-only profile is
     // active (see pre-merge-readiness.mts and protocol-helpers.mts).
     allowNoRequiredChecksInGlobalOnly: false,
+    // Issue #5738 (roadmap #5734): exact check names the CI gate uses when the
+    // server-side required checks are unreadable because of a plan limit.
+    // Empty means unset, so the plan-limited case behaves like any other
+    // unreadable protection read.
+    substituteRequiredChecks: Object.freeze([]),
   }),
   discover: Object.freeze({
     activeClaimPreScanBatchSize: 10,
@@ -1444,6 +1449,13 @@ export function normalizePolicyConfig(config) {
         c?.ciGate?.trustSourcePinnedRequiredChecks === true,
       allowNoRequiredChecksInGlobalOnly:
         c?.ciGate?.allowNoRequiredChecksInGlobalOnly === true,
+      // Same parser as the other string lists: a non-array, an empty array,
+      // or an entry that is empty, whitespace-only, or not a string falls back
+      // to the unset default, so an invalid list never counts as declared.
+      substituteRequiredChecks: parseNonEmptyStringArray(
+        c?.ciGate?.substituteRequiredChecks,
+        POLICY_DEFAULTS.ciGate.substituteRequiredChecks,
+      ),
     },
     discover: {
       activeClaimPreScanBatchSize: parsePositiveInteger(
@@ -2414,7 +2426,9 @@ function normalizeRelaxStep(value) {
  * that parser, such as `[7, 4]`, is off, so the step stays 0. A longer
  * raw list still counts toward the cap of 2, and convergence cannot raise
  * it. With `[4, 7]`, counts 0 to 3 give 0 or 1, counts 4 to 6 give 1 or 2,
- * and counts 7 or more give 2 either way.
+ * and counts 7 or more give 2 either way. Under
+ * `reviewPolicy: quiet-window` the caller passes the number of counted
+ * reviews from any login instead (`scoreTriageRecord` decides which count).
  */
 export function relaxStepForReviewCount(
   reviewCount,

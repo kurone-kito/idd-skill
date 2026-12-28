@@ -37,9 +37,9 @@ per-file examples.
 profile and review-thread resolution policy in
 `.github/idd/config.json`, but it does not apply a non-default
 profile's artifact or the phase-file customizations that profile
-requires. When Step 1B's confirmed profile is not the distributed
-default (`copilot-advisory` review policy, `fast-agent-resolve`
-thread resolution), read
+requires. When Step 1B's confirmed review profile is neither `quiet-window`
+(the distributed default) nor `copilot-advisory`, or its thread resolution
+is not the distributed default (`fast-agent-resolve`), read
 [IDD PR review policy profiles](../idd-review-policy-profiles.md),
 apply the matching artifact from `profiles/`, and complete the listed
 phase-file edits by hand before running unattended PR review loops.

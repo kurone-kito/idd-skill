@@ -373,7 +373,7 @@
       "files": [
         ".github/instructions/idd-work.instructions.md"
       ],
-      "limitBytes": 41400
+      "limitBytes": 41900
     },
     {
       "id": "bundle-work-lite",
@@ -434,7 +434,7 @@
         ".github/instructions/lite/idd-advisory-wait-lite.instructions.md",
         ".github/instructions/lite/idd-review-snapshot-lite.instructions.md"
       ],
-      "limitBytes": 23000
+      "limitBytes": 23600
     },
     {
       "id": "bundle-review-triage-phase",
@@ -453,7 +453,7 @@
         ".github/instructions/idd-ci.instructions.md",
         ".github/instructions/idd-review-fix.instructions.md"
       ],
-      "limitBytes": 86500
+      "limitBytes": 89400
     },
     {
       "id": "bundle-merge-phase",
@@ -465,7 +465,7 @@
         ".github/instructions/idd-merge.instructions.md",
         ".github/instructions/idd-pre-merge.instructions.md"
       ],
-      "limitBytes": 130000
+      "limitBytes": 133300
     },
     {
       "id": "bundle-onboarding-front-door",
@@ -595,17 +595,33 @@
         "bundle": "bundle-review-fix-phase",
         "standingClass": "budgetRaise",
         "ceilingPct": 10,
-        "limitBytes": 86500,
-        "issue": 5161,
-        "reason": "Re-measured on 2026-11-15 for issue #5161: bundle-review-fix-phase measures 81,646 bytes with the generated banner removed, as the documentation audit reports it (80,934 bytes at main before the advisory-convergence reopen sentences). That is 98.85% of the earlier 82,600 limit, above the 98% enforcement ceiling. The standing 10% budgetRaise class that repository policy enables (standingApprovals.budgetRaise, maxRaisePct 10; enabled by the operator decision of 2026-11-06 on issue #4893) permits up to 89,800 bytes for that total, and the 98% ceiling requires a limit of at least 83,400 bytes, so the limit is set to 86,500, inside both bounds: 94.39% utilization, 3,124 bytes before the 98% threshold (84,770). It supersedes the 82,600 limit; the manual record from issue #3943 is unchanged."
+        "limitBytes": 89400,
+        "issue": 5740,
+        "reason": "Re-measured on 2026-12-24 for issue #5740: bundle-review-fix-phase measures 86,875 bytes with the generated banner removed, as the documentation audit reports it. That is 98.61% of the earlier 88,100 limit, above the 98% enforcement ceiling (86,338). The standing 10% budgetRaise class that repository policy enables (standingApprovals.budgetRaise, maxRaisePct 10; enabled by the operator decision of 2026-11-06 on issue #4893) permits up to 95,500 bytes for that total, and the 98% ceiling requires a limit of at least 88,700 bytes, so the limit is set to 89,400, inside both bounds: 97.18% utilization, 737 bytes before the 98% threshold (87,612). The added text is the plan-limit rule that roadmap #5734 decided for the manual required-check discovery of idd-ci.instructions.md, about 1,200 bytes in a bundle that already read 85,661 bytes before it; the reserve is about 750 bytes. It supersedes the 88,100 limit of issue #5661."
       },
       {
         "bundle": "bundle-merge-phase",
         "standingClass": "budgetRaise",
         "ceilingPct": 10,
-        "limitBytes": 130000,
-        "issue": 5161,
-        "reason": "Re-measured on 2026-11-15 for issue #5161: bundle-merge-phase measures 122,983 bytes with the generated banner removed, as the documentation audit reports it (122,271 bytes at main before the advisory-convergence reopen sentences). That is 98.54% of the earlier 124,800 limit, above the 98% enforcement ceiling. The standing 10% budgetRaise class that repository policy enables (standingApprovals.budgetRaise, maxRaisePct 10; enabled by the operator decision of 2026-11-06 on issue #4893) permits up to 135,200 bytes for that total, and the 98% ceiling requires a limit of at least 125,500 bytes, so the limit is set to 130,000, inside both bounds: 94.60% utilization, 4,417 bytes before the 98% threshold (127,400). It supersedes the 124,800 limit; the manual record from issue #4142 is unchanged."
+        "limitBytes": 133300,
+        "issue": 5780,
+        "reason": "Re-measured on 2026-12-27 for issue #5780: bundle-merge-phase measures 130,120 bytes with the generated banner removed, as the documentation audit reports it. That is 98.35% of the earlier 132,300 limit, above the 98% enforcement ceiling (129,654). The standing 10% budgetRaise class that repository policy enables (standingApprovals.budgetRaise, maxRaisePct 10; enabled by the operator decision of 2026-11-06 on issue #4893) permits up to 143,100 bytes for that total, and the 98% ceiling requires a limit of at least 132,800 bytes, so the limit is set to 133,300, inside both bounds: 97.61% utilization, 514 bytes before the 98% threshold (130,634). The added text names the Helper-free procedure in the two places of idd-merge.instructions.md that still stopped a session with no helper runtime, 496 bytes in a bundle that already read 129,624 bytes before it; the neighbouring sentence of the revalidation paragraph on backgrounding the AW poll loop (the topology-safety condition, which four other instruction files restate) was left as it is, so trimming cannot cover the need without changing a rule outside this issue; the reserve is about 510 bytes. It supersedes the 132,300 limit of issue #5740."
+      },
+      {
+        "bundle": "bundle-review-snapshot-lite",
+        "standingClass": "budgetRaise",
+        "ceilingPct": 10,
+        "limitBytes": 23600,
+        "issue": 5661,
+        "reason": "Measured on 2026-12-21 for issue #5661: bundle-review-snapshot-lite measures 22,479 bytes with the generated banner removed, as the documentation audit reports it. That is 97.73% of the earlier 23,000 limit, 61 bytes before the 98% enforcement threshold (22,540). The standing 10% budgetRaise class that repository policy enables (standingApprovals.budgetRaise, maxRaisePct 10; enabled by the operator decision of 2026-11-06 on issue #4893) permits up to 24,700 bytes for that total, and the 98% ceiling requires a limit of at least 23,000 bytes, so the limit is set to 23,600, inside both bounds: 95.25% utilization, 649 bytes before the 98% threshold (23,128). The reserve is for the quiet-window routers of roadmap #5654 (about 550 bytes from #5666 and #5671)."
+      },
+      {
+        "bundle": "bundle-work-phase",
+        "standingClass": "budgetRaise",
+        "ceilingPct": 10,
+        "limitBytes": 41900,
+        "issue": 5680,
+        "reason": "Re-measured for issue #5680: bundle-work-phase measures 40,799 bytes with the generated banner removed, as the documentation audit reports it, after the C-phase evidence rule and two-pass cap (40,452 bytes at main before them). That is 98.55% of the earlier 41,400 limit, above the 98% enforcement ceiling (40,572). The standing 10% budgetRaise class that repository policy enables (standingApprovals.budgetRaise, maxRaisePct 10; enabled by the operator decision of 2026-11-06 on issue #4893) permits up to 44,800 bytes for that total, and the 98% ceiling requires a limit of at least 41,700 bytes, so the limit is set to 41,900, inside both bounds: 97.37% utilization. It supersedes the manual record for this bundle from issue #4893 (41,400), which stays in the file."
       }
     ]
   },

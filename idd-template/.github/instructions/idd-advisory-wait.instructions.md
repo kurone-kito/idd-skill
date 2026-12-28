@@ -8,13 +8,18 @@ are named in
 [`docs/policy-constants.md`](../../docs/policy-constants.md); this file
 owns behavior; `advisoryWait.exemptBotAuthoredPrs` is convergence-only.
 
+**Under `reviewPolicy: quiet-window`**, this file applies to no caller;
+follow
+[Quiet-Window Profile](../../docs/idd-review-policy-profiles.md#quiet-window-profile)
+instead (`helperRuntime` absent: its helper-free procedure).
+
 ## Scope — Copilot-only settle/wait window
 
 This protocol's settle/wait window covers **Copilot only**. Other
 `advisoryBotLogins` get **no** wait window in this file. A configured
 `advisoryWait.secondaryQuietWindow` is F2's separate
-`secondary-quiet-window` blocker (`idd-pre-merge.instructions.md`, which
-holds its elapsed-window rule). It is an elapsed-window check, not a poll
+`secondary-quiet-window` blocker (`idd-pre-merge.instructions.md` holds
+its elapsed-window rule). It is an elapsed-window check, not a poll
 until any secondary bot reaches HEAD. Unset never adds it.
 
 For non-Copilot bots, late findings still use the **E1 snapshot +
@@ -32,7 +37,7 @@ The advisory bot usually reviews current HEAD within minutes, reducing
 the gate to one check: poll `LAST_COPILOT_COMMIT`; once it equals
 `PR_HEAD_SHA`, the gate is **SATISFIED** unless **DISPOSITION_NEEDED**.
 Otherwise, skip the AW2-AW5 machinery and take the caller's `SATISFIED`
-action from the [caller mapping](#caller-mapping) table (common to both the
+action from the [caller mapping](#caller-mapping) table (shared by the
 canonical path and shell-fallback AW3 row one). Enter the full protocol
 below **only** when `LAST_COPILOT_COMMIT != PR_HEAD_SHA`.
 
@@ -78,22 +83,33 @@ routing state for AW4/AW5 fail-closed stops only — caller-derived, not
 emitted by helper enums.
 
 Resolve the policy from helper output when available; otherwise read
-`.github/idd/config.json` `advisoryWait.*`, falling back to the
-distributed defaults in `docs/policy-constants.md`: `REQUEST_CAP`,
-`PENDING_WINDOW_MINUTES`, `SETTLED_WINDOW_MINUTES`,
-`POLL_INTERVAL_MINUTES`, `CAP_EXHAUSTED_ROUTE`.
+`advisoryWait.*` from `.github/idd/config.json` at the PR's base ref, never
+the PR branch's working tree (`<base-ref>` is the PR's `baseRefName`):
+
+```sh
+gh api --method GET -H "Accept: application/vnd.github.raw+json" \
+  "repos/<owner>/<repo>/contents/.github/idd/config.json" -f "ref=<base-ref>"
+```
+
+Omitted keys keep the distributed defaults in `docs/policy-constants.md`, as
+does a missing file (exit 1 with `HTTP 404`). Any other failure of that read
+cannot establish safe evidence: hold via AW4. That covers a non-zero exit
+without `HTTP 404` (a failed call can still print an error body) and an exit 0
+whose body is not a JSON object. The constants: `REQUEST_CAP`,
+`PENDING_WINDOW_MINUTES`, `SETTLED_WINDOW_MINUTES`, `POLL_INTERVAL_MINUTES`,
+`CAP_EXHAUSTED_ROUTE`.
 
 `CAP_EXHAUSTED_ROUTE` must remain fail-closed: `phase-specific`
 (default) — E14 skips to E15, F2/F3 hold; `hold` — E14, F2, and F3 all
 hold on `CAP_EXHAUSTED`.
 
-**Diagnostic note**: if every documented recovery route below fails
+**Diagnostic note**: if every recovery route below fails
 identically and repeatedly, check for an org-level Copilot review-quota
 outage (e.g. via status page or an org admin surface) before retrying.
 
 ### Caller mapping
 
-<!-- dprint-ignore-start -->
+<!-- biome-ignore format: compact -->
 | Outcome | D4 | E14 | F2 | F3 |
 | --- | --- | --- | --- | --- |
 | `SATISFIED` | `lastCopilotCommit` matches HEAD: rerun `idd-advisory-convergence`; resume D4. Elapsed-window `SATISFIED`: consult AW3-S first (see D4); `attempt` runs its cycle; then exit CI-wait; proceed to E1 | proceed to E15 | continue to CI check | proceed with merge |
@@ -103,7 +119,6 @@ outage (e.g. via status page or an org admin surface) before retrying.
 | `CAP_EXHAUSTED` | exit CI-wait; proceed to E1 | use `CAP_EXHAUSTED_ROUTE` | post cap-exhausted hold and stop | post cap-exhausted hold and stop |
 | `WAIT` | wait for Copilot's review; rerun `idd-advisory-convergence`; resume D4 | continue polling | poll then restart F2 from top | do not merge; return to F2 |
 | `HOLD` | post hold and stop | post hold and stop | post hold and stop | post hold and stop |
-<!-- dprint-ignore-end -->
 
 A caller that reads `outcome` may wait inside the helper with
 `--wait <duration>` (at most `PT8M`): set the execution-timeout override near
@@ -199,7 +214,7 @@ Rules:
 
 Evaluate top-to-bottom; first match wins.
 
-<!-- dprint-ignore-start -->
+<!-- biome-ignore format: compact -->
 | `LAST_COPILOT_COMMIT` | `COPILOT_PENDING` | Marker state | Head proof / cap | Elapsed | Outcome |
 | --- | --- | --- | --- | --- | --- |
 | `== PR_HEAD_SHA` | any | any | any same-head review holds (AW1, #4070) | any | `HOLD` (AW4) |
@@ -214,7 +229,6 @@ Evaluate top-to-bottom; first match wins.
 | `!= PR_HEAD_SHA` | `"false"` | marker exists | any | < `SETTLED_WINDOW_MINUTES` min | `WAIT` |
 | `!= PR_HEAD_SHA` | `"false"` | no same-head marker | `REQUEST_MARKER_COUNT` >= `REQUEST_CAP` | — | `CAP_EXHAUSTED` |
 | `!= PR_HEAD_SHA` | `"false"` | no same-head marker | `REQUEST_MARKER_COUNT` < `REQUEST_CAP` | — | `REQUEST_NEEDED` |
-<!-- dprint-ignore-end -->
 
 ### AW3-R — Recovery marker
 

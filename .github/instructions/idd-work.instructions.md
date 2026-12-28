@@ -167,14 +167,13 @@ Avoid the global `-y`/`--yes` flag; it skips all approvals.
 
 If WorkTrunk is unavailable, choose the correct case:
 
-<!-- dprint-ignore-start -->
+<!-- biome-ignore format: compact -->
 | Case | Command |
 | --- | --- |
 | Fresh claim | `git worktree add --no-track <path> -b <branch-name> origin/{development-branch}` |
 | Takeover — local branch exists | `git worktree add <path> <branch-name>` |
 | Takeover — remote branch only | `git fetch origin && git worktree add <path> -b <branch-name> origin/<branch-name>` |
 | Takeover — neither local nor remote (rare) | treat as fresh claim; preserve the inherited branch name |
-<!-- dprint-ignore-end -->
 
 On a fresh claim, do not use WorkTrunk create: its pre-start hook installs
 before the claim POST and before any lock. Create the worktree with the
@@ -648,9 +647,10 @@ For `instructions-only` execution, keep using the existing companion route.
 
 ### C1 — Critique pass
 
-Run a critique pass on this branch's diff. Ask it to check correctness,
-whether the issue's requirements are satisfied, test coverage, and any
-other problems. See `idd-overview-appendix.instructions.md` for per-agent
+Run a critique pass on this branch's diff. Ask it to check the diff
+against the acceptance criteria, correctness, and test gaps, with evidence
+for each issue (see C3); an empty list is a correct result. See
+`idd-overview-appendix.instructions.md` for per-agent
 implementation. The distributed defaults for the C-phase skip and loop
 guards are listed in `docs/policy-constants.md`. A repository may
 configure `critiqueLoop.delegate` to point this step at a different
@@ -704,7 +704,12 @@ round and must not lose its record), invoke `critiqueLoop.telemetryHook`
 
 ### C3 — Score issues
 
-For each issue reported, assess severity and relevance to PR intent:
+First, **Reject** each issue that names no evidence (a quoted line with its
+`path:line` in the current tree, a command and its output, a live GitHub
+record, or a concrete input whose result contradicts an acceptance
+criterion) unless a quick check reproduces it. Score only the rest.
+
+For each remaining issue, assess severity and relevance to PR intent:
 
 - **High** (safety, correctness, requirement violations, CI stability) →
   **Accept forced**, regardless of PR intent
@@ -718,7 +723,7 @@ Decide Accept or Reject for each issue. Then check:
 
 - Accept count = 0 **and** the floor (C1) has passed → skip to
   `idd-pr-submit.instructions.md`
-- Loop count >
+- Loop count (pass number, from 1) >
   `critiqueLoop.cPhaseLowSeveritySkipAfter` (distributed default: `2`)
   and all remaining Accepts are Low **and** the floor has passed → skip
   to `idd-pr-submit.instructions.md`
@@ -754,4 +759,5 @@ If anything changed, commit atomically.
 
 ### C6 — Return to C1
 
-Go back to C1 for the next review pass.
+Go back to C1 only after the first pass. After the second pass's C5,
+continue to `idd-pr-submit.instructions.md` once the floor (C1) passes.

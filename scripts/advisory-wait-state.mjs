@@ -9,12 +9,14 @@ import {
   DEFAULT_ADVISORY_CONVERGENCE_CHECK_SELECTOR,
   DEFAULT_ADVISORY_RECOVERY_CYCLE_CAP,
   DEFAULT_ADVISORY_TERMINAL_WINDOW_MINUTES,
-  readAdvisoryPrimaryBotLogin,
-  readAdvisoryRecoveryCycleCap,
-  readAdvisorySecondaryBotLogins,
-  readAdvisoryWaitPolicy,
+  isQuietWindowPolicy,
+  resolveAdvisoryPrimaryBotLogin,
+  resolveAdvisoryRecoveryCycleCap,
+  resolveAdvisorySecondaryBotLogins,
+  resolveAdvisoryWaitPolicy,
   resolveEffectiveAdvisoryTerminalWindowMinutes,
   resolveProviderOutageTerminalWindowMinutes,
+  resolveReviewWaitPolicy,
 } from './advisory-wait-policy.mjs';
 import { parseCliArgs } from './cli-args.mjs';
 import {
@@ -27,13 +29,16 @@ import {
   markCliUsageError,
   runHelperCli,
 } from './helper-cli-runner.mjs';
-import { loadIddConfig } from './idd-config.mjs';
+import { loadTrustedIddConfig } from './idd-config.mjs';
 import {
   crossCheckLowRiskTier,
   lowRiskTierHead,
   safetyPathRefusal,
 } from './low-risk-tier.mjs';
-import { readChangedFilesForWindow } from './low-risk-tier-files.mjs';
+import {
+  changedFilesBoundToHead,
+  readChangedFilesForWindow,
+} from './low-risk-tier-files.mjs';
 import {
   normalizePolicyConfig,
   parseIsoDurationToMs,
@@ -42,15 +47,19 @@ import {
   advisoryWaitFamilyMarkerStart,
   buildAdvisoryWaitSummary,
   classifyCommentEditState,
+  classifyIddPrComment,
   compareIsoTimestamps,
   computeCopilotPendingCoversHead,
+  evaluateReviewQuietWindow,
   findLastCopilotDeclineCommit,
   findLastCopilotReviewCommit,
+  findTrustedReviewWaitSkipHeadSha,
   hasAnyPrimaryBotReview,
   isCopilotPending,
   isDefaultCopilotPrimary,
   isValidIsoTimestamp,
   NOW_FLAG_USAGE_MESSAGE,
+  normalizeMarkerPrefix,
   normalizeNowFlag,
   normalizeTrustedMarkerLogins,
   parseAdvisoryRecoveryComment,
@@ -783,6 +792,12 @@ export function readChangedFilesRecordForPr(owner, repo, prNumber) {
  * only after that re-read passes. When a changed-file record exists, the
  * independent lists are read through the port in one try, and a failed read
  * leaves the flag false.
+ *
+ * kurone-kito/idd-skill#5589: the record counts only when it names the head
+ * this state was read for and holds no renamed file
+ * (`changedFilesBoundToHead`); any other record is treated as unread. The head
+ * read after the file reads stays as a second guard, but two equal head reads
+ * do not prove that the files describe the head.
  */
 function readLowRiskTierSettled(
   port,
@@ -824,6 +839,14 @@ function readLowRiskTierSettled(
   } catch {
     changed = null;
   }
+  // kurone-kito/idd-skill#5589: the record must name the head it was read at,
+  // and that head must be the one this state was read for. A record that does
+  // not (no head, another head, or a renamed file) is treated as unread, so it
+  // cannot feed an exemption. The head reads below stay as a second guard,
+  // but they are not proof that these files describe the head.
+  if (!changedFilesBoundToHead(changed, prHeadSha)) {
+    changed = null;
+  }
   let independent = null;
   // The independent read matters only for a head the first read classifies as
   // low risk, so other heads make no extra calls.
@@ -858,17 +881,158 @@ function readLowRiskTierSettled(
   });
 }
 /**
+ * The quiet-window review wait for one head (roadmap #5654): every provider
+ * read it needs goes through `port`, then {@link evaluateReviewQuietWindow}
+ * decides. Exported because a sibling helper calls it with its own port.
+ * The report's ten keys are built one by one, never spread from the
+ * evaluator's result, so a key added there cannot reach the schema's
+ * `additionalProperties: false`.
+ */
+export function readReviewQuietWindow(port, input) {
+  const policy = resolveReviewWaitPolicy(input.config);
+  // Read the pending requests FIRST. GitHub drops a request when its reviewer
+  // submits, so a reviewer whose request is already gone from this read has
+  // normally submitted, and the reads below see that review. Reading them
+  // last could show a reviewer with neither a request nor a review, and an
+  // early exit while that reviewer's threads are still unseen. A request that
+  // was withdrawn instead leaves no review, and a missing expected reviewer
+  // still blocks the early exit.
+  //
+  // GraphQL sees bot requests that REST can miss, so its answer wins. A REST
+  // answer is only a lower bound: an empty list cannot prove nothing is
+  // pending, so it reads as unknown.
+  const graphqlLogins = port.getChangeRequestRequestedReviewerLoginsGraphql(
+    input.prNumber,
+  );
+  let pendingRequestCount;
+  if (graphqlLogins !== null) {
+    pendingRequestCount = new Set(graphqlLogins).size;
+  } else {
+    let restLogins = [];
+    try {
+      restLogins = port.getChangeRequestRequestedReviewerLogins(input.prNumber);
+    } catch {
+      // leave the list empty: the count stays unknown
+    }
+    pendingRequestCount =
+      restLogins.length > 0 ? new Set(restLogins).size : null;
+  }
+  const reviews = port.listReviews(input.prNumber).map((review) => ({
+    authorLogin: review.user?.login ?? '',
+    commitId: review.commit_id ?? '',
+    submittedAt: review.submitted_at ?? '',
+    state: review.state ?? '',
+    body: review.body ?? '',
+  }));
+  const threads = port.listChangeRequestReviewThreadsWithComments(
+    input.prNumber,
+  );
+  const threadComments = threads.flatMap((thread) =>
+    thread.comments.map(({ body, createdAt, updatedAt }) => ({
+      body,
+      createdAt,
+      updatedAt,
+    })),
+  );
+  const unresolvedThreadCount = threads.filter(
+    (thread) => thread.isResolved !== true,
+  ).length;
+  // Operational markers (`review-ack:`, `<!-- claimed-by:`, ...) carry no
+  // marker prefix, so the evaluator cannot drop them itself.
+  const issueComments = port
+    .listWorkItemComments(input.prNumber, { includeEditState: true })
+    .map((comment) => ({
+      author: { login: comment.authorLogin },
+      body: comment.body,
+      createdAt: comment.createdAt,
+      updatedAt: comment.updatedAt,
+    }))
+    .filter(
+      (comment) =>
+        classifyIddPrComment(comment, {
+          trustedMarkerLogins: input.trustedMarkerLogins,
+        }) !== 'idd-operational',
+    )
+    .map(({ body, createdAt, updatedAt }) => ({ body, createdAt, updatedAt }));
+  const headObservedAt = port.getChangeRequestHeadObservedAt(input.prNumber);
+  let headCommittedAt = '';
+  try {
+    headCommittedAt = port.getChangeRequestReviewsWithHeadCommitDate(
+      input.prNumber,
+    ).headCommittedAt;
+  } catch {
+    // leave '': the evaluator falls back to the other head time
+  }
+  const result = evaluateReviewQuietWindow({
+    headSha: input.headSha,
+    headObservedAt,
+    headCommittedAt,
+    reviews,
+    threadComments,
+    issueComments,
+    pendingRequestCount,
+    unresolvedThreadCount,
+    expectedReviewers: policy.expectedReviewers,
+    quietWindowMinutes: policy.quietWindowMinutes,
+    skipHeadSha: input.skipHeadSha,
+    now: input.now,
+    markerPrefix: normalizeMarkerPrefix(input.config?.markerPrefix),
+  });
+  return {
+    outcome: result.outcome,
+    anchorAt: result.anchorAt,
+    quietUntil: result.quietUntil,
+    reviewersOnHead: result.reviewersOnHead,
+    missingReviewers: result.missingReviewers,
+    requestReviewers: policy.requestReviewers,
+    expectedReviewers: policy.expectedReviewers,
+    pendingRequestCount: result.pendingRequestCount,
+    unresolvedThreadCount: result.unresolvedThreadCount,
+    quietWindowMinutes: policy.quietWindowMinutes,
+  };
+}
+/**
+ * kurone-kito/idd-skill#5753: the policy config one read of the state judges
+ * by, loaded once from the pull request's base ref and never from the working
+ * tree, so a PR branch cannot edit its own trusted actors, bot logins or
+ * windows and then be judged by them. An empty base ref falls back to the
+ * repository's live default branch, as `pre-merge-readiness` does. A file
+ * confirmed absent at that ref is `null`, and a loader error propagates with
+ * no working-tree fallback.
+ */
+function readTrustedPolicyConfig(port, input) {
+  const baseRefName = port.getChangeRequestHeadShaAndAuthor(
+    input.prNumber,
+  ).baseRefName;
+  const ref =
+    baseRefName || port.getRepositoryDefaultBranch(input.owner, input.repo);
+  if (!ref) {
+    throw new Error(
+      `cannot resolve a trusted ref for .github/idd/config.json: PR #${input.prNumber} has no baseRefName and the repository's live default branch could not be determined`,
+    );
+  }
+  const load = input.loadTrustedConfig ?? loadTrustedIddConfig;
+  return load(input.owner, input.repo, ref);
+}
+/**
  * One full read of the advisory-wait state: every provider read the helper
  * makes, then the summary, the terminal-recovery state and the stale-request
  * recovery verdict. Read-only; the CLI prints its result once.
  */
 export function readAdvisoryWaitState(port, input) {
   const viewerLogin = port.resolveViewerLoginSafe().viewerLogin;
+  const iddConfig = readTrustedPolicyConfig(port, input);
+  // Schema-validated once, as every `advisoryWait` reader did on its own: an
+  // `advisoryWait` section invalid for an unrelated reason falls back to every
+  // distributed default, not just one key.
+  const validatedAdvisoryWaitConfig = advisoryWaitSectionIsValid(iddConfig)
+    ? iddConfig
+    : {};
   const { actors: configuredTrustedActors, source: trustedMarkerActorsSource } =
     resolveTrustedMarkerActors({
       flagValue: input.trustedMarkerLogins,
       envValue: process.env.IDD_TRUSTED_MARKER_ACTORS,
-      config: loadIddConfig(),
+      config: iddConfig,
     });
   const prHeadSha = port.getChangeRequestHeadSha(input.prNumber);
   const reviews = port.listReviews(input.prNumber);
@@ -895,9 +1059,15 @@ export function readAdvisoryWaitState(port, input) {
       ? resolveTrustedCollaboratorMarkerLogins(port, comments)
       : []),
   ]);
-  const advisoryWaitPolicy = readAdvisoryWaitPolicy();
-  const primaryBotLogin = readAdvisoryPrimaryBotLogin();
-  const secondaryBotLogins = readAdvisorySecondaryBotLogins();
+  const advisoryWaitPolicy = resolveAdvisoryWaitPolicy(
+    validatedAdvisoryWaitConfig,
+  );
+  const primaryBotLogin = resolveAdvisoryPrimaryBotLogin(
+    validatedAdvisoryWaitConfig,
+  );
+  const secondaryBotLogins = resolveAdvisorySecondaryBotLogins(
+    validatedAdvisoryWaitConfig,
+  );
   // #2167: only pay for the optional GraphQL reviewRequests call when the
   // cheaper REST + timeline signals are both inconclusive -- mirrors
   // resolveCopilotPending's own precedence (protocol-helpers.mts) so this
@@ -978,26 +1148,19 @@ export function readAdvisoryWaitState(port, input) {
   // declarationActive, so the live outage-declaration fetch would be pure
   // overhead for a repository that never configured this feature
   // (matching pre-merge-readiness.mts's own skip-when-unconfigured guard).
-  // Schema-validated first, matching pre-merge-readiness.mts's and
-  // advisory-convergence.mts's own validate-or-default gate: an
-  // `advisoryWait` section invalid for an unrelated reason must fall back
-  // to every distributed default, not just this one key.
-  const iddConfigForTerminalWindow = loadIddConfig();
-  const validatedAdvisoryWaitConfigForTerminalWindow =
-    advisoryWaitSectionIsValid(iddConfigForTerminalWindow)
-      ? iddConfigForTerminalWindow
-      : {};
+  // It reads the schema-validated config (validate-or-default, like
+  // pre-merge-readiness.mts and advisory-convergence.mts): an `advisoryWait`
+  // section invalid for an unrelated reason falls back to every distributed
+  // default, not just this one key.
   const providerOutageTerminalWindowOverrideMinutes =
-    resolveProviderOutageTerminalWindowMinutes(
-      validatedAdvisoryWaitConfigForTerminalWindow,
-    );
+    resolveProviderOutageTerminalWindowMinutes(validatedAdvisoryWaitConfig);
   const outageDeclarationActiveForTerminalWindow =
     providerOutageTerminalWindowOverrideMinutes !== null
       ? resolveOutageDeclarationActiveForConvergenceSelector({
           port,
           owner: input.owner,
           repo: input.repo,
-          iddConfig: iddConfigForTerminalWindow,
+          iddConfig,
           now: summary.now,
         })
       : false;
@@ -1017,9 +1180,11 @@ export function readAdvisoryWaitState(port, input) {
       trustedMarkerLogins,
       claimId: input.claimId,
       agentId: input.agentId,
-      recoveryCycleCap: readAdvisoryRecoveryCycleCap(),
+      recoveryCycleCap: resolveAdvisoryRecoveryCycleCap(
+        validatedAdvisoryWaitConfig,
+      ),
       terminalWindowMinutes: resolveEffectiveAdvisoryTerminalWindowMinutes({
-        config: validatedAdvisoryWaitConfigForTerminalWindow,
+        config: validatedAdvisoryWaitConfig,
         declarationActive: outageDeclarationActiveForTerminalWindow,
       }),
     },
@@ -1049,12 +1214,36 @@ export function readAdvisoryWaitState(port, input) {
       ? hasCurrentHeadCopilotReview(reviews, prHeadSha, primaryBotLogin)
       : String(summary.lastCopilotCommit ?? '').toLowerCase() === prHeadSha,
   });
+  // Roadmap #5654: only the quiet-window policy reads the review wait, and
+  // any other policy makes no extra provider call. The skip marker is a
+  // trusted, never-edited `review-wait-skip:` comment that names this exact
+  // head. `summary.now` is the one instant the rest of the report uses, never
+  // a fresh clock read.
+  const reviewWait = isQuietWindowPolicy(iddConfig)
+    ? readReviewQuietWindow(port, {
+        owner: input.owner,
+        repo: input.repo,
+        prNumber: input.prNumber,
+        headSha: prHeadSha,
+        config: iddConfig,
+        trustedMarkerLogins,
+        skipHeadSha: findTrustedReviewWaitSkipHeadSha(
+          comments.map(normalizeComment),
+          {
+            headSha: prHeadSha,
+            isTrustedAuthor: (login) => trustedMarkerLogins.includes(login),
+          },
+        ),
+        now: String(summary.now),
+      })
+    : undefined;
   return {
     ...summary,
     trustedMarkerActors: configuredTrustedActors,
     trustedMarkerActorsSource,
     copilotRecovery,
     staleRequestRecovery,
+    ...(reviewWait ? { reviewWait } : {}),
   };
 }
 /**

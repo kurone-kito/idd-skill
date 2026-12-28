@@ -99,11 +99,27 @@ the failure outcome, and the activation rules.
 
 ## 2. Choose the Review Policy
 
-Before the first full loop, decide whether the default Copilot advisory
-review policy applies. If it does not, choose another profile from
-`docs/idd-review-policy-profiles.md`, apply the matching
-`profiles/<profile>/README.md` artifact, and capture its verification
-evidence before agents reach PR review and merge phases.
+Before the first full loop, decide whether the default `quiet-window` review
+policy applies. It accepts reviews from any bot or person and needs no
+phase-file edits; see the
+[quiet-window profile](idd-review-policy-profiles.md#quiet-window-profile).
+Its review wait ends early once a counted review (a submitted review that
+approves, requests changes or has a non-blank body, and carries no review-reply
+stamp and no hidden IDD marker) is on the head, every expected reviewer
+(`reviewWait.expectedReviewers`, empty by default) and every login with a
+counted review on an earlier head has a counted review on the head, and no
+review request or thread is pending or unresolved; with the default, one review
+can end the wait at once. Otherwise it ends after `reviewWait.quietWindow`
+(default 30 minutes) passes with no new review activity.
+
+To keep `copilot-advisory`, set `reviewPolicy` to it in
+`.github/idd/config.json` and follow the
+[`copilot-advisory` Edit Surface](idd-review-policy-profiles.md#copilot-advisory-edit-surface).
+Both `copilot-advisory` and `external-bot` still work, but they are
+deprecated since 0.21.0. If you choose a profile other than `quiet-window` and
+`copilot-advisory`, choose it from `docs/idd-review-policy-profiles.md`,
+apply the matching `profiles/<profile>/README.md` artifact, and capture its
+verification evidence before agents reach PR review and merge phases.
 
 Keep this decision explicit. Review policy changes are workflow changes,
 not just documentation preferences.

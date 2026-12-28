@@ -1119,6 +1119,23 @@ const OPERATIONAL_MARKER_ENTRIES: OperationalMarker[] = [
     startPattern: /^review-ack:/,
   },
   {
+    // #5662 (roadmap #5654): the per-head operator opt-in to skip the review
+    // wait. PLAIN-TEXT, same 3-field family shape as review-ack: above
+    // (`{agentId} {headSha} {timestamp}`); #5659 owns the render/parse
+    // contract (`parseReviewWaitSkipMarker`) and the `post-idd-marker` type,
+    // so this regex must stay the same shape as that parser's. This entry only
+    // makes the shared registry recognize the marker's first bytes; #5666 added
+    // the prefix to PR_OPERATIONAL_COMMENT_PREFIXES so E1's review activity
+    // excludes it. Whether the opt-in is valid for a head is decided by the
+    // review-wait callers, not here.
+    label: 'review-wait-skip:',
+    pattern:
+      /^review-wait-skip:\s+\S+\s+[0-9a-f]{40}\s+\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s*$/,
+    // Case-sensitive on purpose (#1720), same reasoning as the
+    // advisory-wait: entry above.
+    startPattern: /^review-wait-skip:/,
+  },
+  {
     // #1572: brand-new terminal marker type, no legacy form to preserve, so
     // the `claim:{claimId} attempt:{n}` binding suffix is unconditionally
     // required (unlike advisory-wait-recovery: above). PLAIN-TEXT, same
@@ -1340,6 +1357,12 @@ const MARKER_HIDE_POLICY_ENTRIES: readonly MarkerHidePolicyEntry[] = [
       'review-ack family, grouped by embedded HEAD SHA mismatch. Hidden at post time by post-idd-marker.mjs itself (code-automated, not an agent-followed instruction step, unlike the other wired families above); requires a helper runtime, so an instructions-only manual post gets no equivalent hide step yet -- roadmap #2751 Track 2 (#2754).',
   },
   {
+    label: 'review-wait-skip:',
+    policy: 'f4-only',
+    reason:
+      'Per-head operator opt-in to skip the review wait (roadmap #5654, #5662): it records the opt-in, is never hidden at post time, and so stays visible until merge. The post-merge F4 sweep minimizes it because #5666 added its prefix to PR_OPERATIONAL_COMMENT_PREFIXES, so classifyIddPrComment classifies a trusted marker as idd-operational.',
+  },
+  {
     label: 'copilot-unavailable:',
     policy: 'wired',
     reason:
@@ -1520,6 +1543,7 @@ export const IDD_AGENT_DERIVED_MARKERS: ReadonlySet<string> = new Set([
   '<!-- advisory-wait:',
   'advisory-reroll:',
   'review-ack:',
+  'review-wait-skip:',
   'copilot-unavailable:',
   '<!-- idd-provider-outage-park:',
 ]);
@@ -3976,6 +4000,52 @@ export function parseReviewAckComment(
     timestamp: match[3],
     createdAt: isValidIsoTimestamp(createdAt) ? createdAt : 'none',
   };
+}
+
+// #5659 (roadmap #5654, decision 6): `review-wait-skip` is a PLAIN-TEXT
+// marker in the same family shape as `review-ack:` above. A trusted actor
+// posts it to end the review wait for one PR head after looking over the
+// pull request; it names that head so a helper or a later session can
+// verify the opt-in for exactly that head.
+export function renderReviewWaitSkipMarker(payload: {
+  agentId?: unknown;
+  headSha?: unknown;
+  timestamp?: unknown;
+}): string {
+  const agentId = normalizeNonWhitespaceToken(payload?.agentId);
+  const headSha = normalizeNonWhitespaceToken(payload?.headSha).toLowerCase();
+  const timestamp = normalizeSecondPrecisionIsoTimestamp(payload?.timestamp);
+  const headShaValid = /^[0-9a-f]{40}$/.test(headSha);
+  if (!agentId || !headShaValid || !timestamp) {
+    throw new Error(
+      'invalid review-wait-skip marker payload' +
+        describeInvalidMarkerFields([
+          { name: 'agentId', raw: payload?.agentId, failed: !agentId },
+          { name: 'headSha', raw: payload?.headSha, failed: !headShaValid },
+          { name: 'timestamp', raw: payload?.timestamp, failed: !timestamp },
+        ]),
+    );
+  }
+  return `review-wait-skip: ${agentId} ${headSha} ${timestamp}`;
+}
+
+/**
+ * Parse a `review-wait-skip:` marker (#5659). Returns `null` on any
+ * structural mismatch, a `review-ack:` body included. Only trailing
+ * whitespace is accepted, and the timestamp may carry fractional seconds,
+ * as in {@link parseReviewAckComment}.
+ */
+export function parseReviewWaitSkipMarker(
+  body: string,
+): { agentId: string; headSha: string; timestamp: string } | null {
+  const match = body
+    .trimEnd()
+    .match(
+      /^review-wait-skip:\s+(\S+)\s+([0-9a-f]{40})\s+(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\s*$/,
+    );
+  return match
+    ? { agentId: match[1], headSha: match[2], timestamp: match[3] }
+    : null;
 }
 
 // #1905: the grammar's positional claim-id field

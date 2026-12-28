@@ -56,6 +56,7 @@ import {
   advisoryWaitFamilyMarkerStart,
   detectMalformedOperationalMarker,
   findActivationNonceWinner,
+  hasReviewReplyStamp,
   IDD_AGENT_DERIVED_MARKERS,
   isIddOriginatedReply,
   isValidIsoTimestamp,
@@ -71,7 +72,9 @@ import {
   parseLegacyReleaseComment,
   parseOutOfLoopMarker,
   parseReleaseComment,
+  parseReviewWaitSkipMarker,
   parseReviewWatermarkComment,
+  toSecondPrecisionIso,
 } from './marker-helpers.mjs';
 import {
   normalizePolicyConfig,
@@ -161,6 +164,7 @@ export const PR_OPERATIONAL_COMMENT_PREFIXES = Object.freeze([
   '<!-- advisory-wait:',
   'advisory-reroll:',
   'review-ack:',
+  'review-wait-skip:',
   'copilot-unavailable:',
   '<!-- idd-external-check-waiver:',
   '<!-- idd-local-validation-evidence:',
@@ -509,6 +513,32 @@ export function isTrustEvidenceComment(comment, isTrustedAuthor) {
     isTrustedAuthor(authorLogin) &&
     classifyCommentEditState(comment) === 'unedited'
   );
+}
+/**
+ * #5664 (roadmap #5654, decision 6): the head SHA that a trusted
+ * `review-wait-skip:` comment names, or `null`. Returns `headSha` only when
+ * some comment passes {@link isTrustEvidenceComment} (a trusted author and a
+ * comment never body-edited), its body parses with
+ * `parseReviewWaitSkipMarker`, and the head SHA that marker names equals
+ * `headSha` exactly. A `review-ack:` body, an untrusted author, an edited or
+ * unresolved-edit comment, and a marker for another head each fail to match,
+ * and the function returns `null` when no comment matches. `pre-merge-readiness`
+ * and `advisory-wait-state` call it to fill `skipHeadSha`.
+ */
+export function findTrustedReviewWaitSkipHeadSha(
+  comments,
+  { headSha, isTrustedAuthor },
+) {
+  for (const comment of comments) {
+    if (!isTrustEvidenceComment(comment, isTrustedAuthor)) {
+      continue;
+    }
+    const marker = parseReviewWaitSkipMarker(String(comment.body ?? ''));
+    if (marker !== null && marker.headSha === headSha) {
+      return headSha;
+    }
+  }
+  return null;
 }
 /**
  * kurone-kito/idd-skill#3328: the single shared definition of "does this PR
@@ -8655,6 +8685,60 @@ export function summarizeBranchCurrency(
     requiresUpToDateHeadSource,
   };
 }
+/**
+ * Issue #5739 (roadmap #5734): the shared verdict that `ci-wait-state` and
+ * `pre-merge-readiness` reach after the branch-rules read, the
+ * branch-protection read, and (for `pre-merge-readiness`) the ruleset detail
+ * reads. A repository whose plan removed rulesets and branch protection
+ * answers the first two with a plan 403 (`isPlanLimitedGovernanceError`).
+ * That is not an unreadable read: no server-side gate exists, so the
+ * required checks come from the list the repository declares in
+ * `ciGate.substituteRequiredChecks`, or the gate holds when there is none.
+ *
+ * - `planLimited`: a plan 403 was recognized on the branch-rules or the
+ *   branch-protection read.
+ * - `untrustedNotFound`: one of those two reads came back as a `404` that the
+ *   repository does not trust as genuinely empty. It always wins: the status
+ *   stays `unreadable`, the declared list is ignored, and `serverSideGate` is
+ *   absent, because the helper cannot say that no server-side gate exists
+ *   when another read failed for another reason.
+ * - `rulesetDetailUnreadable`: an untrusted `404` on a ruleset detail read
+ *   (`pre-merge-readiness` only). It does not change
+ *   `protectionReadsUnreadable`, as before, but it suppresses
+ *   `serverSideGate` (the fail-safe direction).
+ * - `substituteRequiredChecks`: the normalized `ciGate` list; empty means
+ *   unset.
+ *
+ * Returns `protectionReadsUnreadable` (true for an untrusted `404`, and for a
+ * plan-limited read with no declared list: the hold case),
+ * `substituteRequiredCheckNames` (the declared list, only for a plan-limited
+ * read with no untrusted `404`; with every read readable the list is
+ * ignored), `planLimitedHold` (the hold case alone, which
+ * `ci-wait-state` reports as status `plan-limited`) and `serverSideGate`
+ * (`false` only when a plan 403 was recognized and no other read is
+ * unreadable; absent otherwise). A plan 403 on a ruleset detail read, a 403
+ * with other text, and any other failure never reach this function: the
+ * callers rethrow them as before.
+ */
+export function resolvePlanLimitedRequiredChecks(input) {
+  const declared = [
+    ...new Set(
+      (input.substituteRequiredChecks ?? [])
+        .map((name) => String(name ?? '').trim())
+        .filter(Boolean),
+    ),
+  ];
+  const planLimitedOnly = input.planLimited && !input.untrustedNotFound;
+  const planLimitedHold = planLimitedOnly && declared.length === 0;
+  return {
+    protectionReadsUnreadable: input.untrustedNotFound || planLimitedHold,
+    substituteRequiredCheckNames: planLimitedOnly ? declared : [],
+    planLimitedHold,
+    ...(planLimitedOnly && input.rulesetDetailUnreadable !== true
+      ? { serverSideGate: false }
+      : {}),
+  };
+}
 export function summarizeRequiredChecks(
   checks = [],
   branchRules = [],
@@ -8671,6 +8755,8 @@ export function summarizeRequiredChecks(
     treatAsCoveredByWaiverSince = null,
     identityUnresolvedCheckNames = null,
     nonTargetEventCheckNames = null,
+    substituteRequiredCheckNames = null,
+    serverSideGate = null,
   } = {},
 ) {
   const branchReviewRequirements = summarizeBranchReviewRequirements(
@@ -8684,7 +8770,12 @@ export function summarizeRequiredChecks(
   const sourcePinnedNameSet = new Set(
     branchReviewRequirements.requiredCheckSourcePinnedNames,
   );
-  const requiredCheckNames = branchReviewRequirements.requiredCheckNames.filter(
+  const requiredCheckNames = [
+    ...new Set([
+      ...branchReviewRequirements.requiredCheckNames,
+      ...(substituteRequiredCheckNames ?? []),
+    ]),
+  ].filter(
     (name) => !ignoredRequiredNames.has(name) || sourcePinnedNameSet.has(name),
   );
   const requiredCheckNameSet = new Set(requiredCheckNames);
@@ -9001,6 +9092,7 @@ export function summarizeRequiredChecks(
     // message can name the unreadable-read cause specifically instead of a
     // generic "CI is not all-passing".
     protectionReadsUnreadable,
+    ...(serverSideGate === false ? { serverSideGate: false } : {}),
     presentRunConclusion: resolvePresentRunConclusion(
       normalizedChecks,
       // kurone-kito/idd-skill#3256: unioned with `nonTargetEventNameSet` --
@@ -10750,6 +10842,12 @@ function isWellFormedDeferFollowUpItem(entry) {
  */
 export function computePreMergeReadinessBlockers(report) {
   const blockers = [];
+  // #5664 (roadmap #5654, decisions 6 and 7): under the `quiet-window`
+  // review policy the caller supplies one `reviewWait` section, and that
+  // section replaces the four advisory-bot gates below (`advisory-wait`,
+  // `secondary-quiet-window`, `copilot-terminal-unavailable`, and
+  // `stale-request-recovery`). An absent section keeps today's behavior.
+  const reviewWaitActive = report.reviewWait !== undefined;
   // #5342: a repository file above the raw-read limit blocks the merge gate. F3
   // re-runs this reducer from the collected report, so the blocker must come
   // from the report too; an omitted field is a report from before this gate.
@@ -10838,7 +10936,7 @@ export function computePreMergeReadinessBlockers(report) {
   // window is off (`0`/absent) or has no activity to anchor on, so this
   // never fires for an adopter that has not configured
   // `advisoryWait.secondaryQuietWindow`.
-  if (report.secondaryQuietWindow !== undefined) {
+  if (report.secondaryQuietWindow !== undefined && !reviewWaitActive) {
     const secondaryQuietWindow = preMergeAsRecord(report.secondaryQuietWindow);
     if (secondaryQuietWindow.elapsed !== true) {
       const appliedMinutes = secondaryQuietWindow.minutes ?? 0;
@@ -10861,7 +10959,7 @@ export function computePreMergeReadinessBlockers(report) {
   }
   const advisoryWait = preMergeAsRecord(report.advisoryWait);
   const f3Outcome = String(advisoryWait.f3Outcome ?? '');
-  if (f3Outcome !== 'SATISFIED') {
+  if (f3Outcome !== 'SATISFIED' && !reviewWaitActive) {
     // #5535: WAIT with a same-head marker at or past the pending window and a
     // pending request is reachable only through the GraphQL-only rule, so the
     // detail can name that cause. Any missing or non-numeric field keeps the
@@ -10885,9 +10983,11 @@ export function computePreMergeReadinessBlockers(report) {
   // kurone-kito/idd-skill#4879: the claim-bound stale-request recovery
   // object. The shared rollup serves both readiness and
   // idd-merge-execute, so `ready` and the merge call stay consistent.
-  const staleRequestRecoveryBlocker = staleRequestRecoveryGateBlocker(report);
-  if (staleRequestRecoveryBlocker !== null) {
-    blockers.push(staleRequestRecoveryBlocker);
+  if (!reviewWaitActive) {
+    const staleRequestRecoveryBlocker = staleRequestRecoveryGateBlocker(report);
+    if (staleRequestRecoveryBlocker !== null) {
+      blockers.push(staleRequestRecoveryBlocker);
+    }
   }
   // #1570: a settled-but-unreviewed Copilot request (`f3Outcome:
   // "SATISFIED"` once `copilotPending` goes `false`, per
@@ -10903,6 +11003,7 @@ export function computePreMergeReadinessBlockers(report) {
   // maintainer waiver for the `idd-advisory-convergence` selector (the same
   // evidence the CI gate consumes, see advisory-convergence.mts) clears it.
   if (
+    !reviewWaitActive &&
     advisoryWait.copilotUnavailable === true &&
     advisoryWait.copilotUnavailableWaived !== true
   ) {
@@ -10912,6 +11013,23 @@ export function computePreMergeReadinessBlockers(report) {
         'Copilot is terminally unavailable on current HEAD (recovery cap exhausted and terminal window elapsed with no current-HEAD review) with no valid maintainer external-check waiver and no active provider-outage declaration relief for selector ' +
         `"${DEFAULT_ADVISORY_CONVERGENCE_CHECK_SELECTOR}"`,
     });
+  }
+  // #5664: the quiet-window gate. Only `SKIPPED`, `EARLY_EXIT`, and
+  // `QUIET_ELAPSED` pass; `WAIT`, a missing outcome, and any other value
+  // block, so a malformed section fails closed. The detail names what the
+  // reader needs to see why the wait is still open.
+  if (reviewWaitActive) {
+    const reviewWait = preMergeAsRecord(report.reviewWait);
+    const outcome = reviewWait.outcome;
+    if (
+      typeof outcome !== 'string' ||
+      !['SKIPPED', 'EARLY_EXIT', 'QUIET_ELAPSED'].includes(outcome)
+    ) {
+      blockers.push({
+        gate: 'review-quiet-window',
+        detail: `outcome=${String(outcome ?? 'missing')} quietUntil=${String(reviewWait.quietUntil ?? 'unknown')} missingReviewers=${JSON.stringify(reviewWait.missingReviewers ?? [])} pendingRequestCount=${String(reviewWait.pendingRequestCount ?? 'unknown')} unresolvedThreadCount=${String(reviewWait.unresolvedThreadCount ?? 'unknown')}`,
+      });
+    }
   }
   // #4097: the CI blocker's merge-conflict hint reads the head's merge state,
   // so these reads load before the CI blocker below. The BEHIND gate further
@@ -11042,7 +11160,13 @@ export function computePreMergeReadinessBlockers(report) {
     const genericStatusDetail = `CI is not all-passing (status="${String(ci.status ?? '')}", noRequiredChecksConfigured=${Boolean(ci.noRequiredChecksConfigured)}, presentRunConclusion="${String(ci.presentRunConclusion ?? '')}")`;
     let detail =
       ci.protectionReadsUnreadable === true
-        ? 'cannot determine required checks: protection/ruleset unreadable'
+        ? // Issue #5739 (decision 4 of roadmap #5734): `serverSideGate: false`
+          // beside an unreadable read means every unreadable read was a plan
+          // 403 and no declared list exists, so the sentence names the plan
+          // limit instead of a missing permission.
+          ci.serverSideGate === false
+          ? 'cannot determine required checks: protection/ruleset reads are plan-limited (no server-side gate)'
+          : 'cannot determine required checks: protection/ruleset unreadable'
         : [
             sourcePinnedDetail,
             identityUnresolvedDetail,
@@ -11932,6 +12056,8 @@ export function buildPreMergeReadinessSummary(
     protectionReadsUnreadable,
     trustSourcePinnedRequiredChecks:
       options.trustSourcePinnedRequiredChecks === true,
+    substituteRequiredCheckNames: options.substituteRequiredCheckNames ?? null,
+    serverSideGate: options.serverSideGate ?? null,
     ignoredRequiredCheckNames: options.ignoredRequiredCheckNames ?? null,
     excludeFromWaiverCoverage: (name) =>
       name === DEFAULT_ADVISORY_CONVERGENCE_CHECK_SELECTOR &&
@@ -12620,6 +12746,13 @@ export function buildPreMergeReadinessSummary(
   // the malformed evidence closed instead of it vanishing here.
   if (options.deferFollowUps !== undefined) {
     summary.deferFollowUps = options.deferFollowUps;
+  }
+  // #5664: copied only when defined, so a report without the section has no
+  // `reviewWait` key at all. An unconditional assignment would add an own
+  // `reviewWait: undefined` key to every such report and change its key set;
+  // the gate would stay off, because it tests for `!== undefined`.
+  if (options.reviewWait !== undefined) {
+    summary.reviewWait = options.reviewWait;
   }
   // kurone-kito/idd-skill#4717: the claim-bound recovery object is set before
   // the rollup below, so the embedded `ready` already reflects it. Omitted when
@@ -14347,4 +14480,149 @@ function normalizeComparableTimestamp(value) {
     return null;
   }
   return Date.parse(normalized);
+}
+// ---------------------------------------------------------------------------
+// Quiet-window review wait (#5658): pure functions over resolved values, with
+// no I/O. Roadmap #5654 decisions 3, 4, 5, and 7 define review activity, the
+// quiet-window anchor, the early exit, and the outcomes. A provider-port
+// caller (#5663) feeds them and F2 (#5664) reads the result.
+// ---------------------------------------------------------------------------
+/**
+ * The identity a reviewer is compared by in the quiet-window review wait: the
+ * login lowercased with one trailing `[bot]` dropped, except that every
+ * Copilot reviewer login becomes `copilot`.
+ */
+export function normalizeReviewerLogin(login) {
+  return isCopilotReviewerLogin(login)
+    ? 'copilot'
+    : advisoryBotIdentityToken(login);
+}
+function carriesQuietWindowMarker(body, markerPrefix) {
+  return (
+    hasReviewReplyStamp(body, markerPrefix) ||
+    body.includes(`<!-- ${markerPrefix}-`)
+  );
+}
+/**
+ * True when a review counts as review activity: it is not `PENDING`, its body
+ * carries neither the review-reply stamp nor an operational marker of
+ * `markerPrefix`, and it is an approval, a change request, or has a
+ * non-empty body.
+ */
+export function isCountedReview(review, markerPrefix) {
+  if (review.state === 'PENDING') {
+    return false;
+  }
+  const body = review.body ?? '';
+  if (carriesQuietWindowMarker(body, markerPrefix)) {
+    return false;
+  }
+  return (
+    review.state === 'APPROVED' ||
+    review.state === 'CHANGES_REQUESTED' ||
+    body.trim() !== ''
+  );
+}
+/**
+ * True when a thread or issue comment counts as review activity: its body
+ * carries neither the review-reply stamp nor an operational marker of
+ * `markerPrefix`. The caller removes trusted operational markers first.
+ */
+export function isCountedComment(comment, markerPrefix) {
+  return !carriesQuietWindowMarker(comment.body ?? '', markerPrefix);
+}
+/** 9999-12-31T23:59:59Z, the latest time a second-precision ISO string can carry. */
+const LATEST_PLACEABLE_MS = Date.UTC(9999, 11, 31, 23, 59, 59);
+/**
+ * Latest known review-activity or head time in milliseconds, or `null` when
+ * none is known. A time counts only when it is a valid ISO 8601 timestamp.
+ * The head time is `headObservedAt`, or `headCommittedAt` when that is `''`.
+ */
+function quietWindowAnchorMs(input, countedReviews) {
+  const commentTimes = [...input.threadComments, ...input.issueComments]
+    .filter((comment) => isCountedComment(comment, input.markerPrefix))
+    .flatMap((comment) => [comment.createdAt, comment.updatedAt]);
+  const times = [
+    ...countedReviews.map((review) => review.submittedAt),
+    ...commentTimes,
+    input.headObservedAt !== '' ? input.headObservedAt : input.headCommittedAt,
+  ];
+  let anchorMs = null;
+  for (const time of times) {
+    if (isValidIsoTimestamp(time)) {
+      anchorMs = Math.max(
+        anchorMs ?? Number.NEGATIVE_INFINITY,
+        Date.parse(time),
+      );
+    }
+  }
+  return anchorMs;
+}
+/**
+ * Decide the quiet-window review wait for one head. The outcome, in order:
+ * `SKIPPED` when `skipHeadSha` names this head; `EARLY_EXIT` when every
+ * expected reviewer has a counted review on the head and nothing is pending
+ * or unresolved; `QUIET_ELAPSED` when `now` is at or after the anchor plus
+ * `quietWindowMinutes`; otherwise `WAIT`. With no known anchor, or a window
+ * that cannot be placed (not a finite non-negative number), `quietUntil` is
+ * `null` and the outcome is never `QUIET_ELAPSED`, so the caller fails closed.
+ */
+export function evaluateReviewQuietWindow(input) {
+  const counted = input.reviews.filter((review) =>
+    isCountedReview(review, input.markerPrefix),
+  );
+  const onHead = new Set(
+    counted
+      .filter((review) => review.commitId === input.headSha)
+      .map((review) => normalizeReviewerLogin(review.authorLogin)),
+  );
+  const reviewersOnHead = [...onHead].sort();
+  const missingReviewers = [
+    ...new Set(
+      [
+        ...input.expectedReviewers.map(normalizeReviewerLogin),
+        ...counted
+          .filter((review) => review.commitId !== input.headSha)
+          .map((review) => normalizeReviewerLogin(review.authorLogin)),
+      ].filter((login) => !onHead.has(login)),
+    ),
+  ].sort();
+  const anchorMs = quietWindowAnchorMs(input, counted);
+  const windowMs = input.quietWindowMinutes * 60_000;
+  const rawQuietUntilMs =
+    anchorMs !== null && Number.isFinite(windowMs) && windowMs >= 0
+      ? anchorMs + windowMs
+      : null;
+  // A window that pushes the time past year 9999 cannot be placed either: its
+  // ISO form would carry an expanded year that no reader parses back.
+  const quietUntilMs =
+    rawQuietUntilMs !== null && rawQuietUntilMs <= LATEST_PLACEABLE_MS
+      ? rawQuietUntilMs
+      : null;
+  let outcome = 'WAIT';
+  if (input.skipHeadSha === input.headSha) {
+    outcome = 'SKIPPED';
+  } else if (
+    reviewersOnHead.length > 0 &&
+    missingReviewers.length === 0 &&
+    input.pendingRequestCount === 0 &&
+    input.unresolvedThreadCount === 0
+  ) {
+    outcome = 'EARLY_EXIT';
+  } else if (quietUntilMs !== null && Date.parse(input.now) >= quietUntilMs) {
+    outcome = 'QUIET_ELAPSED';
+  }
+  return {
+    outcome,
+    anchorAt:
+      anchorMs === null ? null : toSecondPrecisionIso(new Date(anchorMs)),
+    quietUntil:
+      quietUntilMs === null
+        ? null
+        : toSecondPrecisionIso(new Date(quietUntilMs)),
+    reviewersOnHead,
+    missingReviewers,
+    pendingRequestCount: input.pendingRequestCount,
+    unresolvedThreadCount: input.unresolvedThreadCount,
+  };
 }

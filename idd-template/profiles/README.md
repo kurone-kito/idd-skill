@@ -6,10 +6,12 @@ documented patch surface: it names the files to edit, the local values
 to fill in, and the verification evidence to capture before onboarding
 is complete.
 
-Use these artifacts only when the target repository does not keep the
-distributed `copilot-advisory` profile. Copy them with the rest of the
-template, choose exactly one non-default profile, and apply the chosen
-profile as one unit.
+Use these artifacts only when the target repository selects a profile
+other than `quiet-window` or `copilot-advisory`. The distributed phase
+files implement those two without edits, so each artifact here is a set
+of changes to them. Copy them with the rest of the template, choose
+exactly one profile from this folder, and apply the chosen profile as one
+unit.
 
 ## Available Artifacts
 

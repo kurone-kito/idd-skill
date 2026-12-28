@@ -51,9 +51,11 @@ IDD は、これらの動きをひとつの監査可能な GitHub ネイティ�
 - **エージェントを選べる自由** — GitHub Copilot、Claude Code、OpenAI
   Codex CLI、OpenCode、Grok Build、Cursor CLI、Antigravity CLI
   (formerly Gemini CLI) で動作。
-  標準の Copilot 助言レビューは
+  標準のレビュー待機は、bot か人かを問わずすべてのレビューを受け付け、
+  一定時間（quiet window）新しいレビューの動きがなければ通過します。
+  別のレビューポリシーは
   [review policy profiles](docs/idd-review-policy-profiles.md) で
-  差し替えられます。
+  選べます。
 - **運用するサービスが不要** — サーバーもスケジューラも追加の SaaS
   アカウントも不要。テンプレートファイルを取り込むだけで始められます。
 

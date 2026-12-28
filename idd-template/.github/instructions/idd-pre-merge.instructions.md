@@ -1,11 +1,11 @@
 # IDD — Pre-Merge Conditions Phase (F1–F2)
 
 Read after the E-phase branch-sync check confirms no sync is required,
-or when returning to merge-gate checks after a sync cycle. Covers F1
-(read-only branch-state check) and F2 (pre-merge checklist).
+or when returning to merge-gate checks after a sync cycle. Covers F1 and F2.
 
-This phase's GitHub Copilot advisory review gate depends on GitHub
-review state, not the local CLI, so follow it under any local agent.
+This phase's review gate for the selected review policy (`review-quiet-window`
+by default) depends on GitHub review state, not the local CLI, so follow it
+under any local agent.
 
 F2's merge-gate timing defaults are named in
 [IDD policy constants](../../docs/policy-constants.md) — canonical,
@@ -218,6 +218,12 @@ with a `hint` names this step; the hint never changes the verdict.
   `dispositionEvidence.soleCauseAckOnlyPostDisposition` as `true`. A refresh
   adds no disposition, so a `missingRegularComments` entry still blocks: a
   plain comment is not ack-only and needs its own disposition.
+- **`review-quiet-window` gate** (`reviewPolicy: quiet-window` only): it
+  replaces the advisory bot wait, the secondary quiet window, terminal
+  Copilot unavailability, and stale-request recovery below. Follow
+  [Quiet-Window Profile](../../docs/idd-review-policy-profiles.md#quiet-window-profile)
+  (`helperRuntime` absent: its helper-free procedure), including its skip
+  offer.
 - **Advisory bot wait** (restart-safe enforcement): schedule a wake, or
   background only if the topology-safety condition holds (confirmed to
   route completion back to this turn) — otherwise wait synchronously:
@@ -225,11 +231,10 @@ with a `hint` names this step; the hint never changes the verdict.
   run), so run the AW poll loop below as a foreground wait, never via
   `run_in_background` absent the confirmed condition — see
   [idd-ci.instructions.md's Wake-up
-  discipline](idd-ci.instructions.md#wake-up-discipline).
+discipline](idd-ci.instructions.md#wake-up-discipline).
   `PR_HEAD_SHA` is already available from the review-currency check
   above. Apply the advisory-wait protocol
   (`idd-advisory-wait.instructions.md`):
-
   1. Run **AW1**. If **SATISFIED** → this check is **satisfied**;
      continue to the **CI** check. (This short circuit is the
      proven-coverage case — `LAST_COPILOT_COMMIT == PR_HEAD_SHA` — or a

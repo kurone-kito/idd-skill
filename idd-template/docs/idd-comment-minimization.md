@@ -536,7 +536,7 @@ gh pr checks <pr-number> --json workflow,bucket --jq \
 GitHub GraphQL exposes `minimizeComment`:
 
 ```graphql
-mutation($id: ID!, $classifier: ReportedContentClassifiers!) {
+mutation ($id: ID!, $classifier: ReportedContentClassifiers!) {
   minimizeComment(input: { subjectId: $id, classifier: $classifier }) {
     minimizedComment {
       __typename
@@ -649,6 +649,7 @@ wait, or review-currency checks. Candidate prefixes are:
 - `<!-- advisory-wait:`
 - `advisory-reroll:`
 - `review-ack:`
+- `review-wait-skip:`
 - `copilot-unavailable:`
 - `<!-- idd-local-validation-evidence:`
 

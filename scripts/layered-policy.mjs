@@ -38,6 +38,8 @@ export const REPOSITORY_POLICY_FIELDS = Object.freeze({
   /** `advisoryWait` is consumed by readiness and trusted advisory diagnosis. */
   advisoryWait:
     'pre-merge-readiness.mts, rerun-advisory-convergence.mts, external-check-waiver.mts',
+  /** `reviewWait` sets the quiet-window merge wait read by readiness and the wait helper (roadmap #5654). */
+  reviewWait: 'advisory-wait-state.mts and pre-merge-readiness.mts',
   /** `advisoryBotLogins` is validated and consumed by trusted advisory diagnosis. */
   advisoryBotLogins: 'rerun-advisory-convergence.mts',
   /** `ciWait` controls trusted rerun behavior. */

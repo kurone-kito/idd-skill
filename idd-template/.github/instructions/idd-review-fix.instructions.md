@@ -84,10 +84,15 @@ readable findings list as a **hold**, not a clean "zero issues,
 proceed to E11" round: apply the shared Hold / suspend rules
 (`idd-overview-appendix.instructions.md`) instead of advancing.
 
-If the critique pass finds additional issues, first check the per-issue cap
-below. If the cap applies, take its close-out route instead of fixing.
-Otherwise fix them, run **fix-validate**, commit atomically, and run E10 again
-while the findings are converging.
+Ask the pass for evidence with each finding; an empty list is a correct
+result. Reject a finding that names no evidence (as C3 in
+`idd-work.instructions.md` defines it) unless a quick check reproduces
+it; a rejected finding is not an unresolved finding.
+
+If the critique pass leaves additional Accepted findings, first check the
+per-issue cap below. If the cap applies, take its close-out route instead of
+fixing. Otherwise fix them, run **fix-validate**, commit atomically, and run
+E10 again while the findings are converging.
 
 Convergence guardrails:
 
@@ -125,7 +130,7 @@ Convergence guardrails:
 - Do not use this stop condition to bypass serious issues: unresolved
   High/Medium findings remain blockers until fixed or explicitly
   redirected by a maintainer or deferred under the needs-decision route.
-- If the critique pass reports zero issues, proceed to E11.
+- If the critique pass leaves no Accepted finding, proceed to E11.
 
 **No confidence exception.** For non-skipped batches, fix scope or
 confidence never excuses skipping this pass — always run it before E11.
@@ -260,6 +265,8 @@ asked:
 For a per-file cap, apply step 1. If the file is still above its cap
 (`phaseLimitBytes`, or `alwaysLoadedLimitBytes` for an always-loaded
 file), stop and ask once. Never raise a per-file cap.
+
+Under `reviewPolicy: quiet-window`, skip the first-push secondary hold.
 
 **First-push secondary hold (optional, standard profile).** Apply this only when
 `advisoryWait.firstFixPushSecondaryWait` is set in `.github/idd/config.json`,
@@ -403,6 +410,12 @@ is safe and does not bypass the next E1 snapshot.
 
 ## E14 — Re-review request
 
+Under `reviewPolicy: quiet-window`, keep only the **Human reviewers**
+and `deferAfterRounds` paragraphs and skip the rest of this section (the
+advisory-bot paragraphs, steps 1-5, the polling loop). Request reviews per
+[requesting reviews](../../docs/idd-review-policy-profiles.md#requesting-reviews),
+then go to E15; F2 does the wait.
+
 **Human reviewers**: request a re-review from each reviewer whose
 latest state is `CHANGES_REQUESTED` once their items are all addressed:
 
@@ -440,7 +453,8 @@ REST fallback needs `{primary-advisory-bot-rest-login}`:
 login).
 
 At or above `critiqueLoop.deferAfterRounds` (the PR's Copilot review
-count), a confirmed PATH A Low finding whose change is wording or
+count; under `quiet-window`, its counted reviews), a confirmed PATH A Low
+finding whose change is wording or
 formatting only, changing no behavior (the `very-low` class), is not
 accepted when neither adopt-now clause (a) nor (b) holds: it is
 disposed `Reject (defer)` in the Defer reply form, with clause

@@ -279,7 +279,8 @@ interface PolicyConfigFile {
     | 'copilot-advisory'
     | 'human-required'
     | 'no-advisory'
-    | 'external-bot';
+    | 'external-bot'
+    | 'quiet-window';
   threadResolutionPolicy:
     | 'fast-agent-resolve'
     | 'hybrid-reviewer-ack'
@@ -347,6 +348,11 @@ interface PolicyConfigFile {
     pollInterval?: string;
     capExhaustedRoute?: 'phase-specific' | 'hold';
   };
+  reviewWait?: {
+    quietWindow?: string;
+    requestReviewers?: readonly string[];
+    expectedReviewers?: readonly string[];
+  };
   advisoryConvergence?: {
     copilotReviewPollInterval?: string;
     copilotReviewPollMaxWait?: string;
@@ -369,6 +375,7 @@ interface PolicyConfigFile {
     trustEmptyProtectionReads?: boolean;
     trustSourcePinnedRequiredChecks?: boolean;
     allowNoRequiredChecksInGlobalOnly?: boolean;
+    substituteRequiredChecks?: string[];
   };
   discover?: {
     activeClaimPreScanBatchSize?: number;
@@ -536,6 +543,7 @@ export const advisoryWaitStateKeys = [
   'trustedMarkerActorsSource',
   'copilotRecovery',
   'staleRequestRecovery',
+  'reviewWait',
   'waitedSeconds',
   'waitEnded',
 ] as const satisfies readonly (keyof AdvisoryWaitStateReport)[];
@@ -845,6 +853,7 @@ export const policyConfigKeys = [
   'markerTrustAllowCollaboratorMarkers',
   'allowCollaboratorMarkers',
   'advisoryWait',
+  'reviewWait',
   'advisoryConvergence',
   'ciWait',
   'ciGate',
@@ -957,6 +966,7 @@ export const preMergeReadinessKeys = [
   'closingSet',
   'deferFollowUps',
   'staleRequestRecovery',
+  'reviewWait',
   'provisionalRead',
   'repositoryFileBlockers',
   'ready',
@@ -1977,6 +1987,7 @@ const policyConfigFixture = {
     trustEmptyProtectionReads: true,
     trustSourcePinnedRequiredChecks: true,
     allowNoRequiredChecksInGlobalOnly: true,
+    substituteRequiredChecks: ['local/ci'],
   },
   discover: {
     activeClaimPreScanBatchSize: 10,
@@ -3561,4 +3572,25 @@ test('compile-time key-exhaustiveness witnesses hold', () => {
   for (const [name, witness] of Object.entries(exhaustivenessWitnesses)) {
     assert.equal(witness, true, `${name}: exhaustiveness witness must hold`);
   }
+});
+
+test('ci.serverSideGate is an optional boolean in the pre-merge-readiness schema (#5739)', () => {
+  const schema = loadJson('schemas/pre-merge-readiness.schema.json') as {
+    properties: {
+      ci: {
+        required: string[];
+        properties: Record<string, { type?: string }>;
+      };
+    };
+  };
+  const ci = schema.properties.ci;
+  assert.equal(ci.properties.serverSideGate?.type, 'boolean');
+  assert.equal(ci.required.includes('serverSideGate'), false);
+  const withField = (value: unknown) => ({
+    ...preMergeReadinessFixture,
+    ci: { ...preMergeReadinessFixture.ci, serverSideGate: value },
+  });
+  assert.deepEqual(validate(preMergeReadinessFixture, schema), []);
+  assert.deepEqual(validate(withField(false), schema), []);
+  assert.notDeepEqual(validate(withField('no'), schema), []);
 });

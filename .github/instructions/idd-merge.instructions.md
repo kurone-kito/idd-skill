@@ -85,7 +85,15 @@ F3 apply follows [the livelock rule](idd-review-triage.instructions.md#merge-dev
    the active claim still uses your current `{claim-id}` — if not, the
    claim was lost, report and stop.
 
-   **Advisory state revalidation (blocking)**: the AW1 check below
+   **Advisory state revalidation (blocking)**: under
+   `reviewPolicy: quiet-window`, re-fetch the HEAD SHA below, then skip
+   AW1-AW3 and run the `advisory-wait-state` command from
+   [Quiet-Window Profile](../../docs/idd-review-policy-profiles.md#quiet-window-profile)
+   instead (`helperRuntime` absent or its profile `instructions-only`: a
+   fresh run of its
+   [Helper-free procedure](../../docs/idd-review-policy-profiles.md#helper-free-procedure)):
+   `SKIPPED`, `EARLY_EXIT`, or `QUIET_ELAPSED` permits the merge, and `WAIT`
+   returns to F2. Otherwise, the AW1 check below
    is an instant state read, not itself a wait. If it escalates to a
    genuine wait, return to the F2 advisory bot wait check (backgrounds
    only if the topology-safety condition holds — confirmed to route
@@ -93,7 +101,7 @@ F3 apply follows [the livelock rule](idd-review-triage.instructions.md#merge-dev
    poll loop in the foreground, never via `run_in_background` absent the
    confirmed condition — see
    [idd-ci.instructions.md's Wake-up
-   discipline](idd-ci.instructions.md#wake-up-discipline).
+discipline](idd-ci.instructions.md#wake-up-discipline).
    Re-fetch the HEAD SHA:
 
    ```sh
@@ -151,7 +159,6 @@ F3 apply follows [the livelock rule](idd-review-triage.instructions.md#merge-dev
    **Gate checklist** — confirm every field before merging; all must
    hold, and any unmet or unknown field is a NO-GO (fail closed — stop,
    do not merge):
-
    - current HEAD SHA **equals** the carried F2-snapshot head
      (`{f2-head-SHA}`);
    - PR `baseRefName` (fresh `gh pr view {pr-number} --json baseRefName`)
@@ -160,19 +167,31 @@ F3 apply follows [the livelock rule](idd-review-triage.instructions.md#merge-dev
    - review-currency route is `proceed`;
    - `F3_UNRESOLVED_ACTIONABLE_COUNT` is `0`;
    - advisory `f3Outcome` is `SATISFIED`, and the claim-bound
-     `staleRequestRecovery` evidence has passed the AW3-S check above;
+     `staleRequestRecovery` evidence has passed the AW3-S check above
+     (under `quiet-window`, instead: `reviewWait.outcome` is `SKIPPED`,
+     `EARLY_EXIT`, or `QUIET_ELAPSED`, and no `staleRequestRecovery`
+     check applies);
      `f3Outcome` alone does not authorize a merge. A pending-window
      `SATISFIED` can keep `copilotPending` true and
      `LAST_COPILOT_COMMIT` off the head. **Manual-fallback
-     equivalent** (helper unavailable or discarded): the AW1/AW2/AW3
-     decision table (`idd-advisory-wait.instructions.md`), run in full
-     for `PR_HEAD_SHA_F3`, returns `SATISFIED` — not merely any step 3
+     equivalent** (helper unavailable or discarded): under `quiet-window`,
+     with `helperRuntime` absent or its profile `instructions-only`, a fresh
+     run of the
+     [Helper-free procedure](../../docs/idd-review-policy-profiles.md#helper-free-procedure)
+     is the `reviewWait` object; with any other `helperRuntime`, no
+     `reviewWait` object (the helper failed, or its output lacks one) means
+     stop and ask the operator (a delegated worker reports `held`); under
+     any other review policy, the AW1/AW2/AW3 decision table
+     (`idd-advisory-wait.instructions.md`), run in full for `PR_HEAD_SHA_F3`,
+     returns `SATISFIED` — not merely any step 3
      branch that says "proceed with the merge";
-   - no unwaived `copilot-terminal-unavailable` in the helper's
-     `blockers[]` — separate from `f3Outcome`, not a stricter
+   - no unwaived `copilot-terminal-unavailable` (never raised under
+     `quiet-window`) in the helper's `blockers[]` — separate from
+     `f3Outcome`, not a stricter
      sub-condition on it
      ([Terminal routing](idd-advisory-wait.instructions.md#terminal-routing-1570)).
-     **Manual-fallback equivalent**: apply that Terminal routing
+     **Manual-fallback equivalent** (not under `quiet-window`, where that
+     hold never applies): apply that Terminal routing
      section in full — satisfied only when its **Unwaived** hold does
      not apply to this HEAD; its waiver/declaration validity rules are
      not paraphrased here;
@@ -193,7 +212,8 @@ F3 apply follows [the livelock rule](idd-review-triage.instructions.md#merge-dev
      counts — invalidates step 3's own **Re-validate claim** ("confirm
      the active claim still uses your current `{claim-id}`") and
      **Advisory state revalidation** (re-run AW1, escalating through
-     AW2/AW3 as needed) checks above; re-run both of those before
+     AW2/AW3 as needed; under `quiet-window`, its quiet-window read)
+     checks above; re-run both of those before
      merging. If the fix additionally amended or rebased a commit
      (changing HEAD),
      return to E1 instead of re-validating in place — F2's own
@@ -242,7 +262,7 @@ F3 apply follows [the livelock rule](idd-review-triage.instructions.md#merge-dev
        `"auto-admin-retry"`) → retry exactly once with `--admin`, bound
        to the same validated head, only when every field in the
        [Solo-CODEOWNER `--admin` fallback field
-       contract](../../docs/idd-helper-scripts.md#merge-execution-f3)
+contract](../../docs/idd-helper-scripts.md#merge-execution-f3)
        holds: the Gate checklist (step 4) was fully green; the merge
        command's only reported failure is this exact GitHub error
        against a configured pull-request-only (or wider) bypass actor;
@@ -441,7 +461,6 @@ posting another
    Evaluate the dry-run `status` field (this is a dry-run status; apply
    mode emits different values and is never invoked unless dry-run
    shows `needs-apply`):
-
    - **`clean`**: no candidates and no permission-blocked items.
      Proceed to step 4.
 
@@ -563,7 +582,6 @@ posting another
 
    Two more failures (stop before step 5; see
    [detail](../../docs/idd-helper-scripts.md#f4-branch-failure-routes)):
-
    - `already used by worktree` → hold as `development-branch-in-use`;
      name the path, don't touch it.
    - `Not possible to fast-forward, aborting.` → hold as
@@ -595,7 +613,6 @@ posting another
    still hide a stash or unpushed commit; tag-only detached history is
    not counted. Manual inspection covers the following; the helper refuses
    any populated submodule either way:
-
    - `git -C <path> status --porcelain --ignored --untracked-files=normal`
    - `git -C <path> submodule status --recursive`
    - Probe:
@@ -638,7 +655,6 @@ posting another
    Resume-safe absence checks and the pre-removal branch-tip check are in
    [F4 Head Proof](../../docs/idd-resume-detail.md#f4-head-proof).
    The helper then runs:
-
    - `git worktree remove <path>`.
    - `git branch -d <branch-name>` (`-D` is denied; see
      `docs/permissions.md`). Local `{development-branch}`

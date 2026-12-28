@@ -19,6 +19,7 @@ import {
   advisoryWaitSectionIsValid,
   DEFAULT_ADVISORY_CONVERGENCE_CHECK_SELECTOR,
   DEFAULT_ADVISORY_PRIMARY_BOT_LOGIN,
+  isQuietWindowPolicy,
   resolveAdvisoryConvergenceDeadlineMinutes,
   resolveAdvisoryPrimaryBotLogin,
   resolveAdvisoryRecoveryCycleCap,
@@ -34,6 +35,7 @@ import {
   evaluateStaleRequestRecoveryAction,
   lowRiskTierHeadFlag,
   readChangedFilesRecordForPr,
+  readReviewQuietWindow,
 } from './advisory-wait-state.mts';
 import { auditAuthoredIssue } from './audit-authored-issue.mts';
 import { resolveAuthoringGuardPolicy } from './authoring-label-guard.mts';
@@ -54,7 +56,10 @@ import {
   normalizeAuthorityEvidence,
   resolveCollaboratorAuthority,
 } from './external-check-waiver.mts';
-import { deriveGhHttpStatus } from './gh-http-status.mts';
+import {
+  deriveGhHttpStatus,
+  isPlanLimitedGovernanceError,
+} from './gh-http-status.mts';
 import {
   GLOBAL_ONLY_ABSENT_PATHS,
   resolveGlobalOnlyIgnoredCheckNames,
@@ -70,7 +75,10 @@ import {
 import { type ActivationResult, computeActivation } from './idd-activation.mts';
 import { type IddConfig, loadTrustedIddConfig } from './idd-config.mts';
 import { lowRiskTierHead } from './low-risk-tier.mts';
-import type { ChangedFilesRecord } from './low-risk-tier-files.mts';
+import {
+  type ChangedFilesRecord,
+  changedFilesBoundToHead,
+} from './low-risk-tier-files.mts';
 import { maskMarkdownForScan } from './markdown-code.mts';
 import {
   normalizeMarkerPrefix,
@@ -106,6 +114,7 @@ import {
   deriveIddAgentLogins,
   extractSameRepoClosingIssueNumbers,
   findLastCopilotReviewCommit,
+  findTrustedReviewWaitSkipHeadSha,
   hasAnyPrimaryBotReview,
   isCopilotPending,
   isDefaultCopilotPrimary,
@@ -121,6 +130,7 @@ import {
   resolveClosingIssueNumbersForClassifier,
   resolveCodeownersForFiles,
   resolveCopilotPendingChecked,
+  resolvePlanLimitedRequiredChecks,
   resolvePrFirstCommitAt,
   resolveRulesetDetailPath,
   resolveTrustedMarkerActors,
@@ -1742,13 +1752,30 @@ export function collectPreMergeReadiness(
   }
 
   const trustEmptyProtectionReads = readTrustEmptyProtectionReads(iddConfig);
+  // Issue #5739 (roadmap #5734): a plan 403 on the branch-rules or the
+  // branch-protection read means the repository's plan removed the
+  // server-side gate. The two closures below record it and return the empty
+  // shape; every other failure still rethrows from `fetchGovernanceJson`
+  // unchanged, and so does a plan 403 on a ruleset detail read.
+  let planLimitedRead = false;
   const branchRulesRead = fetchGovernanceJson<BranchRulePayload[]>(
     `repos/${owner}/${repo}/rules/branches/${encodedBaseRefName}`,
     true,
     trustEmptyProtectionReads,
     [],
-    () =>
-      unwrapGovernanceOutcome(port.listBranchRules(owner, repo, baseRefName)),
+    () => {
+      try {
+        return unwrapGovernanceOutcome(
+          port.listBranchRules(owner, repo, baseRefName),
+        );
+      } catch (error) {
+        if (!isPlanLimitedGovernanceError(error)) {
+          throw error;
+        }
+        planLimitedRead = true;
+        return [];
+      }
+    },
   );
   const branchRules = branchRulesRead.value;
   const branchRulesetsRead = fetchBranchRulesets(
@@ -1768,18 +1795,41 @@ export function collectPreMergeReadiness(
     false,
     trustEmptyProtectionReads,
     {},
-    () =>
-      unwrapGovernanceOutcome(
-        port.getBranchProtection(owner, repo, baseRefName),
-      ),
+    () => {
+      try {
+        return unwrapGovernanceOutcome(
+          port.getBranchProtection(owner, repo, baseRefName),
+        );
+      } catch (error) {
+        if (!isPlanLimitedGovernanceError(error)) {
+          throw error;
+        }
+        planLimitedRead = true;
+        return {};
+      }
+    },
   );
   const branchProtection = branchProtectionRead.value;
   // #1377: a masked-403-as-404 on either read means the required-check set
   // this call collected cannot be trusted as complete, so the F2/F3 CI gate
   // must not fall through to `noRequiredChecksConfigured` on it (see
   // `summarizeRequiredChecks` in protocol-helpers.mts).
+  //
+  // Issue #5739: `resolvePlanLimitedRequiredChecks` adds the plan-limit case
+  // (a recognized plan 403 with no declared list holds as unreadable, and an
+  // untrusted `404` still wins over it). The ruleset detail reads feed only
+  // `serverSideGate`, so a ruleset-detail `404` suppresses that field without
+  // changing `protectionReadsUnreadable`, as before.
+  const planLimitedVerdict = resolvePlanLimitedRequiredChecks({
+    planLimited: planLimitedRead,
+    untrustedNotFound:
+      branchRulesRead.unreadable || branchProtectionRead.unreadable,
+    rulesetDetailUnreadable: branchRulesetsRead.unreadable,
+    substituteRequiredChecks:
+      normalizePolicyConfig(iddConfig).ciGate.substituteRequiredChecks,
+  });
   const protectionReadsUnreadable =
-    branchRulesRead.unreadable || branchProtectionRead.unreadable;
+    planLimitedVerdict.protectionReadsUnreadable;
   // #1380: a masked-403-as-404 on a ruleset's *detail* read is a distinct
   // surface from the required-check reads above -- `branchRulesets` only
   // feeds `summarizeReviewerStates`'s ruleset-bypass/CODEOWNER detection,
@@ -2793,7 +2843,14 @@ export function collectPreMergeReadiness(
         port,
       );
       if (!hasAnyPrimaryBotReview(rereadReviews, primaryBotLogin)) {
-        const changed = changedFilesRecord(owner, repo, args.prNumber);
+        const read = changedFilesRecord(owner, repo, args.prNumber);
+        // kurone-kito/idd-skill#5589: the record must name the head it was read
+        // at, and that head must be the one this report was read for. A record
+        // that does not (no head, another head, or a renamed file) is treated
+        // as unread, so it cannot feed an exemption. The head read below stays
+        // as a second guard, but it is not proof that these files describe the
+        // head.
+        const changed = changedFilesBoundToHead(read, prHeadSha) ? read : null;
         // The independent read of `lowRiskTierHeadFlag` (the #5524 cross-check),
         // made as `readAdvisoryWaitState` makes it: through the port, only for a
         // first record that classifies as low risk, so other heads make no extra
@@ -2848,6 +2905,27 @@ export function collectPreMergeReadiness(
             copilotDeclinedHead,
           })
       : undefined;
+
+  // Roadmap #5654: under the `quiet-window` review policy the report carries
+  // one review-wait outcome in place of the four advisory-bot gates, and any
+  // other policy makes no extra provider call. The skip marker is a trusted,
+  // never-edited `review-wait-skip:` comment that names this exact head.
+  const trustedMarkerLoginSet = new Set(trustedMarkerLogins);
+  const reviewWait = isQuietWindowPolicy(iddConfig)
+    ? readReviewQuietWindow(port, {
+        owner,
+        repo,
+        prNumber: args.prNumber,
+        headSha: prHeadSha,
+        config: iddConfig,
+        trustedMarkerLogins,
+        skipHeadSha: findTrustedReviewWaitSkipHeadSha(normalizedComments, {
+          headSha: prHeadSha,
+          isTrustedAuthor: (login: string) => trustedMarkerLoginSet.has(login),
+        }),
+        now,
+      })
+    : undefined;
 
   const summary = buildPreMergeReadinessSummary(
     {
@@ -2917,6 +2995,7 @@ export function collectPreMergeReadiness(
       primaryBotLogin,
       developmentBranchTarget,
       closingSet: closingSetEvidence,
+      reviewWait,
       deferFollowUps,
       evaluateStaleRequestRecovery,
       // kurone-kito/idd-skill#5527: the settled low-risk tier flag computed above.
@@ -2953,6 +3032,9 @@ export function collectPreMergeReadiness(
       ): ExternalCheckWaiverAuthorityLookup =>
         port.getCollaboratorPermission(login),
       trustSourcePinnedRequiredChecks,
+      substituteRequiredCheckNames:
+        planLimitedVerdict.substituteRequiredCheckNames,
+      serverSideGate: planLimitedVerdict.serverSideGate ?? null,
       ignoredRequiredCheckNames,
       allowNoRequiredChecksInGlobalOnly,
       staleAgeMs,

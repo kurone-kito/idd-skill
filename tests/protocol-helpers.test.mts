@@ -38,12 +38,14 @@ import {
   resolveActiveClaimForWriteGate,
   resolveActiveClaimWithForcedHandoffTrace,
   resolveLatestReviewWatermark,
+  resolvePlanLimitedRequiredChecks,
   resolvePresentRunConclusion,
   STALE_THREAD_DISPOSITION_HINT,
   summarizeAdvisoryWaitMarkers,
   summarizeClaimValidation,
   summarizeDispositionEvidenceForGate,
   summarizeRegularCommentsForGate,
+  summarizeRequiredChecks,
 } from '../src/scripts/protocol-helpers.mts';
 
 // #2014: `buildActivitySnapshotSummary` (the `reviewCurrency` producer) and
@@ -6692,4 +6694,148 @@ test('#4401: buildActivitySnapshotSummary counts a lowercase passing state and n
     options,
   );
   assert.equal(cancelled.latestPassingCiCompletedAt, 'none');
+});
+
+// --- Issue #5739 (roadmap #5734): the plan-limit verdict and the union -----
+
+test('resolvePlanLimitedRequiredChecks: every row of the decision table', () => {
+  const list = ['local/ci', ' local/idd-doctor '];
+  // A plan 403, every other read readable, a declared list: no hold, the list
+  // counts, and the report says no server-side gate exists.
+  assert.deepEqual(
+    resolvePlanLimitedRequiredChecks({
+      planLimited: true,
+      untrustedNotFound: false,
+      substituteRequiredChecks: list,
+    }),
+    {
+      protectionReadsUnreadable: false,
+      substituteRequiredCheckNames: ['local/ci', 'local/idd-doctor'],
+      planLimitedHold: false,
+      serverSideGate: false,
+    },
+  );
+  // The same with no list (unset, empty, or only blanks): the hold case.
+  for (const substituteRequiredChecks of [undefined, null, [], ['', ' ']]) {
+    assert.deepEqual(
+      resolvePlanLimitedRequiredChecks({
+        planLimited: true,
+        untrustedNotFound: false,
+        substituteRequiredChecks,
+      }),
+      {
+        protectionReadsUnreadable: true,
+        substituteRequiredCheckNames: [],
+        planLimitedHold: true,
+        serverSideGate: false,
+      },
+    );
+  }
+  // An untrusted 404 beside a plan 403 always wins: unreadable, the list is
+  // ignored, and serverSideGate is absent.
+  for (const substituteRequiredChecks of [[], list]) {
+    const verdict = resolvePlanLimitedRequiredChecks({
+      planLimited: true,
+      untrustedNotFound: true,
+      substituteRequiredChecks,
+    });
+    assert.equal(verdict.protectionReadsUnreadable, true);
+    assert.deepEqual(verdict.substituteRequiredCheckNames, []);
+    assert.equal(verdict.planLimitedHold, false);
+    assert.equal('serverSideGate' in verdict, false);
+  }
+  // A ruleset detail 404 suppresses serverSideGate and nothing else.
+  const detail = resolvePlanLimitedRequiredChecks({
+    planLimited: true,
+    untrustedNotFound: false,
+    rulesetDetailUnreadable: true,
+    substituteRequiredChecks: list,
+  });
+  assert.equal(detail.protectionReadsUnreadable, false);
+  assert.deepEqual(detail.substituteRequiredCheckNames, [
+    'local/ci',
+    'local/idd-doctor',
+  ]);
+  assert.equal('serverSideGate' in detail, false);
+  // Without a plan 403 the list is ignored and nothing is reported.
+  assert.deepEqual(
+    resolvePlanLimitedRequiredChecks({
+      planLimited: false,
+      untrustedNotFound: false,
+      substituteRequiredChecks: list,
+    }),
+    {
+      protectionReadsUnreadable: false,
+      substituteRequiredCheckNames: [],
+      planLimitedHold: false,
+    },
+  );
+  assert.equal(
+    resolvePlanLimitedRequiredChecks({
+      planLimited: false,
+      untrustedNotFound: true,
+    }).protectionReadsUnreadable,
+    true,
+  );
+});
+
+test('summarizeRequiredChecks: the declared names join the readable required names as a union, with the list set and unset', () => {
+  const rules = [
+    {
+      type: 'required_status_checks',
+      parameters: { required_status_checks: [{ context: 'lint' }] },
+    },
+  ];
+  const checks = [
+    { name: 'lint', state: 'SUCCESS' },
+    { name: 'local/ci', state: 'SUCCESS' },
+  ];
+  // List unset: only the readable name is required, and serverSideGate is not
+  // reported.
+  const unset = summarizeRequiredChecks(checks, rules, {}, {});
+  assert.deepEqual(unset.requiredCheckNames, ['lint']);
+  assert.equal('serverSideGate' in unset, false);
+  // List set: the union, deduplicated, and the verdict passes.
+  const set = summarizeRequiredChecks(
+    checks,
+    rules,
+    {},
+    {
+      substituteRequiredCheckNames: ['local/ci', 'lint'],
+      serverSideGate: false,
+    },
+  );
+  assert.deepEqual(set.requiredCheckNames, ['lint', 'local/ci']);
+  assert.equal(set.requiredChecksPassing, true);
+  assert.equal(set.serverSideGate, false);
+  // A declared name with no run is handled as a required check with no run.
+  const missing = summarizeRequiredChecks(
+    [{ name: 'lint', state: 'SUCCESS' }],
+    rules,
+    {},
+    { substituteRequiredCheckNames: ['local/ci'] },
+  );
+  assert.equal(missing.requiredChecksPassing, false);
+  assert.equal(missing.requiredChecksGenerated, false);
+  // With no readable required name, the declared names alone are required, so
+  // the set is not "no required checks".
+  const listOnly = summarizeRequiredChecks(
+    [{ name: 'local/ci', state: 'SUCCESS' }],
+    [],
+    {},
+    { substituteRequiredCheckNames: ['local/ci'] },
+  );
+  assert.equal(listOnly.noRequiredChecksConfigured, false);
+  assert.equal(listOnly.requiredChecksPassing, true);
+  // A declared name goes through the same global-only ignore handling.
+  const ignored = summarizeRequiredChecks(
+    [{ name: 'build', state: 'SUCCESS' }],
+    [],
+    {},
+    {
+      substituteRequiredCheckNames: ['local/ci'],
+      ignoredRequiredCheckNames: ['local/ci'],
+    },
+  );
+  assert.deepEqual(ignored.requiredCheckNames, []);
 });

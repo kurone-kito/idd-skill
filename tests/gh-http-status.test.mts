@@ -6,6 +6,8 @@ import {
   classifyInaccessibleIssueLookup,
   deriveGhHttpStatus,
   ghErrorText,
+  isPlanLimitedGovernanceError,
+  isPlanLimitedGovernanceRead,
 } from '../src/scripts/gh-http-status.mts';
 
 const GH_ERROR_FIXTURES = JSON.parse(
@@ -319,4 +321,48 @@ test('classifyInaccessibleIssueLookup: fails closed on auth failures and undeter
     null,
   );
   assert.equal(classifyInaccessibleIssueLookup(null), null);
+});
+
+const PLAN_LIMIT_TEXT =
+  'Upgrade to GitHub Pro or make this repository public to enable this feature.';
+
+test('isPlanLimitedGovernanceRead recognizes a 403 that carries the plan-limit wording, in any letter case', () => {
+  assert.equal(isPlanLimitedGovernanceRead(403, PLAN_LIMIT_TEXT), true);
+  assert.equal(
+    isPlanLimitedGovernanceRead(403, PLAN_LIMIT_TEXT.toLowerCase()),
+    true,
+  );
+});
+
+test('isPlanLimitedGovernanceRead is false for a permission 403, a rate-limit 403, another status that quotes the wording, and no status', () => {
+  assert.equal(
+    isPlanLimitedGovernanceRead(403, 'Resource not accessible by integration'),
+    false,
+  );
+  assert.equal(
+    isPlanLimitedGovernanceRead(403, 'API rate limit exceeded'),
+    false,
+  );
+  assert.equal(isPlanLimitedGovernanceRead(404, PLAN_LIMIT_TEXT), false);
+  assert.equal(isPlanLimitedGovernanceRead(null, ''), false);
+});
+
+test('isPlanLimitedGovernanceError reads the status and the text from a gh error', () => {
+  assert.equal(
+    isPlanLimitedGovernanceError(
+      Object.assign(new Error('gh failed'), {
+        stderr: `gh: ${PLAN_LIMIT_TEXT} (HTTP 403)`,
+      }),
+    ),
+    true,
+  );
+  assert.equal(
+    isPlanLimitedGovernanceError(
+      Object.assign(new Error('gh failed'), {
+        stderr: `gh: ${PLAN_LIMIT_TEXT} (HTTP 404)`,
+      }),
+    ),
+    false,
+  );
+  assert.equal(isPlanLimitedGovernanceError(null), false);
 });

@@ -26,6 +26,11 @@ CI-polling instructions instead of this file.
   pinned source).
 - `requiredChecks.status` is `unreadable` (a protection/ruleset read
   could not be determined) — never fall back to `checks[]`.
+- `requiredChecks.status` is `plan-limited` (the plan has no server-side
+  required checks and no `ciGate.substituteRequiredChecks` list is
+  declared): post a hold comment stating "cannot determine required
+  checks: protection/ruleset reads are plan-limited (no server-side
+  gate)" — never fall back to `checks[]`.
 - A non-pass check is not clearly code-caused or recognized
   infra-flaky/pre-existing, except the sole-failing
   `idd-advisory-convergence` exception the caller's own routing names.
@@ -92,6 +97,12 @@ CI-polling shared helper file), never this one. Read
   Never treat an empty required-check set as a vacuous pass.
 - `source-pinned`: stop and ask (see Stop-and-ask conditions above).
 - `unreadable`: stop and ask (see Stop-and-ask conditions above).
+- `plan-limited`: stop and ask (see Stop-and-ask conditions above).
+
+`requiredChecks.serverSideGate: false`, with any status, means no
+server-side gate exists: note that wherever the caller records the CI
+result. The helper applies a declared `ciGate.substituteRequiredChecks`
+list only after a plan limit; with every read readable it ignores it.
 
 ## Polling algorithm
 
@@ -190,4 +201,6 @@ insert "is it done yet?" turns. Never end a turn on a future-tense wait
 promise ("I will wait...") with no wait mechanism actually armed — arm
 one of the mechanisms above first. No wait mechanism here may poll a
 non-primary bot's review state either — see
-`idd-advisory-wait-lite.instructions.md`'s Scope boundary section.
+`idd-advisory-wait-lite.instructions.md`'s Scope boundary section. That rule
+does not apply under `reviewPolicy: quiet-window`, whose `WAIT` loop uses
+these mechanisms to re-run `advisory-wait-state`.

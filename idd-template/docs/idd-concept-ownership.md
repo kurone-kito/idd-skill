@@ -48,7 +48,7 @@ first brings the concept into existence for a given issue/PR cycle;
 "Mutator" is who may change it afterward; "Verifier" is who reads it
 back as evidence for a gate.
 
-<!-- dprint-ignore-start -->
+<!-- biome-ignore format: compact -->
 | Concept | Creator | Mutator | Verifier |
 | --- | --- | --- | --- |
 | Issue body | Human maintainer (or the issue-authoring skill) | Human maintainer; the issue-authoring skill before an active claim or open PR exists; worker session only for roadmap task-list updates (A1.5) | A0-T/A3/A3.5 readiness checks |
@@ -73,7 +73,6 @@ back as evidence for a gate.
 | External-check waiver comment (`idd-external-check-waiver`) | Human maintainer only, under the repository's `ciGate.externalCheckWaivers` policy — plus one narrow, documented exception: `github-actions[bot]`, for the `idd-advisory-convergence` selector's own `self-referential-bootstrap-auto` reason token only, when a PR's diff touches that check's own committed trigger-file allowlist (kurone-kito/idd-skill#2657) | Not mutated once posted; superseded by a fresh waiver | F2/F3 CI gate (`waiverEvidence` checks); the bot-posted kind is additionally verified by resolving its `run-id:` field to a `pull_request_target`-triggered run of `idd-advisory-convergence.yml` for the current PR HEAD SHA |
 | Merge commit | Merge-capable session, F3 | Not mutated after creation | F2/F2.5/F3 gate checklist, immediately before merge |
 | Generated instruction-file / doc mirrors — **only in a repository that runs the sync tooling** (e.g. the idd-skill source repository's own `idd-template/` → `.github/instructions/`, `idd-template/docs/` → `docs/`; a typical adopter repository has no `idd-template/` after import, so this concept does not apply there) | Worker session, alongside the canonical source edit that requires it | Worker session, via the sync tooling `--apply` mode | The docs/instructions audit tooling |
-<!-- dprint-ignore-end -->
 
 The summary drift corrected in this matrix was reported in [issue #4641](https://github.com/kurone-kito/idd-skill/issues/4641).
 
@@ -85,7 +84,7 @@ section names, for each concept with a meaningful terminal state, which
 actor/phase is authorized to reach it — a stricter question than the
 matrix's general "who mutates" column above.
 
-<!-- dprint-ignore-start -->
+<!-- biome-ignore format: compact -->
 | Concept | Terminal state | Authorized actor / phase |
 | --- | --- | --- |
 | Issue | Closed | GitHub platform via the PR's closing keyword at F3 merge (execution-leaf issues); worker session running the A1.5 roadmap-audit claim (roadmap issues); worker session directly at B2.0 on a verified supersession hit (acceptance criteria already met by a merged sibling PR); human maintainer may also close manually |
@@ -99,7 +98,6 @@ matrix's general "who mutates" column above.
 | External-check waiver | Expired, or consumed | Worker session, rerunning the waived check so it reflects the waiver; expiry itself is a time-driven transition (`expiresAt`) that needs no actor |
 | `status:blocked-by-human` label | Removed | Human maintainer only, after resolving the underlying blocker (a recurring report issue's label has none; see the autonomy contract's report-issue row) |
 | `status:needs-decision` label | Removed | A later worker session, once a qualifying human decision resolves the hold (`idd-overview-appendix.instructions.md`'s Needs-decision claim release paragraph); a response that leaves the decision open does not qualify |
-<!-- dprint-ignore-end -->
 
 No advisory bot ever takes any concept to a terminal state: advisory
 findings are input to a worker session's disposition, never a gate a

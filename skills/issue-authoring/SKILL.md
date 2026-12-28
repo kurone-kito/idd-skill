@@ -137,12 +137,16 @@ needs-decision, blocked-by-human, and out-of-scope.
    repository, and send each `rejected` finding that has evidence as a
    `previously rejected:` string in the packet's `evidence` array
    ([carry-forward rule](references/contract.md#carry-forward-of-rejected-findings)).
-   Review the revised draft again before the linter whenever that
-   revision changes more than wording, including acceptance criteria,
-   candidate files, dependency edges, roadmap task-list or relationship
-   wiring, scope or the proposed change, or the readiness bucket
-   ([Disposition](references/contract.md#disposition)). Wording-only
-   edits do not start another review. Audit every revised body before
+   Run one scoped verification review of the revised draft before the
+   linter whenever that revision changes more than wording, including
+   acceptance criteria, candidate files, dependency edges, roadmap
+   task-list or relationship wiring, scope or the proposed change, or the
+   readiness bucket ([Disposition](references/contract.md#disposition)).
+   Wording-only edits do not start another review. A finding counts only
+   with evidence, and a draft gets one review round plus at most two scoped
+   verifications, unless the operator allows one more
+   ([Round cap](references/contract.md#completed-draft-adversarial-review)).
+   Audit every revised body before
    publication. A roadmap shell may be reviewed
    and published with an empty `## Tracks` list. Review each child
    before publishing it. Review and lint the parent again when real child

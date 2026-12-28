@@ -108,11 +108,14 @@
       "step": "1B",
       "kind": "policy",
       "prompt": "Which PR review-authority profile should this repository use?",
-      "explanation": "Keep the distributed GitHub Copilot advisory profile unless the operator chooses no-advisory, human-required, or another documented profile. Non-default profiles need matching phase-file updates from docs/idd-review-policy-profiles.md.",
+      "explanation": "Keep the default quiet-window profile, which accepts reviews from any bot or person and needs no phase-file edits, unless the operator chooses no-advisory, human-required, or another documented profile. The deprecated copilot-advisory and external-bot profiles still work. Any profile other than quiet-window and copilot-advisory needs matching phase-file updates from docs/idd-review-policy-profiles.md.",
       "options": [
         {
-          "value": "copilot-advisory",
+          "value": "quiet-window",
           "isDefault": true
+        },
+        {
+          "value": "copilot-advisory"
         },
         {
           "value": "no-advisory"

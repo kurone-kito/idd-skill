@@ -93,10 +93,9 @@ either assume single-agent execution or rely on external orchestration
 services to prevent task duplication. idd-skill encodes the
 coordination rules directly in the instruction files that agents read,
 making parallel execution safe across heterogeneous agent runtimes
-without adding a separate IDD service. Under the distributed default PR
-policy, that agent-neutral execution model still coexists with a
-GitHub Copilot advisory review step; adopters can replace that gate by
-choosing another review policy profile.
+without adding a separate IDD service. The distributed default PR policy,
+`quiet-window`, waits for reviews from any reviewer and does not depend on
+one review bot; adopters can choose another review policy profile.
 
 ## Relationship to adjacent tools
 
@@ -136,12 +135,11 @@ Channel](apm-distribution-strategy.md) for the full evaluation.
 - **No server-side persistent execution.** idd-skill requires a human
   or an external scheduler to start each agent session. It does not
   include a daemon or event-driven trigger mechanism.
-- **Copilot advisory review dependency in the default template.** The
-  distributed default PR policy includes a GitHub Copilot advisory
-  review step in the review-fix and merge phases. Adopters who do not
-  use GitHub Copilot should choose a profile in
-  [IDD review policy profiles](idd-review-policy-profiles.md) and
-  customise the listed phase files to remove or replace this step.
+- **No Copilot dependency in the default template.** The distributed
+  default PR policy, `quiet-window`, accepts reviews from any bot or person
+  and no longer depends on GitHub Copilot. The `copilot-advisory` profile
+  remains available for adopters who want its Copilot wait and recovery
+  gates; see [IDD review policy profiles](idd-review-policy-profiles.md).
 - **Requires issue hygiene.** The workflow assumes that issues carry
   correct dependency markers (`blocked-by`, `roadmap-id`) and that
   roadmaps reference sub-issues via task lists. Silent misuse of these

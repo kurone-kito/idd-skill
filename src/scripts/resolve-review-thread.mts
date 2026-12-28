@@ -23,6 +23,7 @@
 // same claim checks and dry-run default, and resolves nothing.
 
 import { writeSync } from 'node:fs';
+import { isQuietWindowPolicy } from './advisory-wait-policy.mts';
 import { parseCliArgs } from './cli-args.mts';
 import type { CollaboratorPermissionCache } from './collaborator-permission.mts';
 import {
@@ -48,6 +49,7 @@ import {
 import { loadIddConfig } from './idd-config.mts';
 import {
   appendReviewReplyStamp,
+  normalizeMarkerPrefix,
   renderReviewReplyStamp,
 } from './marker-helpers.mts';
 import {
@@ -63,6 +65,7 @@ import {
   DISPOSITION_ACCEPTED_PREFIX_RE,
   hasPendingDecisionMarker,
   isCopilotReviewerLogin,
+  isCountedReview,
   isDispositionComment,
   isRejectionConfirmedDisposition,
   normalizeTrustedMarkerLogins,
@@ -658,6 +661,8 @@ export function buildTriageReplyBody(input: {
   deferRelaxAtRounds: readonly number[];
   /** The normalized `critiqueLoop.deferAllAfterRounds` (#4750), or unset. */
   deferAllAfterRounds?: number;
+  /** True under `reviewPolicy: quiet-window`: count reviews from any login. */
+  countAllReviews: boolean;
   flags: TriageFlags;
 }): {
   body: string;
@@ -679,7 +684,10 @@ export function buildTriageReplyBody(input: {
       verdict: null,
     };
   }
-  const { record, verdict } = scoreTriageRecord(input);
+  const { record, verdict } = scoreTriageRecord({
+    ...input,
+    markerPrefix: normalizeMarkerPrefix(input.markerPrefix),
+  });
   if (flags.override !== null) {
     checkOverrideReason(flags.override);
     if (verdict === null) {
@@ -714,6 +722,10 @@ function scoreTriageRecord(input: {
   deferByUrgency: 'off' | 'low' | 'low-and-medium' | 'severity-tiered';
   deferRelaxAtRounds: readonly number[];
   deferAllAfterRounds?: number;
+  /** True under `reviewPolicy: quiet-window`: count reviews from any login. */
+  countAllReviews: boolean;
+  /** The normalized marker prefix `isCountedReview` compares bodies against. */
+  markerPrefix: string;
   flags: TriageFlags;
 }): { record: TriageRecord; verdict: TriageVerdict | null } {
   const { flags } = input;
@@ -724,15 +736,25 @@ function scoreTriageRecord(input: {
   let capReached = false;
   if (input.deferByUrgency === 'severity-tiered' && !flags.lite) {
     const reviews = readTriageInput(() => input.port.listReviews(input.pr));
-    const copilotReviews = reviews.filter((review) =>
-      isCopilotReviewerLogin(reviewAuthorLogin(review)),
-    ).length;
+    // Under `quiet-window` Copilot may never review, so the count covers every
+    // counted review from any login (#5667). Otherwise it stays Copilot-only.
+    const reviewCount = input.countAllReviews
+      ? reviews.filter((review) => {
+          const row = review as { state?: unknown; body?: unknown } | null;
+          return isCountedReview(
+            { state: String(row?.state ?? ''), body: String(row?.body ?? '') },
+            input.markerPrefix,
+          );
+        }).length
+      : reviews.filter((review) =>
+          isCopilotReviewerLogin(reviewAuthorLogin(review)),
+        ).length;
     const cap = input.deferAllAfterRounds;
     capReached =
       cap !== undefined &&
       Number.isInteger(cap) &&
       cap >= 1 &&
-      copilotReviews >= cap;
+      reviewCount >= cap;
     let converged = false;
     let head = '';
     if (flags.advisoryConverged !== '') {
@@ -747,7 +769,7 @@ function scoreTriageRecord(input: {
       converged = true;
     }
     const relax = relaxStepForReviewCount(
-      copilotReviews,
+      reviewCount,
       input.deferRelaxAtRounds,
       converged,
     );
@@ -1527,6 +1549,8 @@ function runComputeOnlyTriage(args: CliArgs, pr: number): number {
       deferByUrgency: triagePolicy.deferByUrgency,
       deferRelaxAtRounds: triagePolicy.deferRelaxAtRounds,
       deferAllAfterRounds: triagePolicy.deferAllAfterRounds,
+      countAllReviews: isQuietWindowPolicy(iddConfig),
+      markerPrefix: normalizeMarkerPrefix(iddConfig?.markerPrefix),
       flags,
     });
     triage = formatTriageLine(record);
@@ -1775,6 +1799,7 @@ function main(): HelperCliResult {
       deferByUrgency: triagePolicy.deferByUrgency,
       deferRelaxAtRounds: triagePolicy.deferRelaxAtRounds,
       deferAllAfterRounds: triagePolicy.deferAllAfterRounds,
+      countAllReviews: isQuietWindowPolicy(iddConfig),
       flags: triageFlags,
     });
   } catch (error) {
@@ -1832,6 +1857,7 @@ function main(): HelperCliResult {
       deferByUrgency: triagePolicy.deferByUrgency,
       deferRelaxAtRounds: triagePolicy.deferRelaxAtRounds,
       deferAllAfterRounds: triagePolicy.deferAllAfterRounds,
+      countAllReviews: isQuietWindowPolicy(iddConfig),
       flags: triageFlags,
     });
     if (fresh.verdict !== null) {

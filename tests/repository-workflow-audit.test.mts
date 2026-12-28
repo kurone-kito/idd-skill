@@ -6123,6 +6123,46 @@ test('ci:act uses workflow_dispatch for the Node 22 floor workflow', () => {
   );
 });
 
+// #5649: ci:act runs each pnpm-boundary shard alone, so its SHARDS list must
+// follow the workflow's own shard list or a new shard would never run locally,
+// and the --matrix shard filter, set for every named shard, must reach each
+// pnpm-boundary act call or every call would run the whole matrix at once.
+test('ci:act runs every pnpm-boundary shard, in the workflow order, in both pnpm-boundary workflows', () => {
+  const manifest = JSON.parse(realText('package.json')) as {
+    scripts?: Record<string, string>;
+  };
+  const command = manifest.scripts?.['ci:act'];
+  assert.ok(command, 'package.json has no ci:act script');
+  const matrix = realShardMatrix();
+  const axis = matrix.shard;
+  assert.ok(
+    Array.isArray(axis) && axis.every((shard) => typeof shard === 'string'),
+    'strategy.matrix.shard is not a list of strings',
+  );
+  const include = matrix.include;
+  assert.ok(Array.isArray(include), 'strategy.matrix.include is not a list');
+  const expected = [...(axis as string[])];
+  for (const [index, entry] of include.entries()) {
+    const shard = yamlMapping(entry, `include ${index}`).shard;
+    assert.equal(typeof shard, 'string', `include ${index} has no shard`);
+    if (!expected.includes(shard as string)) {
+      expected.push(shard as string);
+    }
+  }
+  const listed = /SHARDS="([^"]*)"/.exec(command);
+  assert.ok(listed, 'ci:act has no SHARDS="..." list');
+  assert.deepEqual(listed[1].trim().split(/\s+/), expected, command);
+  for (const needle of [
+    'pnpm-boundary:pnpm-boundary.yml',
+    'pnpm-boundary-node22-floor:pnpm-boundary-node22-floor.yml',
+    'MATRIX=-; [ "$WF" = lint.yml ] || MATRIX=$SHARDS',
+    '[ "$SHARD" = - ] || MX="--matrix shard:$SHARD"',
+    '-j "$JOB" $MX -P ubuntu-latest="$IMAGE"',
+  ]) {
+    assert.ok(command.includes(needle), `ci:act lacks ${needle}`);
+  }
+});
+
 // #4996: the local matrix pins Node 22 through .node-version and selects
 // Node 24/26 from the matrix. The reusable full-run path keeps its generic
 // node-version/node-version-file input behavior for downstream callers.

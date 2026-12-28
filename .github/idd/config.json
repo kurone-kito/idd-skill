@@ -12,7 +12,7 @@
   "markerPrefix": "idd-skill",
   "mergePolicy": "fully_autonomous_merge",
   "mergePolicyAck": "fully_autonomous_merge",
-  "reviewPolicy": "copilot-advisory",
+  "reviewPolicy": "no-advisory",
   "threadResolutionPolicy": "fast-agent-resolve",
   "claimTiming": {
     "staleAge": "PT24H",

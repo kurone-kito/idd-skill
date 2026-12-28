@@ -25,11 +25,11 @@ also serve as the source for a future GitHub Pages site.
 | Learn IDD vocabulary      | [Core concepts](concepts.md)                                         | Explains the loop's claims, review, merge, and cleanup terms.               |
 | Customize IDD safely      | [Customization](customization.md)                                    | Names the adopter policy surfaces and workflow edit points.                 |
 | Inspect policy defaults   | [Policy constants](policy-constants.md)                              | Inventories distributed timing, wait, and loop defaults.                    |
-| Run the IDD loop          | [IDD workflow guide](idd-workflow.md)                                | Maps agent entry points, phase files, and Copilot advisory use.             |
+| Run the IDD loop          | [IDD workflow guide](idd-workflow.md)                                | Maps agent entry points, phase files, and the review policy.                |
 | Find detailed references  | [Detailed reference](reference.md)                                   | Lists phase files and policy pages without duplicating rules.               |
 | Import IDD into a repo    | [Template onboarding][template-onboarding]                           | Explains the portable template copy and placeholder flow.                   |
 | Grant agent credentials   | [Permissions](permissions.md)                                        | Defines access profiles, forbidden scopes, and threat controls.             |
-| Choose PR review policy   | [Review policy profiles](idd-review-policy-profiles.md)              | Names the default Copilot advisory policy and alternatives.                 |
+| Choose PR review policy   | [Review policy profiles](idd-review-policy-profiles.md)              | Names the default quiet-window policy and alternatives.                     |
 | Understand the value prop | [Positioning](positioning.md)                                        | Summarizes where idd-skill fits among adjacent tools.                       |
 | Plan future publication   | [Pages strategy](pages-strategy.md)                                  | Records the low-cost path toward GitHub Pages.                              |
 
@@ -42,20 +42,20 @@ distinct from the phase rules in `.github/instructions/`:
 - [IDD Skill — Competitive Landscape and Positioning](positioning.md)
 - [Claude Code Skill Strategy for the IDD Execution Loop](claude-skill-strategy.md)
 - [Investigation: Skills-Based On-Demand Delivery of IDD Phase
-  Instructions](skills-delivery-investigation.md)
+Instructions](skills-delivery-investigation.md)
 - [Investigation: Microsoft APM as an Additional IDD Distribution
-  Channel](apm-distribution-strategy.md)
+Channel](apm-distribution-strategy.md)
 
 ## Reference Map
 
 <!-- audit:generated id=docs-index-okf-table -->
 
-<!-- dprint-ignore-start -->
+<!-- biome-ignore format: generated -->
 | Type | Page | Description |
 | ---- | ---- | ----------- |
 | guide | [Customizing IDD](customization.md) | Lists which IDD surfaces adopters can safely customize and points to the authoritative file for each policy. |
 | guide | [Getting Started with IDD](getting-started.md) | Walks a new adopter through the shortest safe path from deciding to adopt IDD to running the first Issue-Driven Development loop. |
-| guide | [IDD Review Policy Profiles](idd-review-policy-profiles.md) | Names the supported PR review policy profiles and the instruction files an adopter must edit to select one other than the Copilot-advisory default. |
+| guide | [IDD Review Policy Profiles](idd-review-policy-profiles.md) | Names the supported PR review policy profiles and the instruction files an adopter must edit to select one other than the quiet-window or copilot-advisory profiles. |
 | guide | [IDD Worktree Setup (B1)](idd-worktree-setup.md) | Explains the branch, worktree, dependency, and self-check steps for entering the IDD work phase. |
 | guide | [Local Linux CI with nektos/act](local-linux-ci.md) | Explains how this repository runs three of its Linux pull-request CI jobs locally through nektos/act, and what that run needs and skips. |
 | guide | [Permissions and Threat Model](permissions.md) | Defines the credential profiles, merge-policy boundaries, and threat model an operator must choose before granting IDD agents GitHub access. |
@@ -103,7 +103,6 @@ distinct from the phase rules in `.github/instructions/`:
 | investigation | [Investigation: Skills-Based On-Demand Delivery of IDD Phase Instructions](skills-delivery-investigation.md) | Records the findings and recommendation on whether to deliver IDD phase instructions as on-demand skill bundles. |
 | tutorial | [Bonus: Deploy with Defang](workshop/bonus-defang-deployment.md) | Walks through the optional bonus path of deploying the workshop app from local Docker Compose to a Defang deployment. |
 | tutorial | [Build a VRChat Event Calendar with IDD](workshop/README.md) | Walks through an end-to-end IDD workshop session that builds a VRChat event calendar example from an empty repository. |
-<!-- dprint-ignore-end -->
 
 <!-- /audit:generated -->
 

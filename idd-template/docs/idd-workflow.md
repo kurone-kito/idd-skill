@@ -283,7 +283,7 @@ When a lightweight-tier model runs any part of this loop:
   `mergePolicyAck` stays diagnostic. The older sentence, "do not run the
   autonomous merge phases (F3 onward) on this tier," described the hold that
   ends only when the F2.5 handoff resolves this route. See [Onboarding Reference
-— Policy Decisions](onboarding/policy-decisions.md#merge-policy).
+  — Policy Decisions](onboarding/policy-decisions.md#merge-policy).
 - This is additional to, not a replacement for, the uniform C-phase
   objective diff validation floor in
   [Critique pass invocation](#critique-pass-invocation): that floor
@@ -3551,32 +3551,41 @@ for each helper's phase role.
 The execution loop is cross-agent, while PR review policy is a
 repository choice. See
 [IDD review policy profiles](idd-review-policy-profiles.md) before
-customizing the default Copilot advisory behavior.
+customizing the default review policy.
 
-## Default PR policy: Copilot advisory review
+## Default PR policy: quiet-window review wait
 
-The core IDD flow is cross-agent, but the distributed default PR policy
-still includes a GitHub Copilot advisory review step in later PR
-phases.
+The core IDD flow is cross-agent, and the distributed default PR policy,
+`quiet-window`, does not depend on any one review bot. In later PR phases it
+waits for reviews from any bot or person. The wait ends early once a counted
+review is on the head, every expected reviewer (`reviewWait.expectedReviewers`,
+plus any login with a counted review on an earlier head) has a counted review
+on it, and nothing is pending or unresolved. Otherwise it ends when a quiet
+window passes with no new review activity, or when the operator skips it for
+that head (see the
+[quiet-window profile](idd-review-policy-profiles.md#quiet-window-profile)).
 
-- `idd-review-fix.instructions.md` can request a GitHub Copilot
-  re-review for the current PR head.
-- `idd-merge.instructions.md` can wait or hold based on that GitHub
-  review state.
-- This dependency is on GitHub's review integration, not on every local
-  agent using Copilot as its CLI.
-- Adopters who do not want that default PR policy should choose another
-  review policy profile, apply the matching
-  `profiles/<profile>/README.md` artifact, and follow the PR review
+- Configured reviewers (`reviewWait.requestReviewers`) are requested, and
+  every review that arrives is triaged.
+- F2 in `idd-pre-merge.instructions.md` holds the wait through its
+  `review-quiet-window` gate, and F3 in `idd-merge.instructions.md` re-reads
+  the same GitHub review state before it merges.
+- The `copilot-advisory` and `external-bot` profiles still work, but both are
+  deprecated since 0.21.0 in favor of `quiet-window`. `copilot-advisory` keeps
+  the GitHub Copilot advisory wait and re-review request. Under it, the
+  dependency is on GitHub's review integration, not on the local CLI: it does
+  not matter whether the local agent uses Copilot as its CLI.
+- Adopters who want a profile other than `quiet-window` and
+  `copilot-advisory` should choose another review policy profile, apply the
+  matching `profiles/<profile>/README.md` artifact, and follow the PR review
   profile edit-surface checklist in
   [IDD review policy profiles](idd-review-policy-profiles.md).
-- Expect non-default profile changes to cover review-fix, advisory-wait,
+- Expect those profile changes to cover review-fix, advisory-wait,
   pre-merge, merge, review-snapshot, and review-triage surfaces; the
   exact edits vary by profile.
 
-Non-Copilot agents can still drive the workflow end to end, but they
-should expect those later phases to interact with Copilot as a GitHub
-reviewer because that is part of this repository's current PR policy.
+Non-Copilot agents can drive the workflow end to end under `quiet-window`:
+its review wait does not depend on any one review bot.
 
 ## Maintainer-Authorized External-Check Waivers
 
@@ -4014,13 +4023,14 @@ a `command` string is a shell command run against the branch's current
 diff, and `mode` selects **when the per-agent mechanism above also
 runs**:
 
-<!-- biome-ignore format: compact -->
+<!-- dprint-ignore-start -->
 | `mode` | delegate succeeded | delegate failed |
 | --- | --- | --- |
 | `combined` | per-agent pass runs | per-agent pass runs |
 | `fallback` (default) | no per-agent pass | per-agent pass runs |
 | `on-success` | per-agent pass runs | no per-agent pass |
 | `never` | no per-agent pass | no per-agent pass |
+<!-- dprint-ignore-end -->
 
 `combined` is the one value that does not consult the delegate's
 outcome — it runs both mechanisms on every pass. The other three

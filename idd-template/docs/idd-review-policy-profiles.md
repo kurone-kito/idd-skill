@@ -1,16 +1,16 @@
 ---
 type: guide
 title: IDD Review Policy Profiles
-description: Names the supported PR review policy profiles and the instruction files an adopter must edit to select one other than the Copilot-advisory default.
+description: Names the supported PR review policy profiles and the instruction files an adopter must edit to select one other than the quiet-window or copilot-advisory profiles.
 tags: [review-policy, profiles]
 ---
 
 # IDD Review Policy Profiles
 
 IDD separates the execution loop from the pull request review policy as
-much as possible. The default template still ships with a GitHub Copilot
-advisory review step, but adopters should choose a profile explicitly
-before they treat the imported workflow as final.
+much as possible. The default template ships with the `quiet-window`
+review policy, which works with any reviewer, but adopters should choose
+a profile explicitly before they treat the imported workflow as final.
 
 This page names the supported policy shapes and the instruction files
 that need customization when a repository does not use the default.
@@ -19,15 +19,18 @@ that need customization when a repository does not use the default.
 
 | Profile            | Use when                                                                                      | Review signal                                                                                                                                                                                                                                                                                           | Merge gate                                                                                            |
 | ------------------ | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `copilot-advisory` | The repository wants the distributed default.                                                 | GitHub Copilot is requested after review-fix pushes and before merge freshness checks, unless the head is settled by the low-risk tier: the convergence verdict's lowRiskTier.tier is "low-risk", AND the helper outcome is SATISFIED, AND copilotPending is false, AND sameHeadMarkerPresent is false. | CI, human/required reviewer states, unresolved conversations, and the Copilot advisory wait.          |
+| `quiet-window`     | The repository wants the distributed default: reviews from any bot or person.                 | Configured reviewers are requested; every review that arrives is triaged.                                                                                                                                                                                                                               | CI, human/required reviewer states, unresolved conversations, and the quiet-window review wait.       |
+| `copilot-advisory` | The repository wants GitHub Copilot as its advisory reviewer.                                 | GitHub Copilot is requested after review-fix pushes and before merge freshness checks, unless the head is settled by the low-risk tier: the convergence verdict's lowRiskTier.tier is "low-risk", AND the helper outcome is SATISFIED, AND copilotPending is false, AND sameHeadMarkerPresent is false. | CI, human/required reviewer states, unresolved conversations, and the Copilot advisory wait.          |
 | `human-required`   | A maintainer, CODEOWNER, or required reviewer must approve every PR.                          | Human review is the authoritative review signal.                                                                                                                                                                                                                                                        | CI, branch protection, required reviewer approval, and unresolved conversations.                      |
 | `no-advisory`      | The repository intentionally relies on CI and branch protection without an advisory reviewer. | No bot advisory reviewer is requested by IDD.                                                                                                                                                                                                                                                           | CI, branch protection, human review only when configured outside IDD, and unresolved conversations.   |
 | `external-bot`     | The repository wants a non-Copilot advisory bot.                                              | A named review bot provides advisory feedback with a stable completion signal.                                                                                                                                                                                                                          | CI, human/required reviewer states, unresolved conversations, and the external bot's advisory signal. |
 
 ## Default Profile
 
-`copilot-advisory` is the only profile implemented directly by the
-distributed template. It keeps the current behavior:
+`quiet-window` is the distributed default. The phase files implement it
+directly, so it needs no edits; see
+[Quiet-Window Profile](#quiet-window-profile). `copilot-advisory` keeps
+working unchanged, with this behavior:
 
 - E14 can request a Copilot re-review for the current PR head.
 - F2 and F3 can wait or hold based on Copilot advisory state.
@@ -35,7 +38,7 @@ distributed template. It keeps the current behavior:
   comments and CI advisory comments are handled as PATH B feedback
   during review triage.
 
-Use this profile when GitHub Copilot pull request review is available
+Use `copilot-advisory` when GitHub Copilot pull request review is available
 and the operator accepts it as an advisory signal rather than a required
 human approval.
 
@@ -148,6 +151,287 @@ the window, and it runs its full length from the last substantive review
 activity (with no such activity to anchor on, it reports elapsed). See
 [IDD policy constants](policy-constants.md) for the exact fold rule.
 
+## Quiet-Window Profile
+
+Select it with `"reviewPolicy": "quiet-window"` and tune it with the
+`reviewWait` keys (see [Review wait defaults](policy-constants.md#review-wait-defaults)).
+It does not depend on any one review bot. It replaces the advisory-bot wait
+at every caller: D4, E1's CI precondition, E12, E14, the zero-accepted
+re-review gate, F2, and F3. Under it, skip the AW1-AW6 gate decisions, the
+secondary-bot supplement, the E12 first-push hold, and the terminal Copilot
+routing in `idd-advisory-wait.instructions.md`. The `advisory-wait-state`
+helper, when there is one, still runs, but only its `reviewWait` object
+counts: ignore its top-level `outcome`, `f3Outcome`, and recovery fields, and
+do not pass
+`--wait`, which stops on the top-level `outcome`.
+
+A **counted review** is a submitted review (not `PENDING`) from any login,
+in state `APPROVED` or `CHANGES_REQUESTED` or with a non-blank body, that
+carries no review-reply stamp and no hidden IDD marker. Review rounds count
+counted reviews, not Copilot reviews.
+
+### Requesting reviews
+
+After the pull request opens (D4; Lite: its first E14) and after each push
+(E14), run the `advisory-wait-state` command from [Outcome](#outcome) and
+read `reviewWait` (with `helperRuntime` absent, take the values from
+[Helper-free procedure](#helper-free-procedure)). Request a review from
+each `reviewWait.requestReviewers` login that is not in
+`reviewWait.reviewersOnHead` and has no pending request (run the query in
+step 3 of the [Helper-free procedure](#helper-free-procedure), because
+`gh pr view --json reviewRequests` leaves bots out; observed 2026-12-26 in
+the review of PR `#5777`, issue `#5721`). Compare logins
+case-insensitively and without a trailing `[bot]`; every Copilot login
+counts as `copilot`. Run the claim revalidation gate immediately before
+each request:
+
+```sh
+gh pr edit {pr-number} -R {owner}/{repo} --add-reviewer {login}
+```
+
+For any Copilot login, pass `@copilot`. If `gh` refuses a login, use the
+REST endpoint with the account login (`copilot-pull-request-reviewer[bot]`
+for Copilot):
+
+```sh
+gh api repos/{owner}/{repo}/pulls/{pr-number}/requested_reviewers -X POST -f "reviewers[]={bot-login}"
+```
+
+A failed request does not block: the quiet window still ends the wait. Note
+it in the session report, not in a pull request comment, because a plain
+comment counts as review activity and restarts the quiet window (observed
+2026-10-12 on the secondary quiet window, issue `kurone-kito/idd-skill#4123`).
+With an empty list, request nothing. Team requests are not supported.
+
+### Outcome
+
+Run the profile-selected `advisory-wait-state` command with `--pr`,
+`--claim-id`, `--agent-id`, and `--trusted-marker-logins`, and read its
+`reviewWait` object. With `helperRuntime` absent there is no such command;
+follow the [Helper-free procedure](#helper-free-procedure) instead. F2 sees
+the same outcome as the `review-quiet-window` blocker of
+`pre-merge-readiness`. If the output has no `reviewWait` object, stop and ask
+the operator (a delegated worker reports `held`): the policy is not
+`quiet-window`, or the installed helper predates it.
+
+| `reviewWait.outcome` | Meaning                                                                                                                                            | Action                   |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
+| `SKIPPED`            | The operator skipped the wait for this head.                                                                                                       | Satisfied.               |
+| `EARLY_EXIT`         | A counted review is on this head, `missingReviewers` is empty, `pendingRequestCount` is 0 (a `null` count blocks it), and no thread is unresolved. | Satisfied.               |
+| `QUIET_ELAPSED`      | `reviewWait.quietWindowMinutes` minutes have passed since `reviewWait.anchorAt`, the later of the head time and the newest review activity.        | Satisfied.               |
+| `WAIT`               | None of the above.                                                                                                                                 | Wait, then run it again. |
+
+While the outcome is `WAIT`, wait until `reviewWait.quietUntil` or for 10
+minutes, whichever is sooner, then run the helper again; follow the
+wake-up discipline in `idd-ci.instructions.md` (Lite:
+`lite/idd-ci-lite.instructions.md`). A `null` `quietUntil` means the head time
+is unknown: wait 10 minutes, and after three such reads in a row for one
+head, stop and ask the operator (a delegated worker reports `held`). A
+review that arrives meanwhile goes through E1 before F2 can pass, like any
+other review. Lite sessions run this loop in E14; Lite E1 routes a `WAIT`
+outcome there.
+
+### Helper-free procedure
+
+With no helper runtime (`helperRuntime` absent, or its profile
+`instructions-only`) there is no `advisory-wait-state` command, so work out
+the same `reviewWait` values by hand with `gh` and `git`. Every rule below is
+the helper's own, so the outcome matches what it would print, or the wait
+lasts longer. Do the steps in order for the current head, and redo them
+whenever the head or the base branch moves. The guards below (base-repository
+reads, retries and stops on failed or partial reads, head and base rechecks,
+the check-suite fallback) answer failure modes raised on 2026-12-26 in the
+review of PR `#5777`, issue `#5721`; preventive; no observed incident yet,
+except where a step cites an observation.
+
+1. **Settings.** Name the pull request's base repository in every call,
+   because a fork checkout's `origin` can name the fork: replace `{owner}`
+   and `{repo}` with that repository's own names (see the pull request URL),
+   since `gh` fills a bare `{owner}` or `{repo}` from the checkout. Take
+   the base branch from the first command and read the settings at that
+   ref with the second, never from the working tree, so a pull request cannot
+   edit its own wait or choose who may skip it:
+
+   ```sh
+   gh api repos/{owner}/{repo}/pulls/{pr-number} --jq '.base.ref'
+   gh api --method GET -H "Accept: application/vnd.github.raw+json" "repos/{owner}/{repo}/contents/.github/idd/config.json" -f "ref={base-branch}"
+   ```
+
+   A missing file (the second command exits 1 with `HTTP 404`) is no
+   configuration. Any other failure of either command, or an exit 0 whose body
+   is not a JSON object, cannot establish the settings: stop and ask the
+   operator (a delegated worker reports `held`). Read `reviewPolicy`,
+   `reviewWait`, `markerPrefix` (default `idd-skill`), and
+   `trustedMarkerActors`. If the file or `reviewPolicy` is missing, or
+   `reviewPolicy` is not `quiet-window`, this profile does not apply: stop and
+   ask the operator (a delegated worker reports `held`). Any other missing key
+   keeps its default (see
+   [Review wait defaults](policy-constants.md#review-wait-defaults)). Convert
+   `reviewWait.quietWindow`, a duration of days, hours, and minutes such as
+   `PT30M` or `P1DT2H`, to whole minutes (`quietWindowMinutes`). The defaults
+   are `PT30M` (`PT0M` means no wait), and `[]` for `requestReviewers` and
+   `expectedReviewers`. A `reviewWait` section with an invalid value or an
+   unknown key counts as absent: use all three defaults. A **trusted marker
+   actor** in steps 4 and 6 is the login this session is signed in as
+   (`gh api user --jq .login`; none if that fails) or a login in that
+   `trustedMarkerActors` list (none when the key is absent); a non-empty
+   `IDD_TRUSTED_MARKER_ACTORS` environment variable replaces the list. See
+   [Trusted marker actors](../.github/instructions/idd-overview-core.instructions.md#trusted-marker-actors).
+2. **Head and head time.** One query returns the head SHA, the head commit's
+   committer date, and the creation times of its check suites:
+
+   ```sh
+   gh api graphql -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){headRefOid commits(last:1){nodes{commit{oid committedDate checkSuites(first:100){nodes{createdAt}pageInfo{hasNextPage}}}}}}}}' -f o={owner} -f r={repo} -F n={pr-number}
+   ```
+
+   If `oid` differs from `headRefOid`, a push landed during the read: run the
+   same query again. The head time is the earliest check-suite `createdAt`, or
+   `committedDate` when the head has no check suite. With neither, it is
+   unknown. If `hasNextPage` is true (more than 100 check suites), this
+   procedure does not page that far: stop and ask the operator (a delegated
+   worker reports `held`).
+
+   If the query fails, run it once more as it is. If it fails again, run this
+   smaller query, which leaves out the check suites, and take `committedDate`
+   as the head time, as the helper does when its check-suite read fails (a
+   token that cannot read check suites is refused that field; raised
+   2026-12-26 in the review of PR `#5777`, issue `#5721`; preventive; no
+   observed incident yet):
+
+   ```sh
+   gh api graphql -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){headRefOid commits(last:1){nodes{commit{oid committedDate}}}}}}' -f o={owner} -f r={repo} -F n={pr-number}
+   ```
+
+   The `oid` check applies to it too. If the smaller query fails as well, stop
+   and ask the operator (a delegated worker reports `held`).
+3. **Pending requests.** List the distinct logins (users and bots, not teams)
+   with a pending review request. Read them with GraphQL, because
+   `gh pr view --json reviewRequests` leaves bots such as Copilot out
+   (observed 2026-12-26 in the review of PR `#5777`, issue `#5721`):
+
+   ```sh
+   gh api graphql -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewRequests(first:100){nodes{requestedReviewer{... on User{login} ... on Bot{login} ... on Mannequin{login}}}}}}}' -f o={owner} -f r={repo} -F n={pr-number} --jq '[.data.repository.pullRequest.reviewRequests.nodes[].requestedReviewer.login // empty] | unique'
+   ```
+
+   The pending count is the length of that list. If the read fails, the count
+   is unknown (`null`), which blocks an early exit.
+4. **Reviews, threads, and comments.** Read all three:
+
+   ```sh
+   gh api --paginate repos/{owner}/{repo}/pulls/{pr-number}/reviews
+   gh api --paginate repos/{owner}/{repo}/issues/{pr-number}/comments
+   gh api graphql --paginate -f query='query($o:String!,$r:String!,$n:Int!,$endCursor:String){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100,after:$endCursor){nodes{isResolved comments(first:100){nodes{body createdAt updatedAt}pageInfo{hasNextPage}}}pageInfo{hasNextPage endCursor}}}}}' -f o={owner} -f r={repo} -F n={pr-number}
+   ```
+
+   Run each read as its own command and check its exit status. If any of the
+   three exits non-zero, discard its output (`--paginate` prints the pages it
+   already has before it fails, so partial output can look usable; raised
+   2026-12-26 in the review of PR `#5777`, issue `#5721`; preventive; no
+   observed incident yet) and accept no outcome: redo this step from its first
+   read, and if a read still fails, stop and ask the operator (a delegated
+   worker reports `held`).
+
+   Keep a review only if it is a counted review above, using the same
+   `markerPrefix` (the review-reply stamp is `<!-- {markerPrefix}-review-reply -->`,
+   and a hidden IDD marker is any `<!-- {markerPrefix}-`). Keep a thread comment
+   or a pull request comment unless its body carries that stamp or marker. Also
+   drop, from the pull request comments only, the trusted agent operational
+   comments that E1 excludes (a listed prefix or a live-status digest, written
+   by a trusted marker actor; see
+   [the E1 snapshot](../.github/instructions/idd-review-snapshot.instructions.md)).
+   A thread is unresolved when its `isResolved` is not `true`. If a thread's
+   `hasNextPage` is true (more than 100 comments), stop and ask the operator
+   as in step 2.
+5. **Values.** Compare logins as in [Requesting reviews](#requesting-reviews).
+   `reviewersOnHead` is the login of each kept review whose `commit_id` is the
+   head SHA. `missingReviewers` is each `expectedReviewers` login, plus each
+   login with a kept review on an earlier commit, that is not in
+   `reviewersOnHead`. `anchorAt` is the latest of: every kept review's
+   `submitted_at` (on any commit), every kept comment's creation and update
+   times (`created_at` and `updated_at` for pull request comments, `createdAt`
+   and `updatedAt` for thread comments), and the head time. `quietUntil` is
+   `anchorAt` plus `quietWindowMinutes`. With no known time, `quietUntil` is
+   `null` and the outcome is never `QUIET_ELAPSED`.
+6. **Skip reply.** Search the pull request comments of step 4 before step 4
+   drops any. The wait is skipped only for a head named by a comment whose
+   body is exactly the `review-wait-skip:` line below (the full
+   40-character SHA and a UTC time), written by a trusted marker actor and
+   never edited (its `updated_at` equals its `created_at`; a minimized comment
+   fails this test too, which only lengthens the wait). When the operator
+   replies `skip wait` as the [Skip offer](#skip-offer) describes, run the
+   claim revalidation gate, then (only while the head still equals the
+   recorded SHA; otherwise post nothing) post that line for the recorded SHA
+   in place of the `post-idd-marker` command, and redo steps 4 to 7:
+
+   ```sh
+   gh pr comment {pr-number} -R {owner}/{repo} --body "review-wait-skip: {agent-id} {recorded-sha} $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+   ```
+
+7. **Outcome.** Take the first row of the [Outcome](#outcome) table that holds,
+   from the top: `SKIPPED` when step 6 finds a comment for this head;
+   `EARLY_EXIT` when `reviewersOnHead` is not empty, `missingReviewers` is
+   empty, the pending count is 0, and no thread is unresolved;
+   `QUIET_ELAPSED` when the current UTC time
+   (`date -u +%Y-%m-%dT%H:%M:%SZ`) is at or after `quietUntil`; otherwise
+   `WAIT`. Before you accept the outcome, read the head SHA and the base
+   branch again:
+
+   ```sh
+   gh api repos/{owner}/{repo}/pulls/{pr-number} --jq '.head.sha, .base.ref'
+   ```
+
+   It prints two lines. If that read fails, accept no outcome: read once more,
+   and if it fails again, stop and ask the operator (a delegated worker
+   reports `held`). If the base branch is not the one from step 1, start over
+   at step 1; otherwise, if the head is not the SHA from step 2, start over at
+   step 2. Everything else in
+   this profile reads the values from these steps instead of the helper's
+   `reviewWait`. F2 takes its review-wait result from a fresh run of them:
+   `SKIPPED`, `EARLY_EXIT`, and `QUIET_ELAPSED` satisfy it, and `WAIT` blocks
+   it. F3 reads the same values, in its advisory state revalidation and in its
+   gate checklist: with no helper runtime, a fresh run of these steps is its
+   `reviewWait` object, and a stop in these steps is its stop-and-ask.
+
+### Skip offer
+
+Offer the skip only in a session that can wait for and receive a same-run
+operator reply (not **unattended** in the Discover sense). Never offer it
+from a delegated worker, an orchestrator child, or a Lite session.
+
+Offer it once per head, at the first `WAIT` read at which CI is green,
+`git rev-parse HEAD` equals the pull request head, no review thread is
+unresolved, and every review so far is triaged. Record that full head SHA and
+send one chat message:
+
+> Reply `skip wait` to end the review wait for `{short-sha}` now; otherwise it
+> ends at {quietUntil}, or later if new review activity arrives, and no reply
+> is needed. The review wait is the pause that gives reviewers time to post.
+> Skipping saves that time but may leave a late review on this head unseen. CI
+> is green on `{short-sha}`, the local HEAD equals the PR HEAD, and every
+> review so far is triaged.
+
+Write `unknown` for {quietUntil} when it is `null`. Then keep waiting as above.
+The offer changes nothing by itself. If the operator's reply `skip wait` arrives
+in this session while the pull request head still equals the recorded SHA, run
+the claim revalidation gate, then run the profile-selected `post-idd-marker`
+command with `--type review-wait-skip --target pr {pr-number} --agent-id
+{agent-id} --head-sha {recorded-sha} --timestamp {now} --apply`. With the
+vendored-node helper profile that is the command below; other profiles resolve
+the command as `docs/idd-helper-scripts.md` describes. With `helperRuntime`
+absent, post the comment as step 6 of the
+[Helper-free procedure](#helper-free-procedure) says.
+
+```sh
+node scripts/post-idd-marker.mjs --type review-wait-skip --target pr {pr-number} --agent-id {agent-id} --head-sha {recorded-sha} --timestamp "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --apply
+```
+
+Pass the recorded SHA, never the pull request's current head: the marker must
+name the head the operator was shown. Then run the helper again (or redo steps
+4 to 7 of the helper-free procedure); the outcome is `SKIPPED` for that head
+only. If the head has moved, post nothing; the new head gets its own offer.
+With one write account, the marker records the opt-in but does not prove who
+gave it.
+
 ## PR Review Profile Edit Surfaces
 
 Use this checklist when a repository records a PR review profile during
@@ -168,12 +452,28 @@ Apply these shared checks for every profile:
 - Run the repository's documented validation commands after editing
   docs or phase instructions.
 
+### `quiet-window` Edit Surface
+
+Use the distributed template behavior when reviews may come from any bot or
+person.
+
+- Documentation: record that the repository uses `quiet-window`.
+- Phase instructions: no edits. The imported phase files route to
+  [Quiet-Window Profile](#quiet-window-profile) when `reviewPolicy` is
+  `quiet-window`.
+- Policy values: set `"reviewPolicy": "quiet-window"`, and record whether the
+  repository keeps or tunes the `reviewWait` keys listed in
+  [IDD policy constants](policy-constants.md#review-wait-defaults).
+- Verification evidence: confirm that a pull request reaches F2 with no
+  `review-quiet-window` blocker once the quiet window has elapsed.
+
 ### `copilot-advisory` Edit Surface
 
-Use the distributed template behavior when Copilot advisory review is
-available and desired.
+Use the Copilot advisory behavior when Copilot advisory review is available
+and desired.
 
-- Documentation: record that the repository keeps `copilot-advisory`.
+- Documentation: record that the repository uses `copilot-advisory`, and set
+  `reviewPolicy` to that value in `.github/idd/config.json`.
 - Phase instructions: keep
   `.github/instructions/idd-advisory-wait.instructions.md`,
   `.github/instructions/idd-review-fix.instructions.md`,
@@ -181,7 +481,7 @@ available and desired.
   `.github/instructions/idd-merge.instructions.md`,
   `.github/instructions/idd-review-snapshot.instructions.md`, and
   `.github/instructions/idd-review-triage.instructions.md` aligned with
-  the imported default.
+  the imported phase files.
 - Policy values: record whether the repository keeps or customizes the
   advisory wait and request-cap defaults listed in
   [IDD policy constants](policy-constants.md).
@@ -326,10 +626,10 @@ warning.
   from the companion `idd-advisory-convergence-comment.yml`
   workflow. Ordinary human prose does not create or cancel the
   required check.
-- **`reviewPolicy`.** `human-required` and `no-advisory` make
-  `advisory-convergence` `not_applicable` (ready without Copilot
-  clauses). `copilot-advisory`, `external-bot`, absent, or an
-  invalid value keep today's primary-bot applicability. Do not
+- **`reviewPolicy`.** `quiet-window`, `human-required`, and
+  `no-advisory` make `advisory-convergence` `not_applicable` (ready
+  without Copilot clauses). `copilot-advisory`, `external-bot`, absent,
+  or an invalid value keep today's primary-bot applicability. Do not
   register the check as required unless the chosen policy actually
   wants an advisory-bot gate.
 
@@ -565,27 +865,27 @@ shape.
 
 **Replay table.** Each case below is walked through the text above.
 
-| #   | Case                                                                                 | Outcome                                                                                      | Sentence applied                                   |
-| --- | ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| 1   | A bot finding with two unranked resolutions                                          | Defers when the stop test clears                                                             | What counts, deferral condition                    |
-| 2   | A verified-true bot finding with one resolution                                      | Accepted and fixed                                                                           | What counts, opening sentence                      |
-| 3   | An inconclusive bot finding                                                          | Defers when the stop test clears; the reply names the unavailable check                      | What counts, unverifiable claim; The deferral      |
-| 4   | An inconclusive critique-pass finding                                                | Stays Rejected with a reasoned reply                                                         | Stop sites, S1                                     |
-| 5   | A CODEOWNER thread                                                                   | Keeps the hold                                                                               | When it applies; Not covered                       |
-| 6   | An inconclusive item from a Write-standing collaborator                              | Keeps the E6 hold, no deferral                                                               | When it applies; Not covered                       |
-| 7   | A thread from a person without standing, with two unranked resolutions               | Defers when the stop test clears: reply, then resolve only where the selected profile allows | What counts, deferral condition; Records           |
-| 8   | A `CHANGES_REQUESTED` review                                                         | Keeps its path                                                                               | Not covered                                        |
-| 9   | A Tier 2 stop whose stop test clears                                                 | Defers                                                                                       | Stop test; The deferral                            |
-| 10  | A Tier 3 stop whose stop test clears, including a gap that is itself a criterion     | Defers; holds if the merged branch would be red                                              | What counts, S3 and S4 sentence; Stop test, item 1 |
-| 11  | An E10 no-progress hold whose stop test clears                                       | Defers                                                                                       | Stop test                                          |
-| 12  | `"off"` and `"OFF"` for the switch                                                   | Every stop is restored                                                                       | Switch                                             |
-| 13  | An unverifiable High-severity security claim                                         | Holds                                                                                        | Stop test, item 2                                  |
-| 14  | A finding whose defect is an instruction contradiction that would misguide the agent | Holds                                                                                        | Stop test, item 3                                  |
-| 15  | A finding whose merge as it stands would be irreversible in a follow-up pull request | Holds                                                                                        | Stop test, item 4                                  |
-| 16  | At S1 or S2, a verified-true finding that an acceptance criterion is unmet           | Accepted and fixed, never deferred below the review-count cap                                | What counts, conditions (a) and (b)                |
-| 17  | A stop whose outstanding findings include a CODEOWNER's                              | Holds                                                                                        | When it applies                                    |
-| 18  | The fourth distinct follow-up on one pull request                                    | Holds                                                                                        | Cap                                                |
-| 19  | A claimless pull request                                                             | Holds                                                                                        | Claimless                                          |
+| #  | Case                                                                                 | Outcome                                                                                      | Sentence applied                                   |
+| -- | ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| 1  | A bot finding with two unranked resolutions                                          | Defers when the stop test clears                                                             | What counts, deferral condition                    |
+| 2  | A verified-true bot finding with one resolution                                      | Accepted and fixed                                                                           | What counts, opening sentence                      |
+| 3  | An inconclusive bot finding                                                          | Defers when the stop test clears; the reply names the unavailable check                      | What counts, unverifiable claim; The deferral      |
+| 4  | An inconclusive critique-pass finding                                                | Stays Rejected with a reasoned reply                                                         | Stop sites, S1                                     |
+| 5  | A CODEOWNER thread                                                                   | Keeps the hold                                                                               | When it applies; Not covered                       |
+| 6  | An inconclusive item from a Write-standing collaborator                              | Keeps the E6 hold, no deferral                                                               | When it applies; Not covered                       |
+| 7  | A thread from a person without standing, with two unranked resolutions               | Defers when the stop test clears: reply, then resolve only where the selected profile allows | What counts, deferral condition; Records           |
+| 8  | A `CHANGES_REQUESTED` review                                                         | Keeps its path                                                                               | Not covered                                        |
+| 9  | A Tier 2 stop whose stop test clears                                                 | Defers                                                                                       | Stop test; The deferral                            |
+| 10 | A Tier 3 stop whose stop test clears, including a gap that is itself a criterion     | Defers; holds if the merged branch would be red                                              | What counts, S3 and S4 sentence; Stop test, item 1 |
+| 11 | An E10 no-progress hold whose stop test clears                                       | Defers                                                                                       | Stop test                                          |
+| 12 | `"off"` and `"OFF"` for the switch                                                   | Every stop is restored                                                                       | Switch                                             |
+| 13 | An unverifiable High-severity security claim                                         | Holds                                                                                        | Stop test, item 2                                  |
+| 14 | A finding whose defect is an instruction contradiction that would misguide the agent | Holds                                                                                        | Stop test, item 3                                  |
+| 15 | A finding whose merge as it stands would be irreversible in a follow-up pull request | Holds                                                                                        | Stop test, item 4                                  |
+| 16 | At S1 or S2, a verified-true finding that an acceptance criterion is unmet           | Accepted and fixed, never deferred below the review-count cap                                | What counts, conditions (a) and (b)                |
+| 17 | A stop whose outstanding findings include a CODEOWNER's                              | Holds                                                                                        | When it applies                                    |
+| 18 | The fourth distinct follow-up on one pull request                                    | Holds                                                                                        | Cap                                                |
+| 19 | A claimless pull request                                                             | Holds                                                                                        | Claimless                                          |
 
 ## Wave-gradient urgency defer
 
@@ -621,10 +921,12 @@ profile does not apply the gradient.
 
 **Count and step.** The count is the pull request's total, paginated
 `copilot-pull-request-reviewer[bot]` review count, PR-wide and not scoped
-to one claim: the same count `critiqueLoop.deferAfterRounds` uses. A pull
-request's relax step is the number of configured thresholds that are less
-than or equal to that count. With the distributed default `[4]`, counts
-1 to 3 give step 0, and count 4 onward gives step 1.
+to one claim: the same count `critiqueLoop.deferAfterRounds` uses. Under
+`reviewPolicy: quiet-window`, the count covers counted reviews from any
+login instead. A pull request's relax step is the number of configured
+thresholds that are less than or equal to that count. With the
+distributed default `[4]`, counts 1 to 3 give step 0, and count 4 onward
+gives step 1.
 
 **Ceilings.** Each step raises the highest urgency at which an
 eligibility tier may still defer. Urgency is ordered `very-low` < `low`
@@ -719,7 +1021,9 @@ an integer of at least 1. An omitted key keeps that default; JSON `null`
 explicitly disables the cap, and an invalid value means off. The cap
 compares the same PR-wide
 Copilot review count that the relax step uses, at or above the value of
-the field. It acts only under `critiqueLoop.deferByUrgency`
+the field. Under `reviewPolicy: quiet-window`, the count covers counted
+reviews from any login instead. It acts only under
+`critiqueLoop.deferByUrgency`
 `"severity-tiered"`, never with `--lite`, and it acts whether or not
 `critiqueLoop.deferRelaxAtRounds` is set. At or above the cap, each
 PATH A finding with a scored urgency and no block reason takes the
@@ -755,23 +1059,26 @@ whether or not it is a regression.
 Before considering onboarding complete, record the selected profile in
 the target repository's local documentation or onboarding notes.
 
-- Choose `copilot-advisory` when the default GitHub Copilot advisory
-  path is available and desired.
+- Choose `quiet-window` (the distributed default) when reviews may come
+  from any bot or person and the wait should end on a quiet window.
+- Choose `copilot-advisory` when the GitHub Copilot advisory path is
+  available and desired.
 - Choose `human-required` when human approval is mandatory.
 - Choose `no-advisory` only after confirming the repository accepts CI
   and branch protection as sufficient gates.
 - Choose `external-bot` only after proving the bot's reviewer identity,
   current-head coverage signal, and wait/timeout behavior.
-- For any non-default PR review profile, apply the matching artifact
-  from `profiles/` and record its verification evidence.
+- For any profile other than `quiet-window` and `copilot-advisory`,
+  apply the matching artifact from `profiles/` and record its
+  verification evidence.
 - Record the review-thread resolution profile separately. Keep
   `fast-agent-resolve` for the distributed default, or customize the
   phase files listed above before choosing `hybrid-reviewer-ack` or
   `strict-reviewer-resolve`.
 - Complete the matching PR review profile edit-surface checklist before
   marking onboarding done. Documentation-only recording is sufficient
-  only for `copilot-advisory` when the imported default remains
-  unchanged.
+  only for `quiet-window` or `copilot-advisory` when the imported phase
+  files remain unchanged.
 
 Changing the profile is a workflow change, not only a documentation
 change. Update the phase files that enforce review and merge behavior in

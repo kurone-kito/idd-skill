@@ -84,20 +84,22 @@
   // lightweight, one value per model tier, as for mergePolicy.
   // "mergePolicyAck": "human_merge",
 
-  // Required. The pull request review profile. A profile other than the
-  // default also needs the phase-file edits that
+  // Required. The pull request review profile. A profile other than
+  // quiet-window or copilot-advisory also needs the phase-file edits that
   // docs/idd-review-policy-profiles.md lists.
-  // - "copilot-advisory" (the distributed default): GitHub Copilot reviews as
-  //   an advisory bot, and CI, branch protection, and claim checks still gate
-  //   the merge.
+  // - "quiet-window" (the distributed default): any bot or person may review,
+  //   and the review wait follows the reviewWait settings. The
+  //   advisory-convergence check reports not applicable.
+  // - "copilot-advisory" (deprecated): GitHub Copilot reviews as an advisory
+  //   bot, and CI, branch protection, and claim checks still gate the merge.
   // - "human-required": a maintainer, CODEOWNER, or required reviewer
   //   approves every pull request. The advisory-convergence check reports
   //   not applicable.
   // - "no-advisory": no advisory bot; CI and branch protection gate the
   //   merge. The advisory-convergence check reports not applicable.
-  // - "external-bot": another advisory bot, named by
+  // - "external-bot" (deprecated): another advisory bot, named by
   //   advisoryWait.primaryBotLogin, takes Copilot's place.
-  "reviewPolicy": "copilot-advisory",
+  "reviewPolicy": "quiet-window",
 
   // Required. Who resolves review threads. No helper enforces this value: a
   // profile other than the default takes effect only through the phase-file
@@ -294,6 +296,7 @@
   // for people. No helper reads it. Default: omitted.
   // "mergeHandoffActor": "example-merge-bot",
 
+  // Deprecated since 0.21.0; the quiet-window review wait does not read it.
   // Free text that names an external advisory bot, for people. No helper
   // reads it; advisoryWait.primaryBotLogin is the key the runtime reads.
   // Default: omitted.
@@ -350,6 +353,7 @@
   //   "allowCollaboratorMarkers": false
   // },
 
+  // Deprecated since 0.21.0; the quiet-window review wait does not read it.
   // The advisory review wait for the primary bot, in D4, E14, F2, and F3. A
   // key you leave out keeps its default. Durations here are whole minutes.
   // "advisoryWait": {
@@ -428,6 +432,24 @@
   //   }
   // },
 
+  // The review wait for the "quiet-window" review policy. It is read only when
+  // reviewPolicy is "quiet-window". A key you leave out keeps its default.
+  // "reviewWait": {
+  //   // How long a pull request must see no new review activity before the
+  //   // wait ends. A whole-minute ISO 8601 duration; PT0M means no wait.
+  //   // Default: 30 minutes (PT30M).
+  //   "quietWindow": "PT30M",
+  //   // User or bot logins whose review is requested through GitHub after the
+  //   // pull request opens and after each push. Team entries are not
+  //   // supported. Default: an empty list.
+  //   "requestReviewers": [],
+  //   // Logins that review without being requested, such as review apps. The
+  //   // early exit waits for each of them to review the current head.
+  //   // Default: an empty list.
+  //   "expectedReviewers": []
+  // },
+
+  // Deprecated since 0.21.0; the quiet-window review wait does not read it.
   // The advisory-convergence check's own short poll for a primary-bot review
   // that has not landed yet. Durations here are whole seconds or longer.
   // "advisoryConvergence": {
@@ -498,7 +520,14 @@
   //   // A global-only run with no required checks and no check runs.
   //   // - false (default): the CI gate holds.
   //   // - true: the CI gate passes, only in that global-only case.
-  //   "allowNoRequiredChecksInGlobalOnly": false
+  //   "allowNoRequiredChecksInGlobalOnly": false,
+  //   // Exact check names to require when the server cannot say which checks
+  //   // are required because the repository's plan removed rulesets and
+  //   // branch protection. Default: omitted (no list).
+  //   // - It counts only in that plan-limited case, never when the protection
+  //   //   reads succeed, and it never replaces a readable required-check set.
+  //   // - An empty array, a non-array, or an empty entry is treated as unset.
+  //   "substituteRequiredChecks": ["local/ci"]
   // },
 
   // Outage relief: a repository-scoped declaration while a provider service
@@ -651,7 +680,8 @@
   // keeps its default.
   // "critiqueLoop": {
   //   // After this many C-phase loops, the remaining Low-severity accepted
-  //   // findings may be skipped once fix-validate passes.
+  //   // findings may be skipped once fix-validate passes. Since the C phase
+  //   // runs at most two critique passes, only the value 1 has an effect.
   //   "cPhaseLowSeveritySkipAfter": 2,
   //   // Consecutive E10 passes without progress before the loop stops: a
   //   // recurring Medium or High finding holds for a maintainer, and Low-only
@@ -667,7 +697,8 @@
   //   "e10SkipOnAdvisoryConvergence": false,
   //   // From this pull-request-wide Copilot review count, a wording-only Low
   //   // finding that is not adopt-now goes to a follow-up issue instead of
-  //   // being fixed.
+  //   // being fixed. Under `reviewPolicy: quiet-window`, the count covers
+  //   // counted reviews from any login instead.
   //   "deferAfterRounds": 12,
   //   // An urgency-based defer rule that applies from the first round.
   //   // - "off": the rule is off.

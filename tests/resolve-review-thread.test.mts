@@ -2006,6 +2006,7 @@ function buildTriage(
     deferByUrgency?: 'off' | 'low' | 'low-and-medium' | 'severity-tiered';
     markerPrefix?: string;
     deferAllAfterRounds?: number;
+    countAllReviews?: boolean;
   } = {},
 ) {
   return buildTriageReplyBody({
@@ -2016,6 +2017,7 @@ function buildTriage(
     deferByUrgency: policy.deferByUrgency ?? 'severity-tiered',
     deferRelaxAtRounds: [4, 7],
     deferAllAfterRounds: policy.deferAllAfterRounds,
+    countAllReviews: policy.countAllReviews ?? false,
     flags: triageFlags(flags),
   });
 }
@@ -2242,7 +2244,7 @@ test('validateTriageFlags refuses an Accepted reply without both scores under re
   }
 });
 
-test('buildTriageReplyBody counts only Copilot reviews toward the relax step (#4186)', () => {
+test('buildTriageReplyBody counts only Copilot reviews toward the relax step unless countAllReviews is set (#4186)', () => {
   // Four Copilot reviews (one dismissed, which still counts: the issue says
   // any state) and seven others. Counting every review gives 11 (step 2), an
   // inverted filter gives 7 (step 2), and dropping the dismissed one gives 3
@@ -5243,6 +5245,257 @@ test('enforce judges the cap at post time, so a count that reaches the cap befor
     run.stderr,
     /triage verdict: defer \(eligibility high, blocked by none\)/u,
   );
+  assert.deepEqual(run.posted, []);
+  assertNoWrite(run);
+});
+
+// #5667: under `reviewPolicy: quiet-window` the triage review count covers
+// every counted review from any login, because Copilot may never review.
+
+/** Counted review rows by `coderabbitai[bot]`, none by Copilot. */
+function quietWindowReviewRows(count: number): unknown[] {
+  return Array.from({ length: count }, (_, index) => ({
+    id: index + 1,
+    user: { login: 'coderabbitai[bot]' },
+    state: 'COMMENTED',
+    body: 'Review finding.',
+  }));
+}
+
+const QUIET_WINDOW_TRIAGE_ARGS = [
+  ...COMPUTE_ONLY_ARGS,
+  '--tier',
+  'high',
+  '--urgency',
+  'high',
+];
+
+function capConfig(
+  reviewPolicy: string,
+  deferAllAfterRounds: number,
+): Record<string, unknown> {
+  return {
+    reviewPolicy,
+    critiqueLoop: {
+      ...TRIAGE_TIERED_CONFIG.critiqueLoop,
+      deferAllAfterRounds,
+    },
+  };
+}
+
+test('compute-only triage counts reviews from any login under quiet-window (#5667)', () => {
+  const run = runTriageApply(
+    QUIET_WINDOW_TRIAGE_ARGS,
+    capConfig('quiet-window', 3),
+    quietWindowReviewRows(3),
+  );
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(JSON.parse(run.stdout).triage, /verdict defer/u);
+  assertComputeOnlyCalls(run, ['/pulls/42/reviews']);
+});
+
+test('compute-only triage keeps the Copilot-only count under copilot-advisory (#5667)', () => {
+  const run = runTriageApply(
+    QUIET_WINDOW_TRIAGE_ARGS,
+    capConfig('copilot-advisory', 3),
+    quietWindowReviewRows(3),
+  );
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(JSON.parse(run.stdout).triage, /verdict keep/u);
+});
+
+test('compute-only triage under quiet-window does not count empty-body reviews (#5667)', () => {
+  const run = runTriageApply(
+    QUIET_WINDOW_TRIAGE_ARGS,
+    capConfig('quiet-window', 2),
+    [...triageReviewRows(2), ...quietWindowReviewRows(1)],
+  );
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(JSON.parse(run.stdout).triage, /verdict keep/u);
+});
+
+test('the reply path posts a defer Triage line under quiet-window (#5667)', () => {
+  const run = runTriageApply(
+    [
+      ...TRIAGE_THREAD_ARGS,
+      '--tier',
+      'high',
+      '--urgency',
+      'high',
+      '--body',
+      ACCEPTED_FIXED,
+    ],
+    capConfig('quiet-window', 3),
+    quietWindowReviewRows(3),
+  );
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.posted.length, 1);
+  assert.match(run.posted[0] ?? '', /Triage:[^\n]*verdict defer/u);
+});
+
+test('the quiet-window count skips a review that carries the configured marker (#5667)', () => {
+  const stamped = {
+    id: 9,
+    user: { login: 'kurone-kito' },
+    state: 'COMMENTED',
+    body: 'Done.\n\n<!-- acme-review-reply -->',
+  };
+  const port = createFakeProviderAdapter({
+    reviews: {
+      [TRIAGE_PR]: [...quietWindowReviewRows(2), stamped],
+    },
+    changeRequestHeadShas: { [TRIAGE_PR]: TRIAGE_HEAD },
+  });
+  const flags = { tier: 'high', urgency: 'high' } as const;
+  const custom = buildTriage(port, ACCEPTED_FIXED, flags, {
+    markerPrefix: 'acme',
+    deferAllAfterRounds: 3,
+    countAllReviews: true,
+  });
+  assert.equal(custom.verdict?.verdict, 'keep');
+  // Under the default prefix the same review is not a marker, so it counts.
+  const byDefault = buildTriage(port, ACCEPTED_FIXED, flags, {
+    deferAllAfterRounds: 3,
+    countAllReviews: true,
+  });
+  assert.equal(byDefault.verdict?.verdict, 'defer');
+  // With no configured prefix, a review that carries the default stamp or a
+  // default operational marker is skipped, so two counted reviews stay below
+  // the cap of 3.
+  const defaultStamped = createFakeProviderAdapter({
+    reviews: {
+      [TRIAGE_PR]: [
+        ...quietWindowReviewRows(2),
+        { ...stamped, id: 10, body: `Done.\n\n${TRIAGE_STAMP}` },
+        { ...stamped, id: 11, body: 'Marker.\n<!-- idd-skill-claim -->' },
+      ],
+    },
+    changeRequestHeadShas: { [TRIAGE_PR]: TRIAGE_HEAD },
+  });
+  const skipped = buildTriage(defaultStamped, ACCEPTED_FIXED, flags, {
+    deferAllAfterRounds: 3,
+    countAllReviews: true,
+  });
+  assert.equal(skipped.verdict?.verdict, 'keep');
+});
+
+test('compute-only triage feeds the all-login count to the relax step under quiet-window (#5667)', () => {
+  const quiet = runTriageApply(
+    QUIET_WINDOW_TRIAGE_ARGS,
+    capConfig('quiet-window', 10),
+    quietWindowReviewRows(4),
+  );
+  assert.equal(quiet.status, 0, quiet.stderr);
+  assert.match(JSON.parse(quiet.stdout).triage, /step 1;/u);
+  const advisory = runTriageApply(
+    QUIET_WINDOW_TRIAGE_ARGS,
+    capConfig('copilot-advisory', 10),
+    quietWindowReviewRows(4),
+  );
+  assert.equal(advisory.status, 0, advisory.stderr);
+  assert.match(JSON.parse(advisory.stdout).triage, /step 0;/u);
+});
+
+test('the quiet-window count follows the review state and mixes logins (#5667)', () => {
+  const rows = (extra: unknown[]): ProviderPort =>
+    createFakeProviderAdapter({
+      reviews: {
+        [TRIAGE_PR]: [
+          // An approval and a change request count with an empty body.
+          { id: 1, user: { login: 'reviewer-a' }, state: 'APPROVED', body: '' },
+          {
+            id: 2,
+            user: { login: 'reviewer-b' },
+            state: 'CHANGES_REQUESTED',
+            body: '',
+          },
+          // A Copilot review counts next to the other logins.
+          {
+            id: 3,
+            user: { login: TRIAGE_LOGIN },
+            state: 'COMMENTED',
+            body: 'Copilot finding.',
+          },
+          ...extra,
+        ],
+      },
+      changeRequestHeadShas: { [TRIAGE_PR]: TRIAGE_HEAD },
+    });
+  const flags = { tier: 'high', urgency: 'high' } as const;
+  const atCap = buildTriage(rows([]), ACCEPTED_FIXED, flags, {
+    deferAllAfterRounds: 3,
+    countAllReviews: true,
+  });
+  assert.equal(atCap.verdict?.verdict, 'defer');
+  // A PENDING review does not count, even with a body.
+  const pending = {
+    id: 4,
+    user: { login: 'reviewer-c' },
+    state: 'PENDING',
+    body: 'Unsubmitted.',
+  };
+  const belowCap = buildTriage(rows([pending]), ACCEPTED_FIXED, flags, {
+    deferAllAfterRounds: 4,
+    countAllReviews: true,
+  });
+  assert.equal(belowCap.verdict?.verdict, 'keep');
+});
+
+test('compute-only triage under quiet-window reads the configured marker prefix (#5667)', () => {
+  const stamped = (prefix: string): unknown => ({
+    id: 9,
+    user: { login: 'kurone-kito' },
+    state: 'COMMENTED',
+    body: `Done.\n\n<!-- ${prefix}-review-reply -->`,
+  });
+  const custom = runTriageApply(
+    QUIET_WINDOW_TRIAGE_ARGS,
+    { ...capConfig('quiet-window', 3), markerPrefix: 'acme' },
+    [...quietWindowReviewRows(2), stamped('acme')],
+  );
+  assert.equal(custom.status, 0, custom.stderr);
+  assert.match(JSON.parse(custom.stdout).triage, /verdict keep/u);
+  // With no configured prefix, the default stamp is skipped the same way.
+  const byDefault = runTriageApply(
+    QUIET_WINDOW_TRIAGE_ARGS,
+    capConfig('quiet-window', 3),
+    [...quietWindowReviewRows(2), stamped('idd-skill')],
+  );
+  assert.equal(byDefault.status, 0, byDefault.stderr);
+  assert.match(JSON.parse(byDefault.stdout).triage, /verdict keep/u);
+});
+
+test('enforce judges the quiet-window cap again at post time (#5667)', () => {
+  const run = runTriageApply(
+    [
+      ...TRIAGE_THREAD_ARGS,
+      '--tier',
+      'high',
+      '--urgency',
+      'high',
+      '--body',
+      ACCEPTED_FIXED,
+    ],
+    {
+      reviewPolicy: 'quiet-window',
+      critiqueLoop: {
+        ...TRIAGE_ENFORCE_CONFIG.critiqueLoop,
+        deferAllAfterRounds: 3,
+      },
+    },
+    quietWindowReviewRows(2),
+    {
+      // The early read sees two counted reviews (keep). The read right before
+      // the post sees three, which reaches the cap, so the post is refused.
+      TRIAGE_REVIEW_SEQUENCE: JSON.stringify([
+        quietWindowReviewRows(2),
+        quietWindowReviewRows(3),
+      ]),
+    },
+  );
+  assert.equal(run.status, 1, run.stderr);
+  // The early read keeps; only the read right before the post defers.
+  assert.match(run.stderr, /triage verdict: keep[\s\S]*triage verdict: defer/u);
   assert.deepEqual(run.posted, []);
   assertNoWrite(run);
 });

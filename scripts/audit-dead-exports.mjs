@@ -73,7 +73,7 @@ import { dirname, extname, join, relative, resolve, sep } from 'node:path';
 // on the declaration's own line OR, since a multi-line signature makes
 // that cramped, as a standalone comment on the line immediately above the
 // declaration. For an `export { a, b };` list item, it is checked only on
-// that item's own physical line (see `parseBracedItems`).
+// that item's own statement line (see `parseBracedItems`).
 const IGNORE_EXPORT_PATTERN =
   /\/\/\s*audit:ignore-dead-export(?::\s*(.*))?\s*$/;
 const RELATIVE_SPECIFIER_PATTERN = /^\.\.?\//;
@@ -96,6 +96,635 @@ function listMtsFilesRecursive(dir) {
   }
   return out.sort();
 }
+/** Words after which a `/` opens a regex literal, not a division. `of` is not
+ * listed: it is a keyword only in a `for` header (`isForOfOperator`) and a plain
+ * name elsewhere (`of / 2`). `await` and `yield` are reserved words in the
+ * strict-mode modules this scan reads, so they never name a value. `break`,
+ * `continue` and `debugger` take no expression, so a `/` after one (on the
+ * next line, since the statement ends there) starts a new statement. */
+const REGEX_PRECEDING_KEYWORDS = new Set([
+  'await',
+  'break',
+  'case',
+  'continue',
+  'debugger',
+  'default',
+  'delete',
+  'do',
+  'else',
+  'extends',
+  'in',
+  'instanceof',
+  'new',
+  'return',
+  'throw',
+  'typeof',
+  'void',
+  'yield',
+]);
+/** Words whose parenthesized header is followed by a statement, so a `/`
+ * after the closing `)` opens a regex (`if (ready) /x/.test(y)`). `for` is
+ * tracked as its own kind because `of` needs it, and its closing `)` is
+ * recorded the same way; `switch` and `catch` are always followed by a `{`,
+ * and `with` is not allowed in modules. */
+const CONTROL_HEADER_KEYWORDS = new Set(['if', 'while']);
+/** Words that open a `for` declaration, so what follows is a loop variable
+ * and the word itself is not a target (`for (const of of x)` declares a
+ * variable called `of`). `await using` is the two-word form, handled in
+ * `endsForTarget`. */
+const DECLARATION_KEYWORDS = new Set(['const', 'let', 'var']);
+const IDENTIFIER_CHAR_PATTERN = /[\p{ID_Continue}$]/u;
+const HEX_DIGIT_PATTERN = /[\da-f]/iu;
+const STRING_END_PATTERN = /['"`]/u;
+const FOR_TARGET_END_PATTERN = /[\]})]/u;
+const DIGIT_PATTERN = /\d/u;
+/** The characters a numeric literal, a name (with `\u{...}` escapes), a
+ * spread or an operator sign next to one is made of. */
+const NUMBER_RUN_CHAR_PATTERN = /[\p{ID_Continue}$\\{}.+-]/u;
+const NUMBER_TOKEN_PATTERN =
+  /0[xX][\da-fA-F_]+n?|0[bB][01_]+n?|0[oO][0-7_]+n?|(?:\d[\d_]*\.?[\d_]*|\.\d[\d_]*)(?:[eE][+-]?[\d_]+)?n?/uy;
+const NAME_TOKEN_PATTERN =
+  /(?:[\p{ID_Start}$_]|\\u\{[\da-fA-F]+\}|\\u[\da-fA-F]{4})(?:[\p{ID_Continue}$\u200c\u200d]|\\u\{[\da-fA-F]+\}|\\u[\da-fA-F]{4})*/uy;
+const PUNCTUATION_TOKEN_PATTERN = /\.\.\.|[\s\S]/uy;
+/** The token that `pattern` (a sticky pattern) matches at `index` of `text`,
+ * or an empty string. */
+function tokenAt(pattern, text, index) {
+  pattern.lastIndex = index;
+  return pattern.exec(text)?.[0] ?? '';
+}
+/** How much of the code scanned so far `ScanState.look` keeps at most. */
+const LOOK_WINDOW = 512;
+/** How many digits and underscores in a row `ScanState.look` keeps. Another
+ * one takes the place of the last, so the window still ends with the newest
+ * character. A decimal number of that length is still a decimal number and a
+ * name is still a name, and no word that long is a keyword. Without the limit
+ * a name such as `a` and 1100 digits loses its letter to the trim of the
+ * window, and the digits that are left read as a number, so a dot after them
+ * reads as the end of that number and not as a member access. */
+const MAX_DIGIT_RUN = 16;
+/** A digit or an underscore, the characters a run of digits is made of. */
+const DIGIT_RUN_CHAR_PATTERN = /[\d_]/u;
+/** A character that can start a name (an escape that starts one is not a
+ * single character). */
+const NAME_START_PATTERN = /[\p{ID_Start}$_]/u;
+/** True for a UTF-16 low surrogate, the second half of a pair. */
+function isLowSurrogate(code) {
+  return code >= 0xdc00 && code <= 0xdfff;
+}
+/** True for a UTF-16 high surrogate, the first half of a pair. */
+function isHighSurrogate(code) {
+  return code >= 0xd800 && code <= 0xdbff;
+}
+/** What `ScanState.look` keeps in place of any braced Unicode escape (`\u{61}`,
+ * `\u{000061}`). Outside a literal such an escape is part of the identifier
+ * that holds it, whatever code point it names, and an identifier with an
+ * escape is never a keyword, so the digits decide nothing. An escape of any
+ * length takes five characters. The trim of the window can still start inside
+ * the stand-in, which matters only to a word that spans that cut: the limit on
+ * a long word that `blankOutComments` names. */
+const ESCAPE_STAND_IN = '\\u{0}';
+/** Moves the reader of braced Unicode escapes past the code piece `piece`,
+ * and tells whether `piece` is the `}` that closes one. Only a single
+ * character of code continues an escape: a comment, a string, a template or a
+ * regex arrives as one longer piece and ends it. It runs before `piece` is
+ * added to the window, so `lookTotal` is the offset `piece` will have. */
+function advanceEscape(state, piece) {
+  const stage = state.escapeStage;
+  state.escapeStage = 'none';
+  if (piece === '\\') {
+    state.escapeStage = 'backslash';
+    state.escapeStart = state.lookTotal;
+  } else if (stage === 'backslash' && piece === 'u') {
+    state.escapeStage = 'u';
+  } else if (stage === 'u' && piece === '{') {
+    state.escapeStage = 'open';
+  } else if (
+    (stage === 'open' || stage === 'digits') &&
+    piece.length === 1 &&
+    HEX_DIGIT_PATTERN.test(piece)
+  ) {
+    state.escapeStage = 'digits';
+  } else if (stage === 'digits' && piece === '}') {
+    return true;
+  }
+  return false;
+}
+/** Replaces the braced Unicode escape that has just ended the window with
+ * `ESCAPE_STAND_IN`. An escape longer than the window loses its start to the
+ * trim otherwise, and its closing `}` then reads as the end of a block, so a
+ * `/` after `\u{000...061}return` opens a regex. `lookTotal` drops by the
+ * characters removed: every offset recorded earlier (`controlCloses`,
+ * `regexCloses`) lies before the escape and stays right, and later ones follow
+ * the stand-in. */
+function shortenEscape(state) {
+  const length = state.lookTotal - state.escapeStart;
+  const inWindow = Math.min(length, state.look.length);
+  state.look =
+    state.look.slice(0, state.look.length - inWindow) + ESCAPE_STAND_IN;
+  state.lookTotal -= length - ESCAPE_STAND_IN.length;
+}
+/** The last `LOOK_WINDOW` characters of `look`, give or take the few that keep
+ * the cut off a whole escape stand-in and a whole code point. When the cut
+ * falls inside a word and leaves a character that cannot start a name (a
+ * digit, say) first, that character becomes `a`, of the same length. In code
+ * a word long enough to be cut is a name or a hex, binary or octal number (a
+ * run of digits is kept short, see `MAX_DIGIT_RUN`), and a dot after one of
+ * them is a member access. Read from a digit, though, the tail of a name such
+ * as `x` and 600 `n1` units is a chain of bigint numbers whose last one ends
+ * in a dot. */
+function trimLook(look) {
+  let cut = look.length - LOOK_WINDOW;
+  const standIn = look.lastIndexOf(ESCAPE_STAND_IN, cut);
+  if (standIn !== -1 && cut <= standIn + ESCAPE_STAND_IN.length) {
+    cut = standIn;
+  } else if (
+    isLowSurrogate(look.charCodeAt(cut)) &&
+    isHighSurrogate(look.charCodeAt(cut - 1))
+  ) {
+    cut -= 1;
+  }
+  const first = String.fromCodePoint(look.codePointAt(cut) ?? 0x20);
+  return IDENTIFIER_CHAR_PATTERN.test(codePointBefore(look, cut)) &&
+    IDENTIFIER_CHAR_PATTERN.test(first) &&
+    !NAME_START_PATTERN.test(first)
+    ? 'a'.repeat(first.length) + look.slice(cut + first.length)
+    : look.slice(cut);
+}
+/** Adds the code piece `text` to the window of `state`; a digit or an
+ * underscore past `MAX_DIGIT_RUN` in a row takes the place of the last one
+ * instead. */
+function remember(state, text) {
+  const blank = text.trim() === '';
+  const piece = blank ? ' ' : text;
+  const closesEscape = advanceEscape(state, piece);
+  const digit = piece.length === 1 && DIGIT_RUN_CHAR_PATTERN.test(piece);
+  if (digit && state.digitRun >= MAX_DIGIT_RUN) {
+    state.look = state.look.slice(0, -1) + piece;
+    return;
+  }
+  state.digitRun = digit ? state.digitRun + 1 : 0;
+  if (blank && (state.look === '' || state.look.endsWith(' '))) {
+    return;
+  }
+  state.look += piece;
+  state.lookTotal += piece.length;
+  if (closesEscape) {
+    shortenEscape(state);
+  }
+  if (state.look.length > 2 * LOOK_WINDOW) {
+    state.look = trimLook(state.look);
+  }
+}
+/** `end` moved left past any whitespace in `before`. */
+function skipWhitespaceBack(before, end) {
+  let index = end;
+  while (index > 0 && before.charAt(index - 1).trim() === '') {
+    index -= 1;
+  }
+  return index;
+}
+/** The code point that ends at `end` in `before` (empty at the start), so a
+ * character outside the Basic Multilingual Plane is read whole and not as its
+ * two surrogate halves. */
+function codePointBefore(before, end) {
+  const low = before.charCodeAt(end - 1);
+  const high = before.charCodeAt(end - 2);
+  return low >= 0xdc00 && low <= 0xdfff && high >= 0xd800 && high <= 0xdbff
+    ? before.slice(end - 2, end)
+    : before.charAt(end - 1);
+}
+/** Where the braced Unicode escape (a backslash, `u`, then hex digits in
+ * braces) that ends at `end` in `before` starts, or -1 when the text before
+ * `end` is not one. Outside a string, template or regex literal such an
+ * escape is always part of an identifier (`\u{61}return` is the name
+ * `areturn`), so its closing `}` belongs to the word. A bare `}` does not:
+ * `}return /x/` is a block end followed by a keyword. The window holds each
+ * escape as `ESCAPE_STAND_IN`, so an escape is read whole except inside a word
+ * that the trim cuts (see `blankOutComments`). */
+function bracedEscapeStart(before, end) {
+  if (before.charAt(end - 1) !== '}') {
+    return -1;
+  }
+  let index = end - 2;
+  while (index >= 0 && HEX_DIGIT_PATTERN.test(before.charAt(index))) {
+    index -= 1;
+  }
+  return index < end - 2 &&
+    before.charAt(index) === '{' &&
+    before.charAt(index - 1) === 'u' &&
+    before.charAt(index - 2) === '\\'
+    ? index - 2
+    : -1;
+}
+/** The identifier word that ends at `end` in `before` (empty when none) and
+ * where it starts. A braced Unicode escape inside the word is part of it. */
+function wordEndingAt(before, end) {
+  let start = end;
+  while (start > 0) {
+    const escapeStart = bracedEscapeStart(before, start);
+    if (escapeStart !== -1) {
+      start = escapeStart;
+      continue;
+    }
+    const char = codePointBefore(before, start);
+    if (!IDENTIFIER_CHAR_PATTERN.test(char)) {
+      break;
+    }
+    start -= char.length;
+  }
+  return { word: before.slice(start, end), start };
+}
+/** True when the `.` at `dot` in `before` ends a numeric literal (`1.`,
+ * `1_0.`, `e-5.`) and so is not a member access. A dot after `a1`, `1.5`,
+ * `.5`, `1e-5` or `0x1F` follows a name or a number that is already whole, so
+ * it is a member access. The run of word, dot, brace and sign characters that
+ * ends at the dot is read forward, token by token, because a `+` or `-` can
+ * belong to an exponent (`1e-5`) or be an operator (`e-5.`), and `\u{62}` is
+ * part of a name. */
+function dotEndsNumber(before, dot) {
+  if (!DIGIT_PATTERN.test(before.charAt(dot - 1))) {
+    return false;
+  }
+  let start = dot + 1;
+  for (;;) {
+    const char = codePointBefore(before, start);
+    if (start === 0 || !NUMBER_RUN_CHAR_PATTERN.test(char)) {
+      break;
+    }
+    start -= char.length;
+  }
+  const run = before.slice(start, dot + 1);
+  let index = 0;
+  let endsWithNumberDot = false;
+  while (index < run.length) {
+    const number = tokenAt(NUMBER_TOKEN_PATTERN, run, index);
+    const token =
+      number ||
+      tokenAt(NAME_TOKEN_PATTERN, run, index) ||
+      tokenAt(PUNCTUATION_TOKEN_PATTERN, run, index);
+    index += token.length;
+    endsWithNumberDot =
+      number !== '' && index === run.length && number.endsWith('.');
+  }
+  return endsWithNumberDot;
+}
+/** True when the word that starts at `end` is a property name: it follows a
+ * `.` that is neither the end of a spread `...` nor the end of a number
+ * written with a trailing dot, or a `#` of a private name. A number such as
+ * `1.` can end in a dot, so only a run of three dots is a spread
+ * (`1..return` is a property of `1.`, while `1. in x` is the number `1.` and
+ * the `in` operator). */
+function followsPropertyDot(before, end) {
+  const previous = before.charAt(end - 1);
+  return (
+    previous === '#' ||
+    (previous === '.' &&
+      !(before.charAt(end - 2) === '.' && before.charAt(end - 3) === '.') &&
+      !dotEndsNumber(before, end - 1))
+  );
+}
+/** True when `before[0, end)` ends the loop target of a `for ... of` header:
+ * a property name, a name that is not a keyword, `]`, `}` or `)`, each
+ * optionally followed by `!` assertions. A name called `of` is a target only
+ * when it is not itself the operator (`for (a of of / 2)`), and a `!` counts
+ * only when a target precedes it (`for (a of !of / 2)` negates a name). */
+function endsForTarget(before, end, state) {
+  let targetEnd = end;
+  while (before.charAt(targetEnd - 1) === '!') {
+    targetEnd = skipWhitespaceBack(before, targetEnd - 1);
+  }
+  if (FOR_TARGET_END_PATTERN.test(before.charAt(targetEnd - 1))) {
+    return true;
+  }
+  if (!IDENTIFIER_CHAR_PATTERN.test(codePointBefore(before, targetEnd))) {
+    return false;
+  }
+  const { word, start } = wordEndingAt(before, targetEnd);
+  const beforeWord = skipWhitespaceBack(before, start);
+  if (followsPropertyDot(before, beforeWord)) {
+    return true;
+  }
+  if (word === 'of') {
+    return !isForOfOperator(before, beforeWord, state);
+  }
+  if (word === 'using') {
+    // `await using` opens a declaration (`for (await using of of x)` declares
+    // `of`), while a bare `using` is a name (`for (using of x)`).
+    return wordEndingAt(before, beforeWord).word !== 'await';
+  }
+  return !REGEX_PRECEDING_KEYWORDS.has(word) && !DECLARATION_KEYWORDS.has(word);
+}
+/** True when `of`, which `beforeOf` precedes, is the `for ... of` operator:
+ * the innermost open paren is a `for` header and the loop target ends right
+ * before it (`endsForTarget`). After `=`, an operator or a keyword such as
+ * `in` it is a plain name (`for (let q = of / 2; ;)`, `for (a in of / 2)`). */
+function isForOfOperator(before, beforeOf, state) {
+  return (
+    state.open[state.open.length - 1] === 'for' &&
+    endsForTarget(before, beforeOf, state)
+  );
+}
+/** True when `before[0, end)` ends an operand: a closing `)` that does not end
+ * a control-flow header, a closing `]`, the closing `/` of a regex literal, a
+ * number (one written with a trailing dot included), or a name that is a
+ * property (`obj.return`) or not a keyword such as `return` that is followed
+ * by an expression. */
+function endsOperand(end, state) {
+  const before = state.look;
+  const last = before.charAt(end - 1);
+  if (last === ')') {
+    return !state.controlCloses.has(state.lookTotal - before.length + end - 1);
+  }
+  if (last === ']') {
+    return true;
+  }
+  if (last === '.') {
+    return dotEndsNumber(before, end - 1);
+  }
+  if (last === '/') {
+    return state.regexCloses.has(state.lookTotal - before.length + end - 1);
+  }
+  if (
+    !IDENTIFIER_CHAR_PATTERN.test(codePointBefore(before, end)) &&
+    bracedEscapeStart(before, end) === -1
+  ) {
+    return false;
+  }
+  const { word, start } = wordEndingAt(before, end);
+  const beforeWord = skipWhitespaceBack(before, start);
+  if (followsPropertyDot(before, beforeWord)) {
+    return true;
+  }
+  if (word === 'of') {
+    return !isForOfOperator(before, beforeWord, state);
+  }
+  return !REGEX_PRECEDING_KEYWORDS.has(word);
+}
+/** What the `(` that comes after the already-scanned code `before` opens. */
+function parenKindAfter(before) {
+  const { word, start } = wordEndingAt(
+    before,
+    skipWhitespaceBack(before, before.length),
+  );
+  const beforeWord = skipWhitespaceBack(before, start);
+  if (word === '' || followsPropertyDot(before, beforeWord)) {
+    return 'plain';
+  }
+  if (
+    word === 'for' ||
+    (word === 'await' && wordEndingAt(before, beforeWord).word === 'for')
+  ) {
+    return 'for';
+  }
+  return CONTROL_HEADER_KEYWORDS.has(word) ? 'control' : 'plain';
+}
+/** True when an operand (or a string) ends right before the run of `!`
+ * assertions, if any, that ends at `end` in the window: the `!` run or the
+ * `++` / `--` after it is then a postfix operator, not a prefix one. */
+function operandEndsBeforeBangs(end, state) {
+  const before = state.look;
+  let operandEnd = end;
+  while (before.charAt(operandEnd - 1) === '!') {
+    operandEnd = skipWhitespaceBack(before, operandEnd - 1);
+  }
+  return (
+    endsOperand(operandEnd, state) ||
+    STRING_END_PATTERN.test(before.charAt(operandEnd - 1))
+  );
+}
+/**
+ * True when a `/` that follows the already-scanned code `before` opens a
+ * regex literal rather than a division. Judged by the previous significant
+ * character (comments are already blanked, so they read as whitespace): an
+ * operand end, a `}`, a quote, or a postfix `++`, `--` or `!` means the `/`
+ * divides. A run of `!` is postfix only after an operand end or a string
+ * (`value!! / 2`, `'10'! / 2`); after anything else it negates
+ * (`!/x/.test(y)`, `return!!/x/`, `if (ready) !/x/.test(y)`). A `++` or `--`
+ * is postfix on the same terms, only when an operand ends right before it
+ * (`a++ / 2`, `x!++ / 2`); after a keyword, an operator or an opening
+ * bracket it is a prefix operator and a regex may follow (`return ++/x/.y`,
+ * `1 + ++/x/.y`). The window folds a line break into a space, so a `++` that
+ * starts a line after an operand reads as postfix, a known limit.
+ */
+function regexMayStartAfter(state) {
+  const before = state.look;
+  const end = skipWhitespaceBack(before, before.length);
+  if (end === 0) {
+    return true;
+  }
+  const last = before.charAt(end - 1);
+  if ((last === '+' || last === '-') && before.charAt(end - 2) === last) {
+    return !operandEndsBeforeBangs(skipWhitespaceBack(before, end - 2), state);
+  }
+  if (last === '!') {
+    return !operandEndsBeforeBangs(end, state);
+  }
+  return !(
+    endsOperand(end, state) ||
+    last === '}' ||
+    STRING_END_PATTERN.test(last)
+  );
+}
+/** Scans the single- or double-quoted string literal that opens at `start`.
+ * A backslash skips the next character (a CRLF line break counts as one
+ * character), and a line feed or carriage return ends an unterminated
+ * literal, so a stray quote ends at the next such break, with `closed` false.
+ * U+2028 and U+2029 can sit inside a string, so they do not end it. */
+function scanQuotedString(text, start) {
+  const quote = text.charAt(start);
+  let index = start + 1;
+  while (index < text.length) {
+    const char = text.charAt(index);
+    if (char === '\\') {
+      index += text.startsWith('\r\n', index + 1) ? 3 : 2;
+    } else if (char === quote) {
+      return { end: index + 1, closed: true };
+    } else if (char === '\n' || char === '\r') {
+      return { end: index, closed: false };
+    } else {
+      index += 1;
+    }
+  }
+  return { end: text.length, closed: false };
+}
+/** Index just past the regex literal that opens at `start`, or -1 when the
+ * line holds no closing `/` (so the `/` was not a regex after all). A `/`
+ * inside a character class does not close it, and any line terminator ends the
+ * line. */
+function endOfRegexLiteral(text, start) {
+  let index = start + 1;
+  let inClass = false;
+  while (index < text.length) {
+    const char = text.charAt(index);
+    if (char === '\\') {
+      index += 2;
+      continue;
+    }
+    if (isLineTerminatorCode(char.charCodeAt(0))) {
+      return -1;
+    }
+    if (inClass) {
+      inClass = char !== ']';
+    } else if (char === '[') {
+      inClass = true;
+    } else if (char === '/') {
+      return index + 1;
+    }
+    index += 1;
+  }
+  return -1;
+}
+/** Scans the template literal that opens at `start`, keeping its text and
+ * blanking comments only inside its `${...}` expressions. */
+function scanTemplateLiteral(text, start, literalBreaks) {
+  let result = '`';
+  let index = start + 1;
+  while (index < text.length) {
+    const char = text.charAt(index);
+    if (char === '\\') {
+      result += text.slice(index, index + 2);
+      noteLiteralBreaks(text, index, index + 2, literalBreaks);
+      index += 2;
+    } else if (char === '`') {
+      return { result: `${result}\``, next: index + 1 };
+    } else if (char === '$' && text.charAt(index + 1) === '{') {
+      const inner = scanCode(text, index + 2, true, literalBreaks);
+      result += `\${${inner.result}`;
+      index = inner.next;
+    } else {
+      result += char;
+      noteLiteralBreaks(text, index, index + 1, literalBreaks);
+      index += 1;
+    }
+  }
+  return { result, next: text.length };
+}
+/** True when the UTF-16 code unit `code` is one of the four line terminators
+ * of the language: `\n`, `\r`, U+2028 and U+2029. */
+function isLineTerminatorCode(code) {
+  return code === 0x0a || code === 0x0d || code === 0x2028 || code === 0x2029;
+}
+/** Index of the first line terminator (`\n`, `\r`, U+2028 or U+2029) at or
+ * after `from`, which ends a `//` comment or a hashbang line, or the length of
+ * `text` when none follows. */
+function endOfLine(text, from) {
+  let index = from;
+  while (index < text.length && !isLineTerminatorCode(text.charCodeAt(index))) {
+    index += 1;
+  }
+  return index;
+}
+/** Index just past the line break that starts at `index` in `text`, or -1 when
+ * none starts there. A `\r\n` pair is one break. */
+function lineBreakEnd(text, index) {
+  const code = text.charCodeAt(index);
+  if (code === 0x0d) {
+    return text.charCodeAt(index + 1) === 0x0a ? index + 2 : index + 1;
+  }
+  return isLineTerminatorCode(code) ? index + 1 : -1;
+}
+/** Records in `literalBreaks` every U+2028, U+2029 and carriage return that
+ * is not part of a `\r\n` pair in `text` from `from` up to `stop`, the text of
+ * a string or template literal. A line feed is left out on purpose: one inside
+ * a template literal has always split the scan, and a `\r\n` pair counts by
+ * its `\n`. */
+function noteLiteralBreaks(text, from, stop, literalBreaks) {
+  for (let index = from; index < stop; index += 1) {
+    const code = text.charCodeAt(index);
+    if (
+      code === 0x2028 ||
+      code === 0x2029 ||
+      (code === 0x0d && text.charCodeAt(index + 1) !== 0x0a)
+    ) {
+      literalBreaks.add(index);
+    }
+  }
+}
+/** Blanks every UTF-16 code unit of `text` from `index` to `stop`, keeping
+ * line terminators so the lines of the result are those of `text`. The pattern
+ * has no `u` flag on purpose: with it an astral character (an emoji in a
+ * comment) would become one space instead of two, and the result would be
+ * shorter than `text`. */
+function blankSpan(text, index, stop) {
+  return text.slice(index, stop).replace(/[^\n\r\u2028\u2029]/g, ' ');
+}
+/** Scans code from `from`, blanking comments and copying string, template
+ * and regex literals through untouched, and notes in `literalBreaks` the
+ * U+2028, U+2029 and carriage return characters that sit inside a closed
+ * string or a template literal (`noteLiteralBreaks`). With
+ * `inTemplateExpression` it stops at the `}` that closes the surrounding `${`,
+ * without consuming it. */
+function scanCode(text, from, inTemplateExpression, literalBreaks) {
+  let result = '';
+  let index = from;
+  let depth = 0;
+  const state = {
+    controlCloses: new Set(),
+    regexCloses: new Set(),
+    open: [],
+    look: '',
+    lookTotal: 0,
+    escapeStage: 'none',
+    escapeStart: 0,
+    digitRun: 0,
+  };
+  if (from === 0 && !inTemplateExpression && text.startsWith('#!')) {
+    // A hashbang first line is a comment to the parser (ES2023).
+    index = endOfLine(text, 0);
+    result = blankSpan(text, 0, index);
+  }
+  while (index < text.length) {
+    const char = text.charAt(index);
+    const twoChars = text.slice(index, index + 2);
+    let stop = index + 1;
+    let kept = char;
+    if (twoChars === '/*') {
+      const end = text.indexOf('*/', index + 2);
+      stop = end === -1 ? text.length : end + 2;
+      kept = blankSpan(text, index, stop);
+    } else if (twoChars === '//') {
+      stop = endOfLine(text, index);
+      kept = blankSpan(text, index, stop);
+    } else if (char === '"' || char === "'") {
+      const quoted = scanQuotedString(text, index);
+      stop = quoted.end;
+      kept = text.slice(index, stop);
+      if (quoted.closed) {
+        // A stray quote is no string, so a break after it still splits.
+        noteLiteralBreaks(text, index + 1, stop, literalBreaks);
+      }
+    } else if (char === '`') {
+      const template = scanTemplateLiteral(text, index, literalBreaks);
+      stop = template.next;
+      kept = template.result;
+    } else if (char === '/' && regexMayStartAfter(state)) {
+      const end = endOfRegexLiteral(text, index);
+      if (end !== -1) {
+        stop = end;
+        kept = text.slice(index, stop);
+        state.regexCloses.add(state.lookTotal + kept.length - 1);
+      }
+    } else if (char === '(') {
+      state.open.push(parenKindAfter(state.look));
+    } else if (char === ')') {
+      const kind = state.open.pop();
+      if (kind === 'control' || kind === 'for') {
+        state.controlCloses.add(state.lookTotal);
+      }
+    } else if (inTemplateExpression && char === '{') {
+      depth += 1;
+    } else if (inTemplateExpression && char === '}') {
+      if (depth === 0) {
+        return { result, next: index };
+      }
+      depth -= 1;
+    }
+    result += kept;
+    remember(state, kept);
+    index = stop;
+  }
+  return { result, next: text.length };
+}
 /**
  * Blanks out every block (`/* ... *\/`) and line (`//...`) comment,
  * replacing each removed character with a space (newlines are kept as
@@ -103,42 +732,78 @@ function listMtsFilesRecursive(dir) {
  * `text` -- every later regex/line-number computation stays aligned with
  * the ORIGINAL source, while no structural regex below can ever match
  * text that only exists inside a comment.
+ *
+ * Comment markers inside a string, template or regex literal are text, not
+ * comments, so those literals are copied through untouched: a glob such as
+ * `'**\/*.md'` or a URL such as `'https://example.test/a'` never starts one
+ * (issue #5749). A regex literal is told from a division by the previous
+ * significant token. That is a heuristic, not a parser. Its known limits
+ * include a regex right after the `}` that closes a block, which reads as a
+ * division, a `++` or `--` that starts a line after an operand, which reads
+ * as postfix, and a regex or `!` that starts a line after a statement
+ * without a semicolon (for example after `let a`, `f()` or `import 'x'`),
+ * which reads as a division or a postfix. The last two need the line break
+ * that the look-behind window folds into one space, and the repository
+ * writes semicolons. The window is bounded, so a word of about 500 characters
+ * or more is read from its tail only. A run of more than 16 digits and
+ * underscores is kept as 16, the newest last, and a tail that would start at a
+ * digit inside a word starts with `a` instead, so a dot after a long name of
+ * digits, or of letters and digits, reads as a member access (`a` and 1100
+ * digits, then `.in`) and a dot after a long decimal number still ends it. A
+ * braced Unicode escape that the scan reads as code is shortened to five
+ * characters of the window, so only the name around it, not its digits, counts
+ * toward that length. A misjudged `/` can leave a later comment on that line
+ * unmasked, or hide code behind a `/*` in the regex; a backtick in it opens a
+ * template that runs to the next backtick. No source in this repository has
+ * such a `/`.
  */
-function blankOutComments(text) {
-  let result = '';
-  let index = 0;
-  const length = text.length;
-  while (index < length) {
-    const twoChars = text.slice(index, index + 2);
-    if (twoChars === '/*') {
-      const end = text.indexOf('*/', index + 2);
-      const stop = end === -1 ? length : end + 2;
-      for (let i = index; i < stop; i += 1) {
-        result += text[i] === '\n' ? '\n' : ' ';
-      }
-      index = stop;
-      continue;
-    }
-    if (twoChars === '//') {
-      const end = text.indexOf('\n', index);
-      const stop = end === -1 ? length : end;
-      result += ' '.repeat(stop - index);
-      index = stop;
-      continue;
-    }
-    result += text[index];
-    index += 1;
-  }
-  return result;
+export function blankOutComments(text) {
+  return scanCode(text, 0, false, new Set()).result;
 }
+/** Scans `text` once for the comment-free text and the literal line breaks. */
+function scanSource(text) {
+  const literalBreaks = new Set();
+  return {
+    stripped: scanCode(text, 0, false, literalBreaks).result,
+    literalBreaks,
+  };
+}
+/** The 1-based line that holds `offset` in `text`, counted the way the parser
+ * counts. A line break (`\n`, `\r`, `\r\n`, U+2028 or U+2029) starts the next
+ * line once it is behind `offset`, so the `\n` of a `\r\n` pair still belongs to
+ * the line it ends. A raw U+2028, U+2029 or carriage return inside a literal
+ * counts too, so the lines after it are one higher than in an editor that
+ * counts line feeds only; it still does not split a statement (`SourceScan`). */
 function lineNumberAt(text, offset) {
   let line = 1;
-  for (let i = 0; i < offset && i < text.length; i += 1) {
-    if (text[i] === '\n') {
-      line += 1;
+  let index = 0;
+  while (index < offset && index < text.length) {
+    const end = lineBreakEnd(text, index);
+    if (end === -1) {
+      index += 1;
+    } else {
+      if (end <= offset) {
+        line += 1;
+      }
+      index = end;
     }
   }
   return line;
+}
+/** The index in `lineStarts` of the statement line that holds `offset`: the
+ * last start at or before it. */
+function lineIndexAt(lineStarts, offset) {
+  let low = 0;
+  let high = lineStarts.length - 1;
+  while (low < high) {
+    const middle = (low + high + 1) >> 1;
+    if (lineStarts[middle] <= offset) {
+      low = middle;
+    } else {
+      high = middle - 1;
+    }
+  }
+  return low;
 }
 /** Finds the index of the `}` matching the `{` at `openIndex`, scanning
  * `strippedText` (comments already blanked out, so a stray brace can never
@@ -159,10 +824,12 @@ function findMatchingBrace(strippedText, openIndex) {
   return -1;
 }
 /** Splits the raw content between `{`/`}` (exclusive) on top-level commas
- * and parses each item's optional `type` prefix and `as alias`. */
+ * and parses each item's optional `type` prefix and `as alias`. An item's
+ * suppression comment is looked up on its statement line, from `lineStarts`. */
 function parseBracedItems(
   originalText,
   strippedText,
+  lineStarts,
   contentStart,
   contentEnd,
 ) {
@@ -218,10 +885,13 @@ function parseBracedItems(
       }
     }
     const line = lineNumberAt(strippedText, itemStart);
-    const lineStart = originalText.lastIndexOf('\n', itemStart) + 1;
-    const nextNewline = originalText.indexOf('\n', itemStart);
-    const lineEnd = nextNewline === -1 ? originalText.length : nextNewline;
-    const lineText = originalText.slice(lineStart, lineEnd);
+    const lineIndex = lineIndexAt(lineStarts, itemStart);
+    const lineText = originalText.slice(
+      lineStarts[lineIndex],
+      lineIndex + 1 < lineStarts.length
+        ? lineStarts[lineIndex + 1] - 1
+        : originalText.length,
+    );
     const ignoreMatch = IGNORE_EXPORT_PATTERN.exec(lineText);
     items.push({
       name,
@@ -366,7 +1036,7 @@ function scanBareConstDeclarators(strippedText, declaratorListStart, scanEnd) {
  * suppression-comment text and self-reference scanning; every structural
  * match runs against `strippedText` (comments blanked out). */
 function parseFile(absPath, originalText) {
-  const strippedText = blankOutComments(originalText);
+  const { stripped: strippedText, literalBreaks } = scanSource(originalText);
   const declared = new Map();
   const reExports = [];
   const imports = [];
@@ -425,10 +1095,24 @@ function parseFile(absPath, originalText) {
   const noFromItemOffsetsByLocalName = new Map();
   const pendingNoFromItems = [];
   const claimedNoFromExposedNames = new Set();
+  // One entry per statement line. A break inside a string or template
+  // literal (U+2028, U+2029 or a lone carriage return) starts no line, since
+  // the literal goes on past it, but it still counts toward `reportedLines`,
+  // the number the audit reports for a line.
   const lineStarts = [0];
-  for (let i = 0; i < strippedText.length; i += 1) {
-    if (strippedText[i] === '\n') {
-      lineStarts.push(i + 1);
+  const reportedLines = [1];
+  let reportedLine = 1;
+  for (let i = 0; i < strippedText.length; ) {
+    const end = lineBreakEnd(strippedText, i);
+    if (end === -1) {
+      i += 1;
+    } else {
+      reportedLine += 1;
+      if (!literalBreaks.has(i)) {
+        lineStarts.push(end);
+        reportedLines.push(reportedLine);
+      }
+      i = end;
     }
   }
   let lineIndex = 0;
@@ -454,7 +1138,7 @@ function parseFile(absPath, originalText) {
         lineIndex =
           closeIndex === -1
             ? lineIndex + 1
-            : lineNumberAt(strippedText, closeIndex) - 1;
+            : lineIndexAt(lineStarts, closeIndex);
       }
       lineIndex += 1;
       continue;
@@ -466,7 +1150,7 @@ function parseFile(absPath, originalText) {
         lineIndex =
           closeIndex === -1
             ? lineIndex + 1
-            : lineNumberAt(strippedText, closeIndex) - 1;
+            : lineIndexAt(lineStarts, closeIndex);
       }
       lineIndex += 1;
       continue;
@@ -507,7 +1191,7 @@ function parseFile(absPath, originalText) {
       // always ends exactly where the identifier ends).
       const nameOffset = start + (declMatch[0].length - declMatch[1].length);
       declared.set(name, {
-        line: lineIndex + 1,
+        line: reportedLines[lineIndex],
         suppressed: !!ignoreMatch,
         reason: (ignoreMatch?.[1] ?? '').trim(),
         localName: name,
@@ -634,6 +1318,7 @@ function parseFile(absPath, originalText) {
       const items = parseBracedItems(
         originalText,
         strippedText,
+        lineStarts,
         braceOffset + 1,
         closeIndex,
       );
@@ -709,7 +1394,7 @@ function parseFile(absPath, originalText) {
           }
         }
       }
-      lineIndex = lineNumberAt(strippedText, closeIndex) - 1;
+      lineIndex = lineIndexAt(lineStarts, closeIndex);
       lineIndex += 1;
       continue;
     }
@@ -733,6 +1418,7 @@ function parseFile(absPath, originalText) {
       const items = parseBracedItems(
         originalText,
         strippedText,
+        lineStarts,
         braceOffset + 1,
         closeIndex,
       );
@@ -747,7 +1433,7 @@ function parseFile(absPath, originalText) {
           imports.push({ name: item.name, targetFile, importerFile: absPath });
         }
       }
-      lineIndex = lineNumberAt(strippedText, closeIndex) - 1;
+      lineIndex = lineIndexAt(lineStarts, closeIndex);
       lineIndex += 1;
       continue;
     }

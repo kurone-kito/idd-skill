@@ -270,8 +270,8 @@ test('every generated-from banner line stays within the 80-char MD013 limit', ()
 
 test('generated-from banner round-trips even without a blank line after frontmatter', () => {
   // A frontmatter block with no blank line before the heading is an edge shape
-  // dprint/markdownlint would normally normalize, but strip must still be an
-  // exact inverse of inject for it.
+  // a formatter or markdownlint would normally normalize, but strip must still
+  // be an exact inverse of inject for it.
   const noBlank = '---\napplyTo: "**"\n---\n# Heading\n\nBody.\n';
   const injected = injectGeneratedFromBanner(noBlank, BANNER_SOURCE);
   assert.equal(stripGeneratedFromBanner(injected), noBlank);
@@ -953,6 +953,7 @@ test('policy normalization provides default-safe values and supports aliases', (
       trustEmptyProtectionReads: false,
       trustSourcePinnedRequiredChecks: false,
       allowNoRequiredChecksInGlobalOnly: false,
+      substituteRequiredChecks: [],
     },
     discover: {
       activeClaimPreScanBatchSize: 10,
@@ -1097,6 +1098,7 @@ test('policy normalization provides default-safe values and supports aliases', (
         trustEmptyProtectionReads: true,
         trustSourcePinnedRequiredChecks: true,
         allowNoRequiredChecksInGlobalOnly: false,
+        substituteRequiredChecks: [' local/ci ', 'local/idd-doctor'],
       },
       discover: {
         activeClaimPreScanBatchSize: 11,
@@ -1207,6 +1209,7 @@ test('policy normalization provides default-safe values and supports aliases', (
         trustEmptyProtectionReads: true,
         trustSourcePinnedRequiredChecks: true,
         allowNoRequiredChecksInGlobalOnly: false,
+        substituteRequiredChecks: ['local/ci', 'local/idd-doctor'],
       },
       discover: {
         activeClaimPreScanBatchSize: 11,
@@ -1382,6 +1385,7 @@ test('policy normalization provides default-safe values and supports aliases', (
       trustEmptyProtectionReads: false,
       trustSourcePinnedRequiredChecks: false,
       allowNoRequiredChecksInGlobalOnly: false,
+      substituteRequiredChecks: [],
     },
   );
 
@@ -1444,6 +1448,39 @@ test('policy normalization provides default-safe values and supports aliases', (
       ciGate: { allowNoRequiredChecksInGlobalOnly: true },
     }).ciGate.allowNoRequiredChecksInGlobalOnly,
     true,
+  );
+});
+
+// Issue #5738 (roadmap #5734): a declared list is trimmed and kept; anything
+// that is not a non-empty list of non-blank strings normalizes to the unset
+// (empty) default, so an invalid list never counts as declared.
+test('normalizePolicyConfig keeps a valid ciGate.substituteRequiredChecks list and treats every invalid shape as unset', () => {
+  assert.deepEqual(
+    normalizePolicyConfig({
+      ciGate: {
+        substituteRequiredChecks: [' local/ci ', 'local/idd-doctor'],
+      },
+    }).ciGate.substituteRequiredChecks,
+    ['local/ci', 'local/idd-doctor'],
+  );
+  for (const value of [
+    [],
+    'local/ci',
+    ['local/ci', ''],
+    ['local/ci', ' '],
+    ['local/ci', 3],
+    null,
+  ]) {
+    assert.deepEqual(
+      normalizePolicyConfig({ ciGate: { substituteRequiredChecks: value } })
+        .ciGate.substituteRequiredChecks,
+      [],
+      `unset for ${JSON.stringify(value)}`,
+    );
+  }
+  assert.deepEqual(
+    normalizePolicyConfig({}).ciGate.substituteRequiredChecks,
+    [],
   );
 });
 
@@ -1880,10 +1917,12 @@ test('renderOkfIndexMarkdownTable links relative to linkBase', () => {
     ],
     'docs',
   );
-  assert.match(table, /dprint-ignore-start/);
+  assert.match(
+    table,
+    /<!-- biome-ignore format: generated -->\n\| Type \| Page \| Description \|/,
+  );
   assert.match(table, /\| Type \| Page \| Description \|/);
   assert.match(table, /\| guide \| \[Foo\]\(foo\.md\) \| Foo page\. \|/);
-  assert.match(table, /dprint-ignore-end/);
 });
 
 test('escapeMarkdownTableCell escapes backslashes before pipes', () => {

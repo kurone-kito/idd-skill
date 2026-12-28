@@ -50,6 +50,7 @@ author is a trusted marker actor per
 - `<!-- advisory-wait:`
 - `advisory-reroll:`
 - `review-ack:`
+- `review-wait-skip:`
 - `copilot-unavailable:`
 - `<!-- idd-external-check-waiver:` (also from
   `github-actions[bot]` when that login is not configured)
@@ -100,6 +101,11 @@ StatusContext `SUCCESS`. Record latest pass or `none`; ignore later
 failures.
 
 **Non-Copilot safety:** snapshot/watermark and F2 cover bot activity.
+
+Under `reviewPolicy: quiet-window`, the CI precondition below runs only
+`ci-wait-state` with its `requiredChecks.status` and `no-required-checks`
+rules; ignore its AW1-AW3, `LAST_COPILOT_COMMIT`, and stale-action text
+([Quiet-Window Profile](../../docs/idd-review-policy-profiles.md#quiet-window-profile)).
 
 **CI precondition.** Run profile-selected AW1 `advisory-wait-state` with
 `--pr {pr-number}`, `--claim-id {claim-id}`, `--agent-id {agent-id}`,

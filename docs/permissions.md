@@ -368,7 +368,7 @@ Before enabling IDD in a repository:
 - Confirm the credential is repository-scoped and time-limited.
 - Confirm branch protection, required checks, and required reviews still
   apply to agent-created branches and PRs.
-- Decide whether the default Copilot advisory review policy applies, and
+- Decide whether the default `quiet-window` review policy applies, and
   document any replacement reviewer policy before agents reach later PR
   phases.
 - Record the selected merge policy (`human_merge`,

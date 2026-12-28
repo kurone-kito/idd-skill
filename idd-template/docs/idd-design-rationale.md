@@ -1355,6 +1355,54 @@ same logic -- for the same shape before treating the fix, or a C1
 critique of it, as complete (observed 2026-09-03,
 kurone-kito/idd-skill#2552).
 
+### C1/E10 — Evidence-grounded self-review with a round cap
+
+The operator asked on 2026-12-20 (roadmap `kurone-kito/idd-skill#5655`)
+whether adversarial self-review costs more quality than it adds. The
+idd-skill repository records and the published research both give a mixed
+answer, so the rules bound and ground self-review instead of removing it.
+
+**What the idd-skill repository recorded.** Observed 2026-10-13 in issue
+`kurone-kito/idd-skill#4101`: repeated authoring findings cost about
+100,000 reviewer tokens per round. Issue `kurone-kito/idd-skill#3943`
+(2026-10-09) recorded that about ten E10 passes on issue
+`kurone-kito/idd-skill#3878` handled wording-level Low findings before
+`critiqueLoop.e10MaxPasses` existed.
+
+**What research reports.** Each claim carries its source type, because the
+sources differ in strength:
+
+- Huang et al., ICLR 2024 (peer reviewed, <https://arxiv.org/abs/2310.01798>):
+  without external feedback, prompting a model to correct its own reasoning
+  often fails to help and can lower accuracy.
+- Kamoi et al., TACL 2024 (peer-reviewed survey,
+  <https://aclanthology.org/2024.tacl-1.78/>): self-correction works with
+  reliable external feedback. There is no reliable evidence for it from
+  prompted feedback alone, outside tasks suited to it.
+- Laban et al., 2023 preprint (<https://arxiv.org/abs/2311.08596>), on 2023-era
+  models: models challenged with "are you sure?" changed their answers in about
+  46% of cases, and accuracy fell about 17%.
+- Panickssery et al., NeurIPS 2024 (peer reviewed,
+  <https://arxiv.org/abs/2404.13076>): LLM evaluators favor their own outputs.
+- An unreviewed 2026 preprint (<https://arxiv.org/abs/2610.01471>): one
+  same-model review plus one cross-model review caught more planted errors
+  than two same-model reviews. It also repeats, from earlier work, a report
+  that a second same-model round raised false positives by 62%.
+- Tie et al., NeurIPS 2025 Datasets and Benchmarks Track (peer reviewed,
+  <https://arxiv.org/abs/2510.16062>): self-correction helps on some reasoning
+  tasks, so the effect depends on model and task.
+
+**Decision.** Keep evidence-grounded review and the CLI review delegates.
+Require evidence for each finding, frame the reviewer neutrally (an empty
+findings list is a correct result), and cap the rounds: one completed-draft
+review plus at most two scoped verifications in issue authoring, and at most
+two critique passes in the C phase. Issue authoring has two exceptions: if,
+after both verifications, a finding that breaks an acceptance criterion or a
+safety invariant remains or a revision changes more than wording, the operator
+decides whether one more runs, and the review of a roadmap body revised only by
+writing child numbers into `## Tracks` does not count toward the cap. This
+takes no position that self-review is harmful in general.
+
 ## PR submit
 
 ### D2 — Adding a new CI job: dispatch-first rollout
@@ -2880,12 +2928,12 @@ Equality is tested before ancestry because `is-ancestor` is non-strict:
 a HEAD equal to the head satisfies it too. The `git switch` clause is
 dropped, since after the branch check it could never act.
 
-| # | Case                         | Outcome                          | Sentence applied                    |
-| - | ---------------------------- | -------------------------------- | ----------------------------------- |
-| 1 | HEAD equals the fetched head | Proceeds, worktree untouched     | step 4, equality                    |
-| 2 | Clean and strictly behind    | Advances by ff-only, then equals | step 4, ff-only after re-validation |
-| 3 | HEAD ahead of the head       | Holds, commits kept              | step 4, any other relation          |
-| 4 | Head moved after the fetch   | Returns to E1                    | step 1, fetched SHA comparison      |
+| #   | Case                         | Outcome                          | Sentence applied                    |
+| --- | ---------------------------- | -------------------------------- | ----------------------------------- |
+| 1   | HEAD equals the fetched head | Proceeds, worktree untouched     | step 4, equality                    |
+| 2   | Clean and strictly behind    | Advances by ff-only, then equals | step 4, ff-only after re-validation |
+| 3   | HEAD ahead of the head       | Holds, commits kept              | step 4, any other relation          |
+| 4   | Head moved after the fetch   | Returns to E1                    | step 1, fetched SHA comparison      |
 
 Known limit this entry does not remove (preventive; no observed
 incident yet): an ignored file `tmp` that

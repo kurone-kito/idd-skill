@@ -18,6 +18,7 @@ import {
   checkCanonicalConfigPresence,
   checkClaimTimingConsistency,
   checkDependencyVersionDrift,
+  checkDeprecatedConfigUses,
   checkLiveConfigSchema,
   checkMergePolicyAcknowledgement,
   checkPlaceholders,
@@ -35,6 +36,7 @@ import {
   classifyThreadResolutionPolicy,
   classifyWorktreeGuardActivation,
   classifyWorktreeHeadFinding,
+  collectDeprecatedConfigUses,
   computeWindowStartIso,
   containsExampleRepoBackLink,
   containsWorkshopReference,
@@ -3617,6 +3619,181 @@ const emptyReport = (root: string) => ({
   passes: [] as string[],
 });
 
+test('collectDeprecatedConfigUses names a deprecated key with the first description sentence', () => {
+  const schema = {
+    type: 'object',
+    properties: {
+      old: {
+        type: 'object',
+        deprecated: true,
+        description: 'Old key. Use new.',
+      },
+      fresh: { type: 'string' },
+    },
+  };
+  assert.deepEqual(collectDeprecatedConfigUses({ old: {} }, schema), [
+    '"old" is deprecated: Old key.',
+  ]);
+  assert.deepEqual(collectDeprecatedConfigUses({ fresh: 'x' }, schema), []);
+});
+
+test('collectDeprecatedConfigUses names a deprecated oneOf value only when it is used', () => {
+  const schema = {
+    type: 'object',
+    properties: {
+      mode: {
+        oneOf: [
+          { enum: ['b'] },
+          { enum: ['a'], deprecated: true, description: 'Use b.' },
+        ],
+      },
+    },
+  };
+  const used = collectDeprecatedConfigUses({ mode: 'a' }, schema);
+  assert.equal(used.length, 1);
+  assert.match(used[0] ?? '', /^"mode" value "a" is deprecated/);
+  assert.deepEqual(collectDeprecatedConfigUses({ mode: 'b' }, schema), []);
+});
+
+test('collectDeprecatedConfigUses builds a dotted path and does not descend into a deprecated key', () => {
+  const schema = {
+    properties: {
+      outer: {
+        properties: {
+          inner: { deprecated: true, description: 'Gone' },
+          kept: { properties: { leaf: { deprecated: true } } },
+        },
+      },
+      whole: {
+        deprecated: true,
+        description: 'Whole block.',
+        properties: { child: { deprecated: true, description: 'Child.' } },
+      },
+    },
+  };
+  assert.deepEqual(
+    collectDeprecatedConfigUses(
+      { outer: { inner: 1, kept: { leaf: 2 } }, whole: { child: 3 } },
+      schema,
+    ),
+    [
+      '"outer.inner" is deprecated: Gone',
+      '"outer.kept.leaf" is deprecated: ',
+      '"whole" is deprecated: Whole block.',
+    ],
+  );
+  assert.deepEqual(collectDeprecatedConfigUses(null, schema), []);
+  assert.deepEqual(collectDeprecatedConfigUses([1], schema), []);
+});
+
+test('checkDeprecatedConfigUses warns for each live config file and never errors', () => {
+  const schema = {
+    properties: { old: { deprecated: true, description: 'Old key. Use new.' } },
+  };
+  const dir = mkdtempSync(join(tmpdir(), 'idd-doctor-deprecated-'));
+  try {
+    mkdirSync(join(dir, '.github/idd'), { recursive: true });
+    writeFileSync(join(dir, '.github/idd/config.json'), '{"old":1}');
+    writeFileSync(join(dir, 'idd-policy.json'), '{"old":2}');
+    const report = emptyReport(dir);
+    checkDeprecatedConfigUses(dir, report, schema);
+    assert.deepEqual(report.warnings, [
+      '.github/idd/config.json: "old" is deprecated: Old key.',
+      'idd-policy.json: "old" is deprecated: Old key.',
+    ]);
+    assert.deepEqual(report.errors, []);
+    assert.deepEqual(report.passes, []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('checkDeprecatedConfigUses skips an absent or malformed config file', () => {
+  const schema = { properties: { old: { deprecated: true } } };
+  const dir = mkdtempSync(join(tmpdir(), 'idd-doctor-deprecated-skip-'));
+  try {
+    const absent = emptyReport(dir);
+    checkDeprecatedConfigUses(dir, absent, schema);
+    assert.deepEqual(absent, emptyReport(dir));
+
+    mkdirSync(join(dir, '.github/idd'), { recursive: true });
+    writeFileSync(join(dir, '.github/idd/config.json'), '{not json');
+    const malformed = emptyReport(dir);
+    checkDeprecatedConfigUses(dir, malformed, schema);
+    assert.deepEqual(malformed, emptyReport(dir));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('checkDeprecatedConfigUses warns once for each deprecated advisory key and value in the live policy schema (#5676)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'idd-doctor-deprecated-live-'));
+  try {
+    mkdirSync(join(dir, '.github/idd'), { recursive: true });
+    writeFileSync(
+      join(dir, '.github/idd/config.json'),
+      JSON.stringify({
+        reviewPolicy: 'copilot-advisory',
+        advisoryWait: { primaryBotLogin: 'copilot-pull-request-reviewer' },
+      }),
+    );
+    const report = emptyReport(dir);
+    checkDeprecatedConfigUses(dir, report);
+    assert.equal(report.warnings.length, 2);
+    assert.ok(
+      report.warnings.some((warning) =>
+        warning.includes('"advisoryWait" is deprecated'),
+      ),
+    );
+    assert.ok(
+      report.warnings.some((warning) =>
+        warning.includes(
+          '"reviewPolicy" value "copilot-advisory" is deprecated',
+        ),
+      ),
+    );
+    assert.deepEqual(report.errors, []);
+    assert.deepEqual(report.passes, []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('collectDeprecatedConfigUses reports nothing for the distributed template config (#5676)', () => {
+  assert.deepEqual(
+    collectDeprecatedConfigUses(
+      loadJson('idd-template/.github/idd/config.json'),
+      loadJson('schemas/policy.schema.json'),
+    ),
+    [],
+  );
+});
+
+test('checkPolicySignals recognizes the quiet-window review policy value', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'idd-policy-signals-quiet-window-'));
+  try {
+    mkdirSync(join(dir, '.github/idd'), { recursive: true });
+    writeFileSync(
+      join(dir, '.github/idd/config.json'),
+      JSON.stringify({ reviewPolicy: 'quiet-window' }),
+    );
+    // A merge-policy signal must also be present so only the review-policy
+    // branch is under test here.
+    writeFileSync(
+      join(dir, 'AGENTS.md'),
+      'mergePolicy: fully_autonomous_merge\n',
+    );
+
+    const report = emptyReport(dir);
+    checkPolicySignals(dir, report);
+    assert.deepEqual(report.errors, []);
+    assert.deepEqual(report.warnings, []);
+    assert.ok(report.passes.includes('review policy signal found'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('checkCanonicalConfigPresence reports a missing config.json as an error', () => {
   const dir = mkdtempSync(join(tmpdir(), 'idd-doctor-config-missing-'));
   try {
@@ -5368,6 +5545,55 @@ test('classifyBranchProtectionUnreadableCatchCause classifies 401 and 403 as exp
     ),
     'explicit-permission-denied',
   );
+});
+
+test('classifyBranchProtectionUnreadableCatchCause classifies a plan-limit 403 as plan-limited and leaves the other results unchanged', () => {
+  assert.equal(
+    classifyBranchProtectionUnreadableCatchCause(
+      403,
+      'gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)',
+    ),
+    'plan-limited',
+  );
+  assert.equal(
+    classifyBranchProtectionUnreadableCatchCause(
+      403,
+      'gh: API rate limit exceeded (HTTP 403)',
+    ),
+    'other',
+  );
+  assert.equal(
+    classifyBranchProtectionUnreadableCatchCause(
+      403,
+      'gh: Resource not accessible by integration (HTTP 403)',
+    ),
+    'explicit-permission-denied',
+  );
+  assert.equal(
+    classifyBranchProtectionUnreadableCatchCause(
+      401,
+      'gh: Bad credentials (HTTP 401)',
+    ),
+    'explicit-permission-denied',
+  );
+  assert.equal(classifyBranchProtectionUnreadableCatchCause(500, ''), 'other');
+});
+
+test("formatBranchProtectionUnreadableWarning('plan-limited') names the plan limit and the upgrade, and does not send the reader to administration: read", () => {
+  const message = formatBranchProtectionUnreadableWarning(
+    'example-owner',
+    'example-repo',
+    'master',
+    'plan-limited',
+  );
+  assert.match(
+    message,
+    /^branch protection not readable for example-owner\/example-repo:master/,
+  );
+  assert.match(message, /plan limit/);
+  assert.match(message, /upgrade/i);
+  assert.doesNotMatch(message, /administration: read/);
+  assert.doesNotMatch(message, /GITHUB_TOKEN/);
 });
 
 test('classifyBranchProtectionUnreadableCatchCause classifies every other status (and null) as other', () => {

@@ -30,7 +30,11 @@ import {
 } from './autopilot-suitability.mts';
 import { parseCliArgs } from './cli-args.mts';
 import { extractRoadmapMarkerId } from './discover-roadmap-graph.mts';
-import { deriveGhHttpStatus, ghErrorText } from './gh-http-status.mts';
+import {
+  deriveGhHttpStatus,
+  ghErrorText,
+  isPlanLimitedGovernanceRead,
+} from './gh-http-status.mts';
 import type { HelperCliResult } from './helper-cli-runner.mts';
 import {
   applyHelperCliOutcomeWhenDisabled,
@@ -188,6 +192,7 @@ export function runDoctor({
   checkUserGlobalHelperBins(root, report, pathValue ?? process.env.PATH ?? '');
   checkCanonicalConfigPresence(root, report);
   checkLiveConfigSchema(root, report);
+  checkDeprecatedConfigUses(root, report);
   checkClaimTimingConsistency(root, report);
   checkMergePolicyAcknowledgement(root, report);
   checkThreadResolutionPolicy(root, report);
@@ -1129,30 +1134,32 @@ function isConcreteCommandValue(value: string | null, key: string): boolean {
 }
 
 /**
- * Per-key documented invocation segments from
- * `idd-template/docs/customization.md`'s worked-example commands table,
- * split on `&&` and trimmed. A command value's residue-token segment is
- * exempt from the warning only when it matches one of these verbatim for
- * the same key -- the same token under a different key (e.g. `dprint
- * check` under `fix-validate`, whose documented form is `dprint fmt`) is
- * not exempt.
+ * Per-key documented invocation segments: this repository's own lint chain
+ * (Biome, markdownlint, cspell), split on `&&` and trimmed, with the
+ * check-only forms for `pre-push-validate`. The coverage test in
+ * `tests/helper-runtime-profiles.test.mts` keeps them in step with
+ * `.github/idd/config.json`. A command value's residue-token segment is
+ * exempt from the warning only when it matches one of these exactly for
+ * the same key -- the same token under a different key (e.g. `npx biome
+ * check --error-on-warnings` under `fix-validate`, whose documented form
+ * adds `--write`) is not exempt.
  */
 export const DOCUMENTED_TOOLCHAIN_SEGMENTS: Readonly<
   Record<string, readonly string[]>
 > = {
   'fix-validate': [
-    'npx dprint fmt "**/*.md"',
+    'npx biome check --write --error-on-warnings',
     'npx markdownlint-cli2 --fix "**/*.md"',
     'npx markdownlint-cli2 "**/*.md"',
     'npx cspell lint "**" --no-progress',
   ],
   'pre-push-validate': [
-    'npx dprint check "**/*.md"',
+    'npx biome check --error-on-warnings',
     'npx markdownlint-cli2 "**/*.md"',
     'npx cspell lint "**" --no-progress',
   ],
   'post-fix-validate': [
-    'npx dprint fmt "**/*.md"',
+    'npx biome check --write --error-on-warnings',
     'npx markdownlint-cli2 --fix "**/*.md"',
     'npx markdownlint-cli2 "**/*.md"',
     'npx cspell lint "**" --no-progress',
@@ -1160,9 +1167,13 @@ export const DOCUMENTED_TOOLCHAIN_SEGMENTS: Readonly<
 };
 
 function findToolchainResidueToken(value: string, key: string): string | null {
-  const documented = DOCUMENTED_TOOLCHAIN_SEGMENTS[key];
+  // `key` comes from the adopter's `commands` object, so a name such as
+  // `constructor` must not resolve to an inherited property of the table.
+  const documented = Object.hasOwn(DOCUMENTED_TOOLCHAIN_SEGMENTS, key)
+    ? DOCUMENTED_TOOLCHAIN_SEGMENTS[key]
+    : undefined;
   const segments = value.split('&&').map((segment) => segment.trim());
-  for (const token of ['dprint', 'markdownlint-cli2', 'cspell']) {
+  for (const token of ['biome', 'dprint', 'markdownlint-cli2', 'cspell']) {
     const pattern = new RegExp(`\\b${escapeRegex(token)}\\b`, 'i');
     const matchingSegments = segments.filter((segment) =>
       pattern.test(segment),
@@ -1219,6 +1230,7 @@ export function checkPolicySignals(root: string, report: DoctorReport) {
     'human-required',
     'external-bot',
     'strict-reviewer-resolve',
+    'quiet-window',
   ];
   if (
     !reviewPolicySignals.some((signal) => corpus.toLowerCase().includes(signal))
@@ -1728,6 +1740,116 @@ export function checkLiveConfigSchema(root: string, report: DoctorReport) {
       continue;
     }
     report.errors.push(finding.message);
+  }
+}
+
+/** The text up to and including the first `.` that ends a sentence. */
+function firstSentence(text: unknown): string {
+  const s = typeof text === 'string' ? text : '';
+  const m = /^[\s\S]*?\.(?=\s|$)/.exec(s);
+  return m ? m[0] : s;
+}
+
+type DeprecatedNode = {
+  deprecated?: unknown;
+  description?: unknown;
+  oneOf?: unknown[];
+  enum?: unknown[];
+};
+
+function walkDeprecated(
+  config: unknown,
+  schema: unknown,
+  path: string,
+  out: string[],
+): void {
+  if (typeof config !== 'object' || config === null || Array.isArray(config)) {
+    return;
+  }
+  const props =
+    (schema as { properties?: Record<string, unknown> } | null)?.properties ??
+    {};
+  for (const [key, value] of Object.entries(config)) {
+    const node = props[key] as DeprecatedNode | undefined;
+    if (typeof node !== 'object' || node === null) continue;
+    const dotted = path ? `${path}.${key}` : key;
+    if (node.deprecated === true) {
+      out.push(`"${dotted}" is deprecated: ${firstSentence(node.description)}`);
+      continue;
+    }
+    for (const branch of Array.isArray(node.oneOf)
+      ? (node.oneOf as DeprecatedNode[])
+      : []) {
+      if (
+        branch?.deprecated === true &&
+        Array.isArray(branch.enum) &&
+        branch.enum.includes(value)
+      ) {
+        out.push(
+          `"${dotted}" value "${String(value)}" is deprecated: ${firstSentence(branch.description)}`,
+        );
+      }
+    }
+    walkDeprecated(value, node, dotted, out);
+  }
+}
+
+/**
+ * List the deprecated parts of a live config, walking the config alongside
+ * the schema through `properties`. A config key whose property schema has
+ * `deprecated: true` is reported once and not descended into. A scalar value
+ * that matches the `enum` of a `oneOf` branch with `deprecated: true` is
+ * reported with that branch's first description sentence. `deprecated` is an
+ * annotation only: nothing here changes whether the config validates.
+ */
+export function collectDeprecatedConfigUses(
+  config: unknown,
+  schema: unknown,
+): string[] {
+  const out: string[] = [];
+  walkDeprecated(config, schema, '', out);
+  return out;
+}
+
+/**
+ * Warn, never error, about each deprecated key or value in the live config
+ * files. Reads the same candidates as `checkLiveConfigSchema` and skips a
+ * file that is absent or not valid JSON. The bundled policy schema is loaded
+ * unless a schema is passed (a seam for tests, because the loader resolves
+ * the bundled path from the helper's own root); when the bundled schema
+ * cannot be loaded this returns silently, since `checkLiveConfigSchema`
+ * already warned about that.
+ */
+export function checkDeprecatedConfigUses(
+  root: string,
+  report: DoctorReport,
+  schema?: unknown,
+) {
+  let policySchema = schema;
+  if (policySchema === undefined) {
+    try {
+      policySchema = loadJson('schemas/policy.schema.json');
+    } catch {
+      return;
+    }
+  }
+
+  for (const file of LIVE_CONFIG_CANDIDATE_FILES) {
+    const configPath = join(root, file);
+    if (!exists(configPath)) {
+      continue;
+    }
+
+    let config: unknown;
+    try {
+      config = JSON.parse(readFileSync(configPath, 'utf8'));
+    } catch {
+      continue;
+    }
+
+    for (const message of collectDeprecatedConfigUses(config, policySchema)) {
+      report.warnings.push(`${file}: ${message}`);
+    }
   }
 }
 
@@ -4455,6 +4577,11 @@ export function isBranchProtectionUnreadable(
  *   no masking happened here, so the message must not claim GitHub
  *   "returned a 404 instead of a 403" when a 403 (or 401) is exactly what
  *   it returned (C1 self-review, idd-skill#3075).
+ * - `'plan-limited'`: the caught error is a `403` that
+ *   {@link isPlanLimitedGovernanceRead} recognizes: the repository's plan
+ *   removed rulesets and branch protection. No permission fixes it, so the
+ *   warning names the plan limit and skips the `administration: read`
+ *   remedy (observed 2026-12-24, issue `#5734`).
  * - `'other'`: every other catch-block cause (network failure, `5xx`,
  *   timeout, or a status `deriveGhHttpStatus` could not determine) --
  *   unrelated to `administration: read`, so it gets a generic diagnostic
@@ -4463,11 +4590,12 @@ export function isBranchProtectionUnreadable(
 export type BranchProtectionUnreadableCause =
   | 'ambiguous-404'
   | 'explicit-permission-denied'
+  | 'plan-limited'
   | 'other';
 
 /**
  * Classify a `checkGithubReadiness` catch-block error's derived HTTP status
- * (and raw error text) into the two catch-block-only
+ * (and raw error text) into the catch-block-only
  * {@link BranchProtectionUnreadableCause} values. Extracted as its own pure
  * function -- mirroring this file's existing "pure so testable without
  * mocking `gh`" pattern ({@link isBranchProtectionUnreadable},
@@ -4482,12 +4610,17 @@ export type BranchProtectionUnreadableCause =
  * genuine permission denial uses (C1 self-review, idd-skill#3075): a `403`
  * alone cannot tell the two apart, and reporting a token-permission gap for
  * a transient rate limit would be as misleading as this function's original
- * unconditional `GITHUB_TOKEN` claim.
+ * unconditional `GITHUB_TOKEN` claim. A `403` that
+ * {@link isPlanLimitedGovernanceRead} recognizes is `'plan-limited'`, checked
+ * first so it never reads as a permission gap.
  */
 export function classifyBranchProtectionUnreadableCatchCause(
   httpStatus: number | null,
   errorText: string,
 ): Exclude<BranchProtectionUnreadableCause, 'ambiguous-404'> {
+  if (isPlanLimitedGovernanceRead(httpStatus, errorText)) {
+    return 'plan-limited';
+  }
   const isPermissionStatus = httpStatus === 401 || httpStatus === 403;
   return isPermissionStatus && !/rate limit/i.test(errorText)
     ? 'explicit-permission-denied'
@@ -4553,6 +4686,15 @@ export function formatBranchProtectionUnreadableWarning(
       `status) -- ` +
       `check gh's own error output, network connectivity, and \`gh auth ` +
       `status\` before assuming a token-permission gap`
+    );
+  }
+  if (cause === 'plan-limited') {
+    return (
+      `branch protection not readable for ${identifier}: GitHub answered ` +
+      `with a 403 that names the repository's plan limit (rulesets and ` +
+      `branch protection are not available on this plan for a private ` +
+      `repository), not a missing permission -- no credential change fixes ` +
+      `it; upgrade the plan or make the repository public`
     );
   }
   const remedy =

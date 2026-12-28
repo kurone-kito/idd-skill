@@ -103,6 +103,7 @@ scripts/layered-policy.mjs linguist-generated=true
 scripts/lint-source-boundaries.mjs linguist-generated=true
 scripts/lint-source-contracts.mjs linguist-generated=true
 scripts/live-status-digest.mjs linguist-generated=true
+scripts/local-ci-status.mjs linguist-generated=true
 scripts/local-validation-evidence.mjs linguist-generated=true
 scripts/local-worktree-occupancy.mjs linguist-generated=true
 scripts/local-worktree-recovery.mjs linguist-generated=true

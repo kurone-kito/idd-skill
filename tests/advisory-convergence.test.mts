@@ -601,7 +601,7 @@ test('exemptBotAuthoredPrs: flag unset (default false) -> unchanged applicable/a
 
 // --- reviewPolicy applicability (#2137) -------------------------------------
 
-test('reviewPolicyNotApplicableReason: exact human-required / no-advisory only', () => {
+test('reviewPolicyNotApplicableReason: exact human-required / no-advisory / quiet-window only', () => {
   assert.equal(
     reviewPolicyNotApplicableReason('human-required'),
     'review-policy-human-required',
@@ -610,12 +610,24 @@ test('reviewPolicyNotApplicableReason: exact human-required / no-advisory only',
     reviewPolicyNotApplicableReason('no-advisory'),
     'review-policy-no-advisory',
   );
+  assert.equal(
+    reviewPolicyNotApplicableReason('quiet-window'),
+    'review-policy-quiet-window',
+  );
   assert.equal(reviewPolicyNotApplicableReason('copilot-advisory'), null);
   assert.equal(reviewPolicyNotApplicableReason('external-bot'), null);
   assert.equal(reviewPolicyNotApplicableReason(undefined), null);
   assert.equal(reviewPolicyNotApplicableReason(''), null);
   assert.equal(reviewPolicyNotApplicableReason('HUMAN-REQUIRED'), null);
   assert.equal(reviewPolicyNotApplicableReason('not-a-real-policy'), null);
+});
+
+test('reviewPolicyNotApplicableReason: quiet-window maps to its own reason and copilot-advisory stays null', () => {
+  assert.equal(
+    reviewPolicyNotApplicableReason('quiet-window'),
+    'review-policy-quiet-window',
+  );
+  assert.equal(reviewPolicyNotApplicableReason('copilot-advisory'), null);
 });
 
 test('reviewPolicy human-required: no Copilot review is not_applicable and ready, not fake-converged', () => {
@@ -645,6 +657,23 @@ test('reviewPolicy no-advisory: no Copilot review is not_applicable and ready, n
     scope: 'all-prs',
     status: 'not_applicable',
     reason: 'review-policy-no-advisory',
+  });
+  assert.equal(verdict.pending, false);
+  assert.equal(verdict.converged, false);
+  assert.equal(verdict.ready, true);
+  assert.deepEqual(verdict.reasons, []);
+});
+
+test('reviewPolicy quiet-window: no Copilot review is not_applicable and ready, not fake-converged', () => {
+  const verdict = computeAdvisoryConvergenceVerdict(
+    baseInputs({ reviews: [], claimEvents: [] }),
+    baseOptions({ reviewPolicy: 'quiet-window' }),
+  );
+  assertValidVerdict(verdict);
+  assert.deepEqual(verdict.applicability, {
+    scope: 'all-prs',
+    status: 'not_applicable',
+    reason: 'review-policy-quiet-window',
   });
   assert.equal(verdict.pending, false);
   assert.equal(verdict.converged, false);

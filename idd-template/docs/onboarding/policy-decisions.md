@@ -70,16 +70,17 @@ credentials are intentionally different.
 
 ### PR review policy profile
 
-Choose whether the repository keeps the distributed GitHub Copilot
-advisory review profile or applies a non-default review profile:
+Choose whether the repository keeps the distributed `quiet-window` review
+profile or applies another review profile:
 
-- `copilot-advisory` (distributed default)
+- `quiet-window` (distributed default)
 - `no-advisory`
+- `copilot-advisory` and `external-bot` (deprecated; they still work)
 - another profile documented in `docs/idd-review-policy-profiles.md`
 
-For non-default profiles, use the matching `profiles/<profile>/README.md`
-artifact after import and update every listed phase file before treating
-onboarding as complete.
+For a profile other than `quiet-window` and `copilot-advisory`, use the
+matching `profiles/<profile>/README.md` artifact after import and update
+every listed phase file before treating onboarding as complete.
 
 ### Review-thread resolution policy
 
@@ -407,7 +408,7 @@ file (for example CodeRabbit's `path_instructions` in
 `.coderabbit.yaml`)?
 
 **Why this matters under this repository's own merge policy.** Under
-the distributed `copilot-advisory` review policy combined with
+the `copilot-advisory` review policy combined with
 `fully_autonomous_merge`, the primary advisory bot's review is a real,
 autonomous merge gate — not merely informational. A secondary bot
 knowing the domain constraint does not help if the primary, gating bot
@@ -508,7 +509,7 @@ through GitHub's classic branch-protection API uses the explicit
   (observed 2026-08-11 onboarding a companion repository;
   [kurone-kito/idd-skill#1925](https://github.com/kurone-kito/idd-skill/issues/1925)).
   See [ONBOARDING.md's required-status-check registration
-step](https://github.com/kurone-kito/idd-skill/blob/main/idd-template/ONBOARDING.md#optional--host-idd-advisory-convergence-as-a-required-check-ci-workflow)
+  step](https://github.com/kurone-kito/idd-skill/blob/main/idd-template/ONBOARDING.md#optional--host-idd-advisory-convergence-as-a-required-check-ci-workflow)
   for the working `PATCH` snippet, including the merge caveat (`PATCH`
   replaces the whole `checks` list) and the producer-pinning trade-off
   of `app_id: -1`.
@@ -541,7 +542,7 @@ repository default branch)
 
 ### PR Review Policy
 
-**Profile**: `{copilot-advisory | no-advisory | other}`
+**Profile**: `{quiet-window | human-required | no-advisory | other}`
 
 ### Review-Thread Resolution Policy
 

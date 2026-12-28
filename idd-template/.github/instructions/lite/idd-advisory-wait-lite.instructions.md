@@ -18,6 +18,9 @@ off-head `SATISFIED` requires active-claim `staleRequestRecovery` to be
 
 ## Scope boundary (E1 Step 2 and E14; F2/F3 excluded)
 
+Under `reviewPolicy: quiet-window`, this file does not apply; see
+[Quiet-Window Profile](../../../docs/idd-review-policy-profiles.md#quiet-window-profile).
+
 This file covers E14 and E1 Step 2: fast/helper-first
 paths plus terminal `SATISFIED`/phase-specific `CAP_EXHAUSTED`
 eligibility. E1 does not inherit E14 request/poll actions. F2's
@@ -54,7 +57,7 @@ but `advisoryWait.primaryBotLogin`.
 
 Run the Helper-first canonical path below. Once `lastCopilotCommit`
 equals `prHeadSha` and `outcome` is `SATISFIED`, take the caller's
-`SATISFIED` action (`DISPOSITION_NEEDED`, #4070, goes to the E14 table).
+`SATISFIED` action (`DISPOSITION_NEEDED`, #4070, goes to the E14 list).
 For off-head `SATISFIED`, apply the header's
 `staleRequestRecovery`; lite hands off `attempt` for AW3-S.
 
@@ -93,16 +96,17 @@ yourself.
 
 ## E14 outcome → action
 
-<!-- dprint-ignore-start -->
-| Outcome | E14 action |
-| --- | --- |
-| `SATISFIED` | proceed to CI wait |
-| `REQUEST_NEEDED` | `copilotPending`: false → registration-proven request + marker, then poll; true (no marker) → no `AW3-S` here — stop and ask |
-| `RECOVERY_NEEDED` | post the recovery marker (do not request another review), then poll |
-| `CAP_EXHAUSTED` | `phase-specific` (default): proceed to CI wait. `hold`: stop and ask (`HOLD`'s only route; see above) |
-| `WAIT` | keep polling |
-| `DISPOSITION_NEEDED` (#4070) | stop and ask a full session to answer the cited items (E6); for an unreadable same-head review, post a trusted review-ack, then rerun the helper |
-<!-- dprint-ignore-end -->
+- `SATISFIED`: proceed to CI wait
+- `REQUEST_NEEDED`: `copilotPending`: false → registration-proven request +
+  marker, then poll; true (no marker) → no `AW3-S` here — stop and ask
+- `RECOVERY_NEEDED`: post the recovery marker (do not request another review),
+  then poll
+- `CAP_EXHAUSTED`: `phase-specific` (default): proceed to CI wait. `hold`: stop
+  and ask (`HOLD`'s only route; see above)
+- `WAIT`: keep polling
+- `DISPOSITION_NEEDED` (#4070): stop and ask a full session to answer the cited
+  items (E6); for an unreadable same-head review, post a trusted review-ack,
+  then rerun the helper
 
 `capExhaustedRoute: phase-specific` lets E14 continue past
 `CAP_EXHAUSTED`; F2/F3 always hold on it (excluded scope, above).
@@ -141,7 +145,7 @@ is the caller's job (E14 in `idd-review-fix-lite`).
 4. If `outcome` is now `SATISFIED`, exit this wait and continue. The
    helper folds the window values into `outcome`; never re-derive it.
 5. If `outcome` is `DISPOSITION_NEEDED` (#4070), exit this wait and
-   answer the cited items per the E14 table; never keep polling.
+   answer the cited items per the E14 list; never keep polling.
    Otherwise (`outcome` is `WAIT`, or any other non-terminal value),
    keep polling.
 

@@ -25,6 +25,7 @@
 import { resolveAdvisoryConvergenceIdentitySignals } from './advisory-convergence-identity.mts';
 import { DEFAULT_ADVISORY_CONVERGENCE_CHECK_SELECTOR } from './advisory-wait-policy.mts';
 import { parseCliArgs } from './cli-args.mts';
+import { isPlanLimitedGovernanceError } from './gh-http-status.mts';
 import type { HelperCliResult } from './helper-cli-runner.mts';
 import {
   applyHelperCliOutcomeWhenDisabled,
@@ -51,6 +52,7 @@ import {
   listBlockingPresentRunNames,
   NO_REQUIRED_CHECKS_POLICY_SETTING,
   noRequiredChecksPolicyAllowed,
+  resolvePlanLimitedRequiredChecks,
   resolvePresentRunConclusion,
   selectLatestCheckInstance,
   summarizeBranchReviewRequirements,
@@ -220,7 +222,26 @@ export interface CiWaitRequiredChecksRollup {
      * unconditional block on `pre-merge-readiness`'s own
      * `protectionReadsUnreadable` field in protocol-helpers.mts).
      */
-    | 'unreadable';
+    | 'unreadable'
+    /**
+     * Issue #5739 (roadmap #5734): the branch-rules or branch-protection read
+     * answered with a plan 403 ("Upgrade to GitHub Pro ..."), no other read
+     * is unreadable, and the repository declared no
+     * `ciGate.substituteRequiredChecks`. The hold case: no server-side gate
+     * exists, and no list says which checks to require. Keeps
+     * `protectionReadsUnreadable` `true`, so every consumer still treats the
+     * rollup as not passing. `unreadable` wins over this status when another
+     * read is unreadable for another reason.
+     */
+    | 'plan-limited';
+  /**
+   * Issue #5739: `false` only when at least one plan 403 was recognized and no
+   * other read is unreadable, so no server-side gate exists on the base
+   * branch. Absent otherwise, because the helper cannot say that when another
+   * read failed for another reason. Also present when a declared list makes
+   * the rollup judge from checks.
+   */
+  serverSideGate?: false;
 }
 
 /** Full snapshot document returned by {@link buildCiWaitStateSummary}. */
@@ -424,16 +445,22 @@ export function collectCiWaitState(
   // an already-encoded ref here would double-encode it.
   const baseRefName = String(pr.baseRefName ?? '');
 
-  const branchRulesOutcome = port.listBranchRules(owner, repo, baseRefName);
+  // Issue #5739 (roadmap #5734): a plan 403 on either read is recorded, not
+  // rethrown; every other failure still rethrows here, unchanged.
+  const branchRulesRead = readGovernanceOrPlanLimit(
+    () => port.listBranchRules(owner, repo, baseRefName),
+    [] as BranchRulePayload[],
+  );
+  const branchRulesOutcome = branchRulesRead.outcome;
   const branchRules =
     branchRulesOutcome.outcome === 'ok'
       ? (branchRulesOutcome.value as BranchRulePayload[])
       : [];
-  const branchProtectionOutcome = port.getBranchProtection(
-    owner,
-    repo,
-    baseRefName,
+  const branchProtectionRead = readGovernanceOrPlanLimit(
+    () => port.getBranchProtection(owner, repo, baseRefName),
+    {} as BranchProtectionPayload,
   );
+  const branchProtectionOutcome = branchProtectionRead.outcome;
   const branchProtection =
     branchProtectionOutcome.outcome === 'ok'
       ? (branchProtectionOutcome.value as BranchProtectionPayload)
@@ -471,16 +498,34 @@ export function collectCiWaitState(
 
   // #3300: classify each governance read as readable or unreadable via the
   // exported, gh-free pure function below -- see its doc comment. A `403`
-  // on either read is not handled here: the provider port already
-  // re-throws it, which crashes this function (and the whole process)
-  // before a summary is ever built, unchanged fail-closed behavior from
-  // before this change.
-  const protectionReadsUnreadable =
+  // on either read is rethrown by the provider port, which crashes this
+  // function (and the whole process) before a summary is ever built --
+  // unchanged fail-closed behavior -- except a plan 403 (issue #5739), which
+  // `readGovernanceOrPlanLimit` above records instead.
+  const untrustedNotFound =
     isProtectionReadUnreadable(branchRulesOutcome, trustEmptyProtectionReads) ||
     isProtectionReadUnreadable(
       branchProtectionOutcome,
       trustEmptyProtectionReads,
     );
+  // Issue #5739: the shared plan-limit verdict. This helper has no ruleset
+  // detail read, so `rulesetDetailUnreadable` stays unset.
+  const planLimitedVerdict = resolvePlanLimitedRequiredChecks({
+    planLimited:
+      branchRulesRead.planLimited || branchProtectionRead.planLimited,
+    untrustedNotFound,
+    substituteRequiredChecks: ciGate.substituteRequiredChecks,
+  });
+  const protectionReadsUnreadable =
+    planLimitedVerdict.protectionReadsUnreadable;
+  // One required-name array for the rollup and the global-only re-filter
+  // below, so a declared name survives that re-filter.
+  const requiredCheckNames = [
+    ...new Set([
+      ...branchReviewRequirements.requiredCheckNames,
+      ...planLimitedVerdict.substituteRequiredCheckNames,
+    ]),
+  ];
 
   // #4053: the global-only ignore list, resolved by the same helper and the
   // same trusted base ref and head SHA that pre-merge readiness uses. It is
@@ -516,9 +561,11 @@ export function collectCiWaitState(
           branchReviewRequirements.requiredCheckSourcePinnedUnresolved,
         trustSourcePinnedRequiredChecks,
         protectionReadsUnreadable,
+        planLimitedHold: planLimitedVerdict.planLimitedHold,
+        serverSideGate: planLimitedVerdict.serverSideGate ?? null,
       },
     );
-  let summary = buildRollupSummary(branchReviewRequirements.requiredCheckNames);
+  let summary = buildRollupSummary(requiredCheckNames);
   // #4053: the ignore list drops the advisory name from the required set only
   // inside the named region: the opt-in is `true`, the profile is active, and
   // no present check run exists. Every other input keeps the unfiltered
@@ -534,7 +581,7 @@ export function collectCiWaitState(
       branchReviewRequirements.requiredCheckSourcePinnedNames,
     );
     summary = buildRollupSummary(
-      branchReviewRequirements.requiredCheckNames.filter(
+      requiredCheckNames.filter(
         (name) => !ignored.has(name) || sourcePinnedNames.has(name),
       ),
     );
@@ -578,6 +625,33 @@ export function collectCiWaitState(
     result.allowedByPolicySetting = NO_REQUIRED_CHECKS_POLICY_SETTING;
   }
   return result;
+}
+
+/**
+ * Issue #5739 (roadmap #5734): run one governance read, and record a plan 403
+ * ("Upgrade to GitHub Pro ...", see `isPlanLimitedGovernanceError`) instead of
+ * rethrowing it. The provider port rethrows every non-`404` failure, so this
+ * is the only place that tells the plan case from a permission or rate-limit
+ * `403`: those, and every other failure, still rethrow unchanged. A recorded
+ * plan 403 returns an `ok` outcome with `emptyValue`, so the caller's usual
+ * readable-read code path runs, plus `planLimited: true` for the shared
+ * verdict. Exported and pure so it is directly unit-testable.
+ */
+export function readGovernanceOrPlanLimit<T>(
+  read: () => ProviderGovernanceReadOutcome<T>,
+  emptyValue: T,
+): { outcome: ProviderGovernanceReadOutcome<T>; planLimited: boolean } {
+  try {
+    return { outcome: read(), planLimited: false };
+  } catch (error) {
+    if (!isPlanLimitedGovernanceError(error)) {
+      throw error;
+    }
+    return {
+      outcome: { outcome: 'ok', value: emptyValue },
+      planLimited: true,
+    };
+  }
 }
 
 /**
@@ -630,6 +704,13 @@ export function buildCiWaitStateSummary(
     // `protectionReadsUnreadable` separately rather than through this
     // option).
     protectionReadsUnreadable?: boolean;
+    // Issue #5739 (roadmap #5734): the verdict of
+    // `resolvePlanLimitedRequiredChecks`. `planLimitedHold` makes an
+    // unreadable rollup report `plan-limited`; `serverSideGate: false` is
+    // reported on `requiredChecks`. Omitted by unit callers and by
+    // `resume-route-selection.mts` (default: unchanged behavior).
+    planLimitedHold?: boolean;
+    serverSideGate?: false | null;
   } = {},
 ): CiWaitStateSummary {
   const requiredCheckNameSet = new Set(
@@ -649,6 +730,8 @@ export function buildCiWaitStateSummary(
     options.requiredCheckSourcePinnedUnresolved === true,
     options.trustSourcePinnedRequiredChecks === true,
     options.protectionReadsUnreadable === true,
+    options.planLimitedHold === true,
+    options.serverSideGate ?? null,
   );
 
   return {
@@ -877,8 +960,19 @@ function buildRequiredChecksRollup(
   // doc comment on `CiWaitRequiredChecksRollup` for why this must win
   // unconditionally, including over an otherwise-"success" read.
   protectionReadsUnreadable: boolean,
+  // Issue #5739: the hold case of `resolvePlanLimitedRequiredChecks`. With it
+  // `true` and `protectionReadsUnreadable` `true`, the status is
+  // `plan-limited` instead of `unreadable`.
+  planLimitedHold: boolean,
+  // Issue #5739: reported as `serverSideGate: false` when `false`.
+  serverSideGate: false | null,
 ): CiWaitRequiredChecksRollup {
   const names = [...requiredCheckNameSet].sort();
+  const unreadableStatus: CiWaitRequiredChecksRollup['status'] = planLimitedHold
+    ? 'plan-limited'
+    : 'unreadable';
+  const serverSideGateField =
+    serverSideGate === false ? { serverSideGate } : {};
   if (names.length === 0) {
     return {
       names,
@@ -897,10 +991,11 @@ function buildRequiredChecksRollup(
       requiredCheckSourcePinnedUnresolved,
       protectionReadsUnreadable,
       status: protectionReadsUnreadable
-        ? 'unreadable'
+        ? unreadableStatus
         : requiredCheckSourcePinned
           ? 'source-pinned'
           : 'no-required-checks',
+      ...serverSideGateField,
     };
   }
 
@@ -933,7 +1028,7 @@ function buildRequiredChecksRollup(
 
   let status: CiWaitRequiredChecksRollup['status'];
   if (protectionReadsUnreadable) {
-    status = 'unreadable';
+    status = unreadableStatus;
   } else if (!allRequiredPresent) {
     status = 'missing';
   } else if (anyRequiredFailing) {
@@ -974,6 +1069,7 @@ function buildRequiredChecksRollup(
     requiredCheckSourcePinnedUnresolved,
     protectionReadsUnreadable,
     status,
+    ...serverSideGateField,
   };
 }
 
@@ -1158,6 +1254,14 @@ export interface RequiredCiHeadAgreement {
    * returned; the base-ref guard treats both as a mismatch.
    */
   baseRefName?: string;
+  /**
+   * Issue #5739: `true` when the required-check read was plan-limited and no
+   * `ciGate.substituteRequiredChecks` list is declared (the rollup status is
+   * `plan-limited`). No check result can clear that hold, so a watermark
+   * refuses and names the cause instead of deferring until checks pass.
+   * Absent in every other case.
+   */
+  planLimitedHold?: true;
 }
 
 /** Project a CI-wait summary onto {@link RequiredCiHeadAgreement}. */
@@ -1180,6 +1284,9 @@ export function requiredCiHeadAgreementFromSummary(
       : [],
     latestPassingCompletedAt: latestPassingCompletedAt(summary),
     baseRefName: (summary.baseRefName ?? '').trim(),
+    ...(summary.requiredChecks.status === 'plan-limited'
+      ? { planLimitedHold: true as const }
+      : {}),
   };
 }
 
