@@ -27,9 +27,10 @@ follow-up issue #5799.
 - Add the `quiet-window` review policy and its `reviewWait` settings. Any bot or
   person may review under it: the session requests the logins in
   `reviewWait.requestReviewers`, and the review wait ends when no review
-  activity has appeared for `reviewWait.quietWindow` (default `PT30M`), when
-  every known reviewer has reviewed the head, or when the operator skips the
-  wait for that head. `reviewWait` is a repository-owned policy field
+  activity has appeared for `reviewWait.quietWindow` (default `PT30M`), when a
+  counted review is on the head, every known reviewer has reviewed it, and no
+  review request or thread is pending or unresolved, or when the operator skips
+  the wait for that head. `reviewWait` is a repository-owned policy field
   (#5694, #5702).
 - Add the `review-wait-skip` marker, which records the operator's decision to
   skip the review wait for one head. It is an operational marker, and the
@@ -70,10 +71,11 @@ follow-up issue #5799.
     Under `quiet-window` any bot or person may review: the session requests the
     logins in `reviewWait.requestReviewers` (none by default), and the review
     wait ends when no review activity has appeared for `reviewWait.quietWindow`
-    (default `PT30M`), when every known reviewer has reviewed the head, or when
-    the operator skips the wait for that head. The advisory-convergence check
-    reports not applicable. A repository that already has
-    `.github/idd/config.json` keeps its own `reviewPolicy`, and
+    (default `PT30M`), when a counted review is on the head, every known
+    reviewer has reviewed it, and no review request or thread is pending or
+    unresolved, or when the operator skips the wait for that head. The
+    advisory-convergence check reports not applicable. A repository that already
+    has `.github/idd/config.json` keeps its own `reviewPolicy`, and
     `copilot-advisory` and `external-bot` keep their behavior (#5720, #5723).
     Migration: a new import now starts on `quiet-window`; to keep the Copilot
     review wait, set `reviewPolicy` to `copilot-advisory` (deprecated since
@@ -176,15 +178,24 @@ follow-up issue #5799.
     late revision other than writing child numbers into a roadmap's `## Tracks`
     changes more than wording. At `v0.20.0` the review repeated after every
     substantive revision (#5731, #5761, #5765). Migration: no setting changes
-    the cap; a session that reaches it asks the operator before publishing, and
-    the operator's answer decides whether one more scoped verification review
-    runs.
+    the cap; after the cap, a session asks the operator before publishing only
+    when a finding that breaks an acceptance criterion or a safety invariant
+    remains or a late revision other than writing child numbers into a roadmap's
+    `## Tracks` changes more than wording, and the operator's answer decides
+    whether one more scoped verification review runs. Every other remaining
+    finding becomes a follow-up issue or a needs-decision item.
 - Document which consumers accept each helper-runtime `packageSpec` form,
   qualify the pin verdict and the lowercase hex rule, and condition the
   repository-local pin exemption (#5569, #5578, #5579).
 - Describe Biome, not dprint, as the Markdown formatter in the table-alignment
   section of the policy constants guide, which now names the `biome-ignore
   format: compact` comment (#5790).
+- Format the Markdown files under `idd-template/` with Biome. Their
+  `dprint-ignore` comments are replaced by `biome-ignore` comments where a
+  compact table remains, and many of the files were laid out again, so a
+  repository that formats imported IDD files with dprint may see formatting
+  differences after re-syncing and can exclude those files from dprint
+  (#5790, #5791, #5792, #5793, #5794, #5795, #5796, #5802, #5803, #5806).
 - Add guide text for the helper and review flows: which pull requests Resume
   relates to an issue, how to recover a stale `idd-advisory-convergence` rollup
   after the rerun budget is spent and how the companion refresh timing works,
