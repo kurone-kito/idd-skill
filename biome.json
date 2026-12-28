@@ -65,21 +65,6 @@
           "quoteStyle": "double"
         }
       }
-    },
-    {
-      "includes": [
-        "idd-template/docs/idd-review-policy-profiles.md",
-        "docs/idd-review-policy-profiles.md",
-        "idd-template/docs/idd-workflow.md",
-        "docs/idd-workflow.md",
-        "idd-template/ONBOARDING.md",
-        "idd-template/docs/onboarding/policy-decisions.md"
-      ],
-      "markdown": {
-        "formatter": {
-          "enabled": false
-        }
-      }
     }
   ]
 }
