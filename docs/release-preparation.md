@@ -95,12 +95,13 @@ changes" listing must hold, is in the policy section linked above. Name that
 section in the issues you author and do not copy it. Three things are specific
 to this repository.
 
-- Search the tree for texts that already pin a number, and read the versions
+- Search the recorded base commit, not the working tree, which can be behind
+  `origin/main`, for texts that already pin a number, and read the versions
   they print:
 
   ```sh
-  git grep -h -o -i -E 'since v?[0-9]+\.[0-9]+\.[0-9]+' -- . ':!CHANGELOG.md' \
-    | sort | uniq -c
+  git grep -h -o -i -E 'since v?[0-9]+\.[0-9]+\.[0-9]+' <base> \
+    -- . ':!CHANGELOG.md' | sort | uniq -c
   ```
 
   A number above the last tag is already pinned by the tree. The `v0.21.0` cut
@@ -111,8 +112,13 @@ to this repository.
 - Survey the user-visible surface between the tag and the base. The previous
   bump issue lists it; re-check that the list is still complete. Read each
   merged pull request's "IDD impact" boxes, from
-  `.github/pull_request_template.md`, which say whether an adopter receives
-  the change.
+  `.github/pull_request_template.md`, as a first hint only: they name the kind
+  of change, by path or by judgment, not reliably whether an adopter
+  receives it.
+  Observed 2026-12-28 (pull requests `#5693` and `#5539`): each ticks boxes
+  for a change that stays local to this repository. Decide adopter reach from
+  the changed paths and the diff, for example whether the change ships through
+  `idd-template/`, `skills/`, or the helper sources behind the `bin` entries.
 - Pin a default change only with a verified fact and one `Migration:`
   sentence. Check the fact against the code and instruction text at the base,
   for the old behavior and the new, and not against a pull request title.
@@ -140,8 +146,11 @@ bump issues did.
   authoring, to the executing session.
 - **The tag issue** carries `status:blocked-by-human`. It says that it does
   not run through the IDD loop, which comment it reads as its input, and which
-  two inputs the operator supplies. The command and its checks stay in the
-  helper guide linked above.
+  two inputs the operator supplies. It also tells the session to record the
+  result on the issue and to close it only when the checks that the issue
+  names pass, so the link follow-up that it blocks can start. The command,
+  its preconditions, and its refusals are described in the helper guide
+  linked above.
 - **The link follow-up** lists the files whose pinned links and latest-tag
   statements move to the new tag, and pins both a grep that must print nothing
   and the count of links and statements at authoring time, so that deleting
@@ -193,5 +202,7 @@ or file when you mean a configuration key or a signing input.
    comment and closes the issue. The tag issue keeps `status:blocked-by-human`.
 2. The operator removes that label from the tag issue and directs a session
    with the signing inputs the issue names. The session runs the helper from
-   the guide linked above and does not use the IDD loop.
-3. The link follow-up runs through the IDD loop once the tag exists.
+   the guide linked above, does not use the IDD loop, records the result on
+   the tag issue, and closes it only when the checks that issue names pass.
+3. The link follow-up is blocked by the tag issue, so it runs through the IDD
+   loop once the tag exists and the tag issue is closed.
