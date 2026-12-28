@@ -59,6 +59,7 @@ Channel](apm-distribution-strategy.md)
 | guide | [IDD Worktree Setup (B1)](idd-worktree-setup.md) | Explains the branch, worktree, dependency, and self-check steps for entering the IDD work phase. |
 | guide | [Local Linux CI with nektos/act](local-linux-ci.md) | Explains how this repository runs three of its Linux pull-request CI jobs locally through nektos/act, and what that run needs and skips. |
 | guide | [Permissions and Threat Model](permissions.md) | Defines the credential profiles, merge-policy boundaries, and threat model an operator must choose before granting IDD agents GitHub access. |
+| guide | [Preparing a release](release-preparation.md) | Explains how a session authors and publishes the held issue set for the next release of this source repository, and what stays with the operator. |
 | guide | [User-global installation](user-global-install.md) | Installs IDD and its skills for the current user, explains how user-global policy layers and overrides resolve, and states the activation gate and the CI off switches. |
 | concept | [Core IDD Concepts](concepts.md) | Introduces the loop-engineering vocabulary and mental model behind the IDD phase instructions before diving into phase-by-phase rules. |
 | reference | [Critique-Loop Telemetry Methodology](critique-telemetry.md) | Documents how this repository harvests and aggregates its own C-phase critique-loop telemetry. |

@@ -389,6 +389,15 @@ opt-in and repository-local: it is not part of
 `idd-template/`. See [Local Linux CI with nektos/act](docs/local-linux-ci.md)
 for its prerequisites, the jobs it runs and skips, and known failures.
 
+## Release preparation (source repository only)
+
+When the operator asks a session to "prepare the next release", follow
+[Preparing a release](docs/release-preparation.md): author and publish the
+held issue set for the next version. This is a task of this source
+repository only, so it is not distributed through `idd-template/`. The
+session stops at the authoring hold: it does not release the set, open the
+bump pull request, or cut the tag.
+
 ## User-global isolation
 
 This repository is the IDD source, and its `main` branch is ahead of the
