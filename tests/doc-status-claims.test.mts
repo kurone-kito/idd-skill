@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { blankFencedCodeBlocks } from '../src/scripts/markdown-code.mts';
+
 // A docs sentence such as "not wired yet" is right on the day it is written,
 // but the issue that ships the feature is a different issue and nothing
 // connects the two. A sentence that names an issue number can be checked
@@ -54,10 +56,20 @@ const STATUS_PHRASE = new RegExp(
 );
 
 // An issue number: `#` then digits, as in `#123` or `owner/repo#123`. A digit
-// run that a hyphen or a word character continues (a URL anchor such as
-// `page.md#4-heading`) is not an issue number, and neither is an HTML entity
-// such as `&#39;`.
-const ISSUE_NUMBER = /(?<!&)#\d+(?![-\w])/;
+// run that a hyphen or a word character continues (an anchor such as
+// `page.md#4-heading`) is not an issue number.
+const ISSUE_NUMBER = /#\d+(?![-\w])/;
+
+// Text that can hold a `#<digits>` that is not an issue number. It is removed
+// before the issue-number check: HTML entities (`&#39;`, `&amp;#39;`), link
+// destinations (`](page.md#123)`), autolinks (`<https://x.y/#123>`), and bare
+// URLs. The link text stays, so `[#123](https://x.y/issues/123)` counts.
+const NOT_AN_ISSUE_REFERENCE = [
+  /&(?:amp;)*#\d+;/gi,
+  /\]\([^)]*\)/g,
+  /<[a-z][a-z0-9+.-]*:[^>\s]*>/gi,
+  /\bhttps?:\/\/\S+/gi,
+];
 
 // Passages without an issue number that each file has when this test landed.
 // A file may have fewer than its number, never more, and a file that is not in
@@ -79,21 +91,24 @@ const BASELINE: ReadonlyMap<string, number> = new Map([
   ['skills/issue-authoring/references/contract.md', 1],
 ]);
 
-const FENCE = /^\s*(?:(?:[-*+]|\d+[.)])\s+)?(`{3,}(?!.*`)|~{3,})/;
 const BLOCKQUOTE_MARKERS = /^\s*(?:>\s?)+/;
 const HEADING = /^\s{0,3}#{1,6}(?:\s|$)/;
 const LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s/;
 const TABLE_ROW = /^\s*\|/;
+const TABLE_DELIMITER_ROW = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
 
 /**
  * Split Markdown into passages: a paragraph, one heading, one list item, or
  * one table row, with line breaks turned into spaces so that a phrase wrapped
- * over two lines is found. Fenced code blocks are skipped.
+ * over two lines is found. Fenced code blocks are skipped; the shared
+ * `blankFencedCodeBlocks` blanks them and keeps the container rules of
+ * CommonMark (a fence in a blockquote ends with the blockquote).
  */
 function findPassages(markdown: string): string[] {
   const passages: string[] = [];
   let current: string[] = [];
-  let fence: string | null = null;
+  let previousQuoted = false;
+  let inTable = false;
 
   const flush = (): void => {
     if (current.length > 0) {
@@ -102,29 +117,37 @@ function findPassages(markdown: string): string[] {
     }
   };
 
-  for (const rawLine of markdown.split(/\r?\n/)) {
+  for (const rawLine of blankFencedCodeBlocks(markdown).split(/\r?\n/)) {
+    const quoted = BLOCKQUOTE_MARKERS.test(rawLine);
     const line = rawLine.replace(BLOCKQUOTE_MARKERS, '');
-    if (fence !== null) {
-      const text = line.trim();
-      if (
-        text.length >= fence.length &&
-        text === fence[0]?.repeat(text.length)
-      ) {
-        fence = null;
-      }
-      continue;
-    }
-    const opening = FENCE.exec(line);
-    if (opening?.[1] !== undefined) {
-      flush();
-      fence = opening[1];
-      continue;
-    }
     if (line.trim() === '') {
       flush();
+      inTable = false;
       continue;
     }
-    if (HEADING.test(line) || LIST_ITEM.test(line) || TABLE_ROW.test(line)) {
+    // A blockquote interrupts a paragraph. A line that leaves the blockquote
+    // without a marker is a lazy continuation, so it stays in the passage.
+    if (quoted && !previousQuoted) {
+      flush();
+    }
+    previousQuoted = quoted;
+    if (inTable) {
+      flush();
+    } else if (
+      current.length === 1 &&
+      current[0]?.includes('|') &&
+      line.includes('|') &&
+      TABLE_DELIMITER_ROW.test(line)
+    ) {
+      // The header row and its delimiter row start a table without outer
+      // pipes; from here every line is one row.
+      flush();
+      inTable = true;
+    } else if (
+      HEADING.test(line) ||
+      LIST_ITEM.test(line) ||
+      TABLE_ROW.test(line)
+    ) {
       flush();
     }
     current.push(line.trim());
@@ -136,10 +159,19 @@ function findPassages(markdown: string): string[] {
   return passages;
 }
 
+/** Whether a passage names an issue, outside URLs, links, and entities. */
+function hasIssueNumber(passage: string): boolean {
+  let text = passage;
+  for (const pattern of NOT_AN_ISSUE_REFERENCE) {
+    text = text.replace(pattern, ' ');
+  }
+  return ISSUE_NUMBER.test(text);
+}
+
 /** Passages that hold a not-shipped-yet phrase but no issue number. */
 function findUnnumberedClaims(markdown: string): string[] {
   return findPassages(markdown).filter(
-    (passage) => STATUS_PHRASE.test(passage) && !ISSUE_NUMBER.test(passage),
+    (passage) => STATUS_PHRASE.test(passage) && !hasIssueNumber(passage),
   );
 }
 
@@ -404,8 +436,32 @@ test('an issue number may be bare, quoted, or qualified with the repository', ()
   }
 });
 
-test('an HTML entity is not an issue number', () => {
+test('an HTML entity is not an issue number, encoded once or twice', () => {
   assert.equal(findUnnumberedClaims('It&#39;s not wired yet.\n').length, 1);
+  assert.equal(findUnnumberedClaims('It&amp;#39;s not wired yet.\n').length, 1);
+  assert.equal(
+    findUnnumberedClaims('It&amp;amp;#39;s not wired yet.\n').length,
+    1,
+  );
+});
+
+test('a number in a URL, a link destination, or an autolink is not an issue number', () => {
+  for (const text of [
+    'Not wired yet; see [details](page.md#123).',
+    'Not wired yet; see <https://example.com/page#123>.',
+    'Not wired yet; see https://example.com/page#123 for more.',
+  ]) {
+    assert.equal(findUnnumberedClaims(`${text}\n`).length, 1, text);
+  }
+});
+
+test('the text of a link counts as an issue number, and its destination does not matter', () => {
+  assert.deepEqual(
+    findUnnumberedClaims(
+      'Not wired yet; see [#123](https://example.com/issues/123).\n',
+    ),
+    [],
+  );
 });
 
 test('a fence that opens on a list-marker line is skipped', () => {
@@ -420,6 +476,36 @@ test('a fence that opens on a list-marker line is skipped', () => {
   assert.deepEqual(findUnnumberedClaims(markdown), [
     'The switch is not wired yet.',
   ]);
+});
+
+test('a fence keeps its literal blockquote markers and ends with its blockquote', () => {
+  const literal = ['```text', '> ```', 'Not wired yet.', '```', 'After.', ''];
+  assert.deepEqual(findUnnumberedClaims(literal.join('\n')), []);
+  const quoted = ['> ```text', '> example', 'Not wired yet.', ''];
+  assert.deepEqual(findUnnumberedClaims(quoted.join('\n')), ['Not wired yet.']);
+});
+
+test('a blockquote interrupts a paragraph, and a lazy continuation does not', () => {
+  assert.deepEqual(findUnnumberedClaims('See #123.\n> Not wired yet.\n'), [
+    'Not wired yet.',
+  ]);
+  assert.deepEqual(
+    findUnnumberedClaims('> The helper is not\nyet shipped (#123).\n'),
+    [],
+  );
+});
+
+test('a table without outer pipes keeps each row as its own passage', () => {
+  const markdown = [
+    'Feature | State',
+    '--- | ---',
+    'A | Not wired yet.',
+    'B | See #123.',
+    '',
+    'After the table, #456.',
+    '',
+  ].join('\n');
+  assert.deepEqual(findUnnumberedClaims(markdown), ['A | Not wired yet.']);
 });
 
 test('a digit run that continues into an anchor name is not an issue number', () => {
