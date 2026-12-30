@@ -249,9 +249,10 @@ has drifted from the files it describes goes unreported (observed
   the first two kinds (an actor, a phase, a name, or a value), quote the
   passage that performs the thing and name the term it never uses, or
   state the search that found no such term. For a completeness claim,
-  quote the one case it leaves out. For a not-shipped statement, quote
-  the code or text that shows the feature present. Do not quote a line
-  that only shares the topic.
+  quote the one case it leaves out. For a not-shipped, not-wired, or
+  no-caller statement, quote the code or text that shows the feature
+  shipped, wired, or called, as the statement denies. Do not quote a
+  line that only shares the topic.
 
 ## Execution model
 

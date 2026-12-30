@@ -23,10 +23,10 @@ page was read)."; it never reads "No findings." in either case.
   pass read in full, with one reason (history, absent from this
   installation, not a Markdown file under docs/, or not reached), or
   "none"]`
-- **Docs statements unverified (R6)**: `[each not-shipped statement that
-  the instruction files do not decide and the search had nothing to
-  cover, with its page and location and the cited issue's state if it
-  was read, or "none"]`
+- **Docs statements unverified (R6)**: `[each not-shipped, not-wired, or
+  no-caller statement that the instruction files do not decide and the
+  search had nothing to cover, with its page and location and the cited
+  issue's state if it was read, or "none"]`
 - **Aggregation**: union with overlap dedup, no quorum filter
 
 ## R1 — Leaked session context
@@ -109,7 +109,7 @@ page was read)."; it never reads "No findings." in either case.
   that file does not state the point, the passage that performs the thing
   and the term it never uses, the search that found nothing, the case a
   completeness claim leaves out, or the code or text that shows the
-  feature present]`
+  feature shipped, wired, or called, as the statement denies]`
 - **Right side**: `[instruction file / code; "none — code and instruction
   file disagree" when they conflict]`
 - **Consequence**: `[one line: what a session that follows the docs page
