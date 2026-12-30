@@ -210,24 +210,26 @@ has drifted from the files it describes goes unreported (observed
   - a list or sentence that claims to be complete ("only", "all",
     "every", "never", a "stable" list of values);
   - a sentence that says something is not shipped, not wired, or has no
-    caller. Search the shipped code (the `--help` text of the selected
-    profile where there is no helper source) and the instruction files
-    for the feature. An instruction file shows the feature present when
-    it says that the feature exists or tells a session to use it; a
-    passing mention does not. The sentence is a finding when the search
-    shows the feature shipped, wired, or called, as the sentence denies.
-    It stands, with no entry in the report, when the search covered
-    shipped code and found none. When the sentence cites an issue, also
-    read the state of that issue (a read only). The state is context
-    only: it never changes the outcome (an unreadable issue changes
-    nothing) and is quoted only in an unverified entry. List the
-    statement as unverified instead, with the issue's state if it was
-    read, when the instruction files do not decide it and the search had
-    nothing to cover it: no helper source and no `--help` text (as under
-    `instructions-only`), or a claim about wiring or a caller that only
-    source can show. This is the one case the exclusion below does not
-    drop. If code and an instruction file disagree about the feature,
-    report that instead (next bullet).
+    caller. Search the shipped code (helper source, or a workflow or
+    script file that the statement names), the `--help` text of the
+    selected profile, and the instruction files for the feature. An
+    instruction file shows the feature present when it says that the
+    feature exists or tells a session to use it; a passing mention does
+    not. The sentence is a finding when the search shows the feature
+    shipped, wired, or called, as the sentence denies. It stands, with
+    no entry in the report, when the search covered shipped code and
+    found none; the silence of `--help` text never clears it, because
+    help text can omit a feature that the code handles. When the
+    sentence cites an issue, also read the state of that issue (a read
+    only). The state is context only: it never changes the outcome (an
+    unreadable issue changes nothing) and is quoted only in an
+    unverified entry. List the statement as unverified instead, with
+    the issue's state if it was read, when the instruction files do not
+    decide it and no shipped code covered the search (there is only
+    `--help` text, or nothing, as under `instructions-only`). This is
+    the one case the exclusion below does not drop. If code and an
+    instruction file disagree about the feature, report that instead
+    (next bullet).
 
   Leave out style, structure, and any statement that no file confirms
   or refutes. A statement that is true as written but leaves a case out
@@ -242,17 +244,20 @@ has drifted from the files it describes goes unreported (observed
   choose no side, whichever of them the page matches. Where this
   installation has no helper source, compare with the `--help` text of
   the selected helper profile (the profiles are in
-  `docs/idd-helper-scripts.md`, if installed); under
+  `docs/idd-helper-scripts.md`, if installed), where a term that the
+  text lacks is no finding by itself, since help text can omit what the
+  code handles; under
   `instructions-only`, compare with the instruction files alone (a cited
   issue's state is still read, as context).
 - **When the other side does not state the point**: for a statement of
   the first two kinds (an actor, a phase, a name, or a value), quote the
   passage that performs the thing and name the term it never uses, or
-  state the search that found no such term. For a completeness claim,
-  quote the one case it leaves out. For a not-shipped, not-wired, or
-  no-caller statement, quote the code or text that shows the feature
-  shipped, wired, or called, as the statement denies. Do not quote a
-  line that only shares the topic.
+  state the search of instruction files or shipped code that found no
+  such term (a search of `--help` text alone is not enough). For a
+  completeness claim, quote the one case it leaves out. For a
+  not-shipped, not-wired, or no-caller statement, quote the code or text
+  that shows the feature shipped, wired, or called, as the statement
+  denies. Do not quote a line that only shares the topic.
 
 ## Execution model
 

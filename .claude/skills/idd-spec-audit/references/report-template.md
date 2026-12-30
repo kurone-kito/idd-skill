@@ -24,9 +24,10 @@ page was read)."; it never reads "No findings." in either case.
   installation, not a Markdown file under docs/, or not reached), or
   "none"]`
 - **Docs statements unverified (R6)**: `[each not-shipped, not-wired, or
-  no-caller statement that the instruction files do not decide and the
-  search had nothing to cover, with its page and location and the cited
-  issue's state if it was read, or "none"]`
+  no-caller statement that the instruction files do not decide and that
+  no shipped code covered (only help text, or nothing), with its
+  page and location and the cited issue's state if it was read, or
+  "none"]`
 - **Aggregation**: union with overlap dedup, no quorum filter
 
 ## R1 — Leaked session context
