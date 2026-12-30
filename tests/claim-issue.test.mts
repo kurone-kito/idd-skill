@@ -1713,6 +1713,8 @@ interface ApplyScenario {
   /** The answer of every fresh-claim gate read without `--own-worktree` (default: claimable). */
   gate?: CommandResult;
   assert?: CommandResult;
+  /** One response per final assert invocation, including hold reassertions. */
+  assertResults?: CommandResult[];
   recordTokensFails?: boolean;
   acquireFails?: boolean;
   lockTimeout?: boolean;
@@ -1794,6 +1796,7 @@ interface ApplyRun {
   comments: { login: string; body: string }[];
   /** The working directory of each `claim-lock` call, in call order. */
   claimLockDirectories: string[];
+  sleepCalls: number[];
 }
 
 function exitOf(result: HelperCliResult): number {
@@ -1975,6 +1978,7 @@ function runApply(
   let matchingRefsCalls = 0;
   let localCalls = 0;
   let assertCalls = 0;
+  const sleepCalls: number[] = [];
   let readTokensCalls = 0;
   const labelReads = [...(scenario.labelReads ?? [])];
   const outcomes = new Map<string, PostOutcome[]>(
@@ -2130,6 +2134,8 @@ function runApply(
     if (script === 'resume-claim-routing.mjs') {
       if (rest.includes('--assert')) {
         assertCalls += 1;
+        const queued = scenario.assertResults?.shift();
+        if (queued !== undefined) return queued;
         if (scenario.assertFailsAfterFirst && assertCalls > 1) {
           return {
             status: 1,
@@ -2327,7 +2333,7 @@ function runApply(
           }
         : LOCAL_ABSENT;
     },
-    sleepMs: () => undefined,
+    sleepMs: (ms) => sleepCalls.push(ms),
     now: () => NOW,
     mintClaimId: () => CLAIM_ID,
     mintNonce: () => NONCE,
@@ -2362,6 +2368,7 @@ function runApply(
     posts,
     comments,
     claimLockDirectories,
+    sleepCalls,
   };
 }
 
@@ -3268,6 +3275,85 @@ test('a final assert that is not already_owned keep is claim-not-verified and ne
       false,
     );
     assert.equal(report.lostClaimCleanupRequired, true);
+  });
+});
+
+test('a final assert retries no-verdict reads three times and preserves the claim', () => {
+  withApplyFixture((fixture) => {
+    const run = runApply(fixture, {
+      assertResults: [
+        { status: 1, stdout: '', stderr: 'temporary output gap' },
+        { status: 1, stdout: '{', stderr: '' },
+        { status: 1, stdout: JSON.stringify({ state: 'stale' }), stderr: '' },
+      ],
+    });
+    const report = assertStopped(run, 'claim-not-verified');
+    assert.match(run.report?.steps.at(-1)?.detail ?? '', /after 3 of 3 runs/);
+    assert.match(report.nextAction ?? '', /resume-claim-routing\.mjs --issue/);
+    assert.equal(report.lostClaimCleanupRequired, false);
+    assert.equal(run.sleepCalls.at(-1), run.sleepCalls.at(-2));
+    assert.ok((run.sleepCalls.at(-1) ?? 0) > 0);
+    assert.equal(
+      run.posts.some((post) => post.type === 'unclaim'),
+      false,
+    );
+  });
+});
+
+test('a final assert stops retrying as soon as a printed non-success verdict appears', () => {
+  withApplyFixture((fixture) => {
+    const run = runApply(fixture, {
+      assertResults: [
+        { status: 1, stdout: '', stderr: '' },
+        {
+          status: 1,
+          stdout: JSON.stringify({ state: 'stale', action: 'takeover' }),
+          stderr: '',
+        },
+      ],
+    });
+    assertStopped(run, 'claim-not-verified');
+    assert.equal(
+      run.log.filter((entry) => entry.includes('--assert')).length,
+      2,
+    );
+  });
+});
+
+test('a final assert retry accepts an already_owned keep verdict', () => {
+  withApplyFixture((fixture) => {
+    const run = runApply(fixture, {
+      assertResults: [{ status: 1, stdout: '', stderr: '' }, OWNED],
+    });
+    assert.equal(exitOf(run.result), 0, run.stderr);
+    const report = run.report;
+    assert.ok(report);
+    assert.match(stepOf(report, 'assert')?.detail ?? '', /run 2 of 3/);
+    assert.equal(
+      run.log.filter((entry) => entry.includes('--assert')).length,
+      2,
+    );
+  });
+});
+
+test('a no-verdict hold reassert stops without releasing or requiring cleanup', () => {
+  withApplyFixture((fixture) => {
+    const run = runApply(fixture, {
+      labelReads: [[], ['status:authoring']],
+      assertResults: [
+        OWNED,
+        { status: 1, stdout: '', stderr: '' },
+        { status: 1, stdout: '', stderr: '' },
+        { status: 1, stdout: '', stderr: '' },
+      ],
+    });
+    const report = assertStopped(run, 'recovery-hold');
+    assert.match(report.nextAction ?? '', /resume-claim-routing\.mjs --issue/);
+    assert.equal(report.lostClaimCleanupRequired, false);
+    assert.equal(
+      run.posts.some((post) => post.type === 'unclaim'),
+      false,
+    );
   });
 });
 

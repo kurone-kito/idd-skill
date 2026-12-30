@@ -3252,34 +3252,60 @@ function checkFinalAssert(state: ApplyState): ApplyOutcome {
       'no worktree identity exists',
     );
   }
-  const assert = state.deps.run(
-    process.execPath,
-    [
-      state.deps.childScript('resume-claim-routing.mjs'),
-      '--issue',
-      String(state.issue),
-      '--assert',
-      '--claim-id',
-      identity.claimId,
-      '--agent-id',
-      identity.agentId,
-      '--nonce',
-      identity.nonce,
-      '--worktree',
-      identity.worktree,
-    ],
-    { cwd: state.primary },
-  );
-  // The helper prints its verdict on every exit; the status only says whether
-  // the claim is verified, so the JSON is read either way.
-  const verdict = parseJsonObject(assert.stdout);
+  const args = [
+    state.deps.childScript('resume-claim-routing.mjs'),
+    '--issue',
+    String(state.issue),
+    '--assert',
+    '--claim-id',
+    identity.claimId,
+    '--agent-id',
+    identity.agentId,
+    '--nonce',
+    identity.nonce,
+    '--worktree',
+    identity.worktree,
+  ];
+  let assert: CommandResult | null = null;
+  let verdict: Record<string, unknown> | null = null;
+  let attempts = 0;
+  for (; attempts < 3; attempts += 1) {
+    assert = state.deps.run(process.execPath, args, { cwd: state.primary });
+    verdict = parseJsonObject(assert.stdout);
+    if (
+      verdict !== null &&
+      typeof verdict.state === 'string' &&
+      typeof verdict.action === 'string'
+    ) {
+      attempts += 1;
+      break;
+    }
+    if (attempts < 2) state.deps.sleepMs(state.settleMs);
+  }
+  if (assert === null) throw new Error('final assert did not run');
   if (
     assert.status === 0 &&
     verdict !== null &&
     verdict.state === 'already_owned' &&
     verdict.action === 'keep'
   ) {
-    return applyPass('the final assert says already_owned / keep');
+    return applyPass(
+      `the final assert says already_owned / keep (run ${attempts} of 3)`,
+    );
+  }
+  const noVerdict =
+    verdict === null ||
+    typeof verdict.state !== 'string' ||
+    typeof verdict.action !== 'string';
+  if (noVerdict) {
+    const quotedWorktree = `'${identity.worktree.replaceAll("'", "'\\''")}'`;
+    const manual = `Run this read-only assertion by hand and continue Claim verification step 5 and B1 Step 3 only if it reports already_owned / keep: node scripts/resume-claim-routing.mjs --issue ${state.issue} --assert --claim-id ${identity.claimId} --agent-id ${identity.agentId} --nonce ${identity.nonce} --worktree ${quotedWorktree}`;
+    return applyFail(
+      'claim-not-verified',
+      manual,
+      `resume-claim-routing --assert printed no verdict after ${attempts} of 3 runs (last status ${describeStatus(assert)})`,
+      { lost: false },
+    );
   }
   const reason =
     verdict !== null && typeof verdict.reason === 'string'
@@ -3344,10 +3370,13 @@ function recheckHoldAfterVerify(state: ApplyState): ApplyOutcome {
   }
   const reassert = checkFinalAssert(state);
   if (!reassert.ok) {
+    const nextAction =
+      reassert.failure.lost === false ? reassert.failure.nextAction : holdStop;
     return applyFail(
       'recovery-hold',
-      holdStop,
+      nextAction,
       `${cause}; before the release the claim did not verify again: ${reassert.failure.detail}`,
+      reassert.failure.lost === false ? { lost: false } : {},
     );
   }
   postMarker(state, [
@@ -3821,7 +3850,10 @@ reads the authoring label only; the owner-marker log replay is not done
 
 Without --preserve-b1-leftovers the helper deletes nothing. Once the worktree
 exists, a failure keeps the worktree, its branch, and the worktree-local claim
-lock; the report's nextAction says what to run next (lost-claim-cleanup).
+lock; the report's nextAction says what to run next. A final assert that
+prints no verdict is retried up to three times after claim.verifySettleDelay;
+if it remains unreadable, run the read-only assert by hand and do not release
+or clean up the claim until its verdict is known.
 
 --preserve-b1-leftovers (issue 4970) is the one mode that changes a B1
 leftover: a local branch of the claim's name, or something at the computed

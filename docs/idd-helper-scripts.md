@@ -6796,22 +6796,31 @@ path](../.github/instructions/idd-suitability.instructions.md#mutation-policy-an
        --worktree <path>
      ```
 
-     Only `already_owned` with `keep` verifies the claim
-     (`claim-not-verified`); the verdict is read from the output on every
-     exit.
+     Only `already_owned` with `keep` verifies the claim. If the output is
+     not one JSON object with string `state` and `action`, rerun the same
+     read-only assertion after `claim.verifySettleDelay`, up to three runs
+     total, stopping at the first printed verdict regardless of its value.
+     Three no-verdict runs remain `claim-not-verified`; the report includes
+     the run count and a manual assertion command as `nextAction`, and does
+     not request lost-claim cleanup. Continue Claim verification step 5 and
+     B1 Step 3 only if the manual assertion reports `already_owned` / `keep`.
   7. A second hold check. A hold, or an unreadable label, first checks the
      claim again: the worktree lock is acquired with its tokens read back,
      and the claim is asserted. Any failure there posts nothing and stops
      with `recovery-hold`. Otherwise the helper posts and verifies
      `unclaimed-by` and stops with `released-after-hold`. A release that
-     cannot be verified also stops with `recovery-hold`.
+     cannot be verified also stops with `recovery-hold`. If the reassertion
+     prints no verdict after three runs, the helper stops with
+     `recovery-hold`, gives the manual assertion command, and neither posts
+     `unclaimed-by` nor requests lost-claim cleanup.
 - Exit `0` means the claim is verified. Every stop exits `1` with the
   envelope kind `gate`. The report carries `claimPosted` (`true`, `false`
   when nothing was sent, or `"unknown"`), `lostClaimCleanupRequired`, and
   a `nextAction`. Without `--preserve-b1-leftovers` the helper deletes
   nothing. Once the worktree exists, a failure keeps the worktree, its
-  branch, and the worktree-local lock, and the next action is
-  `lost-claim-cleanup` from `idd-claim.instructions.md`.
+  branch, and the worktree-local lock. A no-verdict final assert is the
+  exception: it gives a manual read-only assert command and does not request
+  `lost-claim-cleanup` until the claim verdict is known.
 - The routing and marker helpers that the write half calls run from the
   primary checkout, so each one reads the policy that the fast-forward
   refreshed. `claim-lock` runs from the linked worktree, the caller's own
