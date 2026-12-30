@@ -242,6 +242,7 @@ jobs:
               tests/discover-viability-gate.test.mts
               tests/disposition-marker-punctuation.test.mts
               tests/disposition-non-review-notices.test.mts
+              tests/doc-status-claims.test.mts
               tests/effort.test.mts
               tests/emit-marker.test.mts
               tests/execution-mode-decision.test.mts
