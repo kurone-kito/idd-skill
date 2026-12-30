@@ -33,6 +33,7 @@ test('resolves documented legacy aliases to canonical IDs', () => {
   const aliases = {
     A0_O: ['A0-O', 'A0O'],
     A0_T: ['A0-T', 'A0T'],
+    A0_C: ['A0-C', 'A0C'],
     A1_5: ['A1.5', 'A1-5', 'A15'],
     A3_5: ['A3.5', 'A3-5', 'A35'],
     A4_5: ['A4.5', 'A4-5', 'A45'],
@@ -49,6 +50,28 @@ test('resolves documented legacy aliases to canonical IDs', () => {
       );
       assert.equal(result.matchedBy, 'legacy-alias');
     }
+  }
+});
+
+test('resolves the draft-carrier phase A0-C by both aliases and by its canonical ID', () => {
+  assert.equal(resolvePhaseId('A0_C').canonicalPhaseId, 'A0_C');
+  assert.equal(resolvePhaseId('A0_C').matchedBy, 'canonical');
+  for (const alias of ['A0-C', 'A0C', 'a0-c']) {
+    const result = resolvePhaseId(alias);
+    assert.equal(result.canonicalPhaseId, 'A0_C', alias);
+    assert.equal(result.matchedBy, 'legacy-alias', alias);
+  }
+});
+
+test('keeps the deliberate non-IDs unknown: bare A, stop, and the D3 checkpoints', () => {
+  for (const input of ['A', 'stop', 'D3.5', 'D3.6', 'D3.7']) {
+    assert.throws(
+      () => resolvePhaseId(input),
+      (error) =>
+        Boolean(error) &&
+        (error as { code?: unknown }).code === 'unknown_phase_id',
+      input,
+    );
   }
 });
 
@@ -103,6 +126,17 @@ test('detects ambiguous alias configuration', () => {
       Boolean(error) &&
       (error as { code?: unknown }).code === 'ambiguous_alias_configuration',
   );
+});
+
+test('CLI resolves A0-C to the canonical A0_C and exits 0', () => {
+  const output = execFileSync(
+    process.execPath,
+    [join(REPO_ROOT, 'scripts/phase-id-resolver.mjs'), '--phase-id', 'A0-C'],
+    { encoding: 'utf8' },
+  );
+  const parsed = JSON.parse(output);
+  assert.equal(parsed.canonicalPhaseId, 'A0_C');
+  assert.equal(parsed.matchedBy, 'legacy-alias');
 });
 
 test('CLI prints canonical machine-facing output', () => {
