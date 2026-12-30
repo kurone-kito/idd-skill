@@ -223,13 +223,13 @@ has drifted from the files it describes goes unreported (observed
     sentence cites an issue, also read the state of that issue (a read
     only). The state is context only: it never changes the outcome (an
     unreadable issue changes nothing) and is quoted only in an
-    unverified entry. List the statement as unverified instead, with
-    the issue's state if it was read, when the instruction files do not
-    decide it and no shipped code covered the search (there is only
-    `--help` text, or nothing, as under `instructions-only`). This is
-    the one case the exclusion below does not drop. If code and an
-    instruction file disagree about the feature, report that instead
-    (next bullet).
+    unverified entry. When the search found no sign of the feature,
+    the instruction files do not decide it, and no shipped code covered
+    the search (there is only `--help` text, or nothing, as under
+    `instructions-only`), list the statement as unverified instead,
+    with the issue's state if it was read. This is the one case the
+    exclusion below does not drop. If code and an instruction file
+    disagree about the feature, report that instead (next bullet).
 
   Leave out style, structure, and any statement that no file confirms
   or refutes. A statement that is true as written but leaves a case out
@@ -244,11 +244,10 @@ has drifted from the files it describes goes unreported (observed
   choose no side, whichever of them the page matches. Where this
   installation has no helper source, compare with the `--help` text of
   the selected helper profile (the profiles are in
-  `docs/idd-helper-scripts.md`, if installed), where a term that the
-  text lacks is no finding by itself, since help text can omit what the
-  code handles; under
-  `instructions-only`, compare with the instruction files alone (a cited
-  issue's state is still read, as context).
+  `docs/idd-helper-scripts.md`, if installed). A term that the text
+  lacks is no finding by itself, since help text can omit what the code
+  handles. Under `instructions-only`, compare with the instruction files
+  alone (a cited issue's state is still read, as context).
 - **When the other side does not state the point**: for a statement of
   the first two kinds (an actor, a phase, a name, or a value), quote the
   passage that performs the thing and name the term it never uses, or
