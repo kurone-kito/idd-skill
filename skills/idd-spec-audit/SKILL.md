@@ -47,10 +47,13 @@ model.
   is an R6 target, whichever page it is.
 - **R6 inputs** (R6 only): the docs pages that the request names are
   R6's targets. The other side of a statement is one of the audit
-  targets above, the shipped helper source or its `--help` text, or the
-  state of an issue that the statement cites (never this skill's own
-  bundle or a generated mirror: the exclusions below still apply); a
-  finding may quote them.
+  targets above, the shipped helper source or its `--help` text, or a
+  workflow or script file in this installation that the statement itself
+  names by path or file name, which counts as shipped code (never this
+  skill's own bundle or a generated mirror: the exclusions below still
+  apply). Under `instructions-only` only the instruction files count. A
+  finding may quote them. The state of an issue that a statement cites
+  is read as context and is never a side.
 - **Out of scope as an audit target / finding source**: this skill's
   own bundle wherever it is installed (`skills/idd-spec-audit/**` — the
   skill necessarily reads its own bundle, this `SKILL.md` and
@@ -182,16 +185,23 @@ has drifted from the files it describes goes unreported (observed
 
 - **Targets**: the Markdown files under `docs/` that the request names,
   `docs/idd-concept-ownership.md` and `docs/idd-autonomy-contract.md`
-  included; ignore a named path, or a glob match, that is not a Markdown
-  file under `docs/`. Skip a page, or a part of it, when a dated status
+  included. Skip a page, or a part of it, when a dated status
   paragraph directly under the page's title says that the page, or a
   part it names, is history. Skip a page that is absent from this
-  installation. When the named pages are more than one pass can read,
-  read them in the order named (a glob in path order) and stop at the
-  page the pass cannot read in full. A page that any pass did not reach
-  is listed as not reached, with the number of passes that read it, so
-  that a later run can name it. The report lists every page or part it
-  did not read, with the reason.
+  installation, and a named path, or a glob match, that is not a
+  Markdown file under `docs/`. When the named pages are more than one
+  pass can read, read them in the order named (a glob in path order) and
+  stop at the page the pass cannot read in full. A pass reads a page in
+  full when it reads every part that is not skipped as history (a page
+  skipped whole is not read), and it reports no finding from a page it
+  did not read in full. A page is read when at least one pass read it in
+  full, and the report gives the number of passes that read it (for
+  example 2/3). A page that no pass read in full is not read, with one
+  reason, the first that applies: history (if any pass found its status
+  paragraph), absent, not a Markdown file under `docs/`, or else not
+  reached, so that a later run can name it. The report lists every page
+  or part it did not read, with the reason. If no named page was read,
+  R6 did not run.
 - **What it checks**: only a statement that can be true or false
   against another file. There are four kinds:
   - who may perform an action, or in which phase;
@@ -200,12 +210,24 @@ has drifted from the files it describes goes unreported (observed
   - a list or sentence that claims to be complete ("only", "all",
     "every", "never", a "stable" list of values);
   - a sentence that says something is not shipped, not wired, or has no
-    caller. When it cites an issue, read the state of that issue (a
-    read only; if it cannot be read, list the statement as unverified
-    in the report, not as a finding). An issue closed as completed makes
-    the sentence a finding, with that state as the other side; with an
-    open issue the sentence stands unless code ships the feature. When
-    it cites no issue, look for the feature in the code.
+    caller. Search the shipped code (the `--help` text of the selected
+    profile where there is no helper source) and the instruction files
+    for the feature. An instruction file shows the feature present when
+    it says that the feature exists or tells a session to use it; a
+    passing mention does not. The sentence is a finding when the search
+    shows the feature shipped, wired, or called, as the sentence denies.
+    It stands, with no entry in the report, when the search covered
+    shipped code and found none. When the sentence cites an issue, also
+    read the state of that issue (a read only). The state is context
+    only: it never changes the outcome (an unreadable issue changes
+    nothing) and is quoted only in an unverified entry. List the
+    statement as unverified instead, with the issue's state if it was
+    read, when the instruction files do not decide it and the search had
+    nothing to cover it: no helper source and no `--help` text (as under
+    `instructions-only`), or a claim about wiring or a caller that only
+    source can show. This is the one case the exclusion below does not
+    drop. If code and an instruction file disagree about the feature,
+    report that instead (next bullet).
 
   Leave out style, structure, and any statement that no file confirms
   or refutes. A statement that is true as written but leaves a case out
@@ -221,14 +243,15 @@ has drifted from the files it describes goes unreported (observed
   installation has no helper source, compare with the `--help` text of
   the selected helper profile (the profiles are in
   `docs/idd-helper-scripts.md`, if installed); under
-  `instructions-only`, compare with the instruction files alone.
+  `instructions-only`, compare with the instruction files alone (a cited
+  issue's state is still read, as context).
 - **When the other side does not state the point**: for a statement of
   the first two kinds (an actor, a phase, a name, or a value), quote the
   passage that performs the thing and name the term it never uses, or
   state the search that found no such term. For a completeness claim,
   quote the one case it leaves out. For a not-shipped statement, quote
-  the code or text that ships it. Do not quote a line that only shares
-  the topic.
+  the code or text that shows the feature present. Do not quote a line
+  that only shares the topic.
 
 ## Execution model
 
