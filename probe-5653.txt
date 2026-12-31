@@ -1,0 +1,2 @@
+This file exists only for a probe pull request of issue 5653, item 1.
+The pull request is closed without a merge, and its branch is deleted.
