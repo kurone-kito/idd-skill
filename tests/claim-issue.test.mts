@@ -3290,17 +3290,15 @@ test('a final assert that is not already_owned keep is claim-not-verified and ne
   });
 });
 
-test(
-  'quotePosixShellArgument round-trips apostrophes through a POSIX shell',
-  { skip: process.platform === 'win32' },
-  () => {
-    const values = ["repo's checkout", "helper's bundle", "worktree's path"];
-    const command = `set -- ${values.map(quotePosixShellArgument).join(' ')}; printf '%s\\0' "$@"`;
-    const result = spawnSync('sh', ['-c', command], { encoding: 'utf8' });
-    assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(result.stdout.split('\0').slice(0, -1), values);
-  },
-);
+test('quotePosixShellArgument round-trips apostrophes through a POSIX shell', {
+  skip: process.platform === 'win32',
+}, () => {
+  const values = ["repo's checkout", "helper's bundle", "worktree's path"];
+  const command = `set -- ${values.map(quotePosixShellArgument).join(' ')}; printf '%s\\0' "$@"`;
+  const result = spawnSync('sh', ['-c', command], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.stdout.split('\0').slice(0, -1), values);
+});
 
 test('a final assert retries no-verdict reads three times and preserves the claim', () => {
   withApplyFixture((fixture) => {
