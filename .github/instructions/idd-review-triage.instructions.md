@@ -298,18 +298,14 @@ reviewer feedback:
   branch refuses; see `docs/idd-helper-scripts.md`) posts the reply and
   resolves in one call, reply first, so a failed reply never leaves a
   silently-resolved thread; the manual REST + GraphQL sequence is the fallback.
-- **Exception to immediate resolution**: for a review-thread AMD, leave
-  it unresolved (do **NOT** resolve) so F2's "Unresolved threads = 0"
-  gate blocks merge until the maintainer responds, and post a separate
-  hold comment explaining what you're waiting for. A regular-comment AMD
-  (CODEOWNER/required-reviewer feedback with no thread) cannot use that
-  gate structurally — instead post the hold comment stating you will
-  **not** merge until the decision appears, and stop. Either way, wait
-  for the response in a future E1 pass (see the transitions below).
-  E1 never snapshots a resolved thread, so an answer posted on a review
-  thread that another actor resolved goes unseen, though the gates still
-  block merge on that thread unless a trusted login resolved it (observed
-  2026-11-21 on PR `#5302`, where Copilot resolved one).
+- **Exception to immediate resolution**: leave a review-thread AMD
+  unresolved and post a hold comment; F2's "Unresolved threads = 0"
+  gate blocks merge until the maintainer responds. A regular-comment AMD
+  (CODEOWNER or required reviewer, no thread) has no structural gate; post
+  a hold comment saying you will **not** merge without a decision, and stop.
+  Resume on a later E1 pass. E1 cannot see a reply on a thread another actor
+  resolved, though merge stays blocked unless a trusted login resolved it
+  (observed 2026-11-21 on PR `#5302`).
   - Detect it from `threads.resolvedPendingDecisionIds` in the
     `idd-advisory-convergence` verdict, or from its reason or next action that
     says to reopen; both name only threads resolved by a login not confirmed
@@ -727,9 +723,9 @@ mixed cause stays on the normal E1 path.
 stricter subset — not an override path of its own.) A
 verify-then-confirm reply (analysis before the confirmation verb)
 isn't recognized, so #2125's override doesn't fire (recognized
-replies are unaffected). A repeating `missingThreads` entry that's a
-no-new-content advisory-bot reply needs a hold comment; stop instead
-of re-posting the disposition (#3324).
+replies are unaffected). Ack-only `missingThreads` (#5837): no repost;
+any Step 1 `embeddedFindings[]` entry with `uncoveredCount > 0` → E1;
+else apply F2's **Watermark before hold**; hold if listed.
 
 [needs-decision route]: ../../docs/idd-review-policy-profiles.md#needs-decision-deferral
 [wave gradient]: ../../docs/idd-review-policy-profiles.md#wave-gradient-urgency-defer
