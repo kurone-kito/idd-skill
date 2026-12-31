@@ -146,9 +146,10 @@ outside the selected roadmap graph.
   unresolved, report the PR, and continue to A2.
 - If any open or unresolved child or descendant has the configured
   blocked-by-human or needs-decision label, report the blocker and
-  continue to A2 or stop according to the normal ready-to-start
-  rules. Do not treat stale blocker labels on closed children as
-  audit blockers when their referenced descendants are resolved.
+  continue to A2; A3 applies its own readiness rules to each child,
+  including the configured `decisionSource` case. Do not treat stale
+  blocker labels on closed children as audit blockers when their
+  referenced descendants are resolved.
 - If an open leaf issue sits under an open nested roadmap, treat the
   nested roadmap and every ancestor roadmap on that provenance path as
   unresolved. Report the deepest blocking path and continue to A2.
@@ -208,10 +209,9 @@ Treat `stale` and `non-stale` in this section using the
   than task readiness. If an active non-stale claim uses any
   `{claim-id}` other than one already recorded by this current session
   before this check and now verified, do not mutate the roadmap; report
-  the claim and continue to A2 or stop according to the normal
-  ready-to-start rules. A matching agent ID alone is not ownership
-  proof, and neither is a token first learned by parsing the current
-  roadmap comments.
+  the claim and continue to A2. A matching agent ID alone is not
+  ownership proof, and neither is a token first learned by parsing the
+  current roadmap comments.
 - If the roadmap is unclaimed or stale, post and verify a normal
   `claimed-by` comment for the roadmap issue using a
   `roadmap-audit/<number>-<slug>` branch field. This is a logical
