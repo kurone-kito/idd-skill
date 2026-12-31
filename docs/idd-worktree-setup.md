@@ -177,10 +177,15 @@ will be lost. A host-isolated worktree follows the explicit exception
 in the [B1 phase instructions](../.github/instructions/idd-work.instructions.md#already-inside-a-host-isolated-worktree).
 
 For Claude Code's main session, start each Bash call that works in the
-sibling worktree with `cd <absolute worktree path> &&`, including each
+sibling worktree with `cd "<absolute worktree path>" &&`, including each
 self-check. Run check 3 and the overview cwd check in the same call as
-that `cd`, for example `cd <absolute worktree path> && git
-rev-parse --show-toplevel`. Pass absolute worktree paths to file tools.
+that `cd`, for example:
+
+```sh
+cd "<absolute worktree path>" && git rev-parse --show-toplevel
+```
+
+Pass absolute worktree paths to file tools.
 The main session carries a successful `cd` to a later Bash call only
 when the foreground command exits 0 and ends inside the project or an
 additional working directory. A sibling worktree outside those
@@ -195,8 +200,9 @@ check: report the denied command and mode as a setup problem. Use a
 permission mode that permits the cross-directory `cd` with `git`; in
 Manual mode with nobody to answer, or in `dontAsk` mode, the call can
 be denied. Do not try another command form after a denial. Starting the
-main session with `--add-dir <worktree-parent>` can preserve its cwd,
+main session with `--add-dir "<worktree-parent>"` can preserve its cwd,
 but this does not apply to subagents or remove the prompt for `git` in
 another directory. See the
 [Claude Code tools reference](https://code.claude.com/docs/en/tools-reference)
 and [permissions page](https://code.claude.com/docs/en/permissions).
+This guidance is preventive; no observed incident yet.
