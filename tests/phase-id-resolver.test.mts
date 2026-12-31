@@ -9,6 +9,7 @@ import {
   normalizePhaseIdToken,
   resolvePhaseId,
 } from '../src/scripts/phase-id-resolver.mts';
+import { readJson } from './test-utils.mts';
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
 
@@ -148,6 +149,33 @@ test('CLI prints canonical machine-facing output', () => {
   const parsed = JSON.parse(output);
   assert.equal(parsed.canonicalPhaseId, 'A4_5');
   assert.equal(parsed.matchedBy, 'legacy-alias');
+});
+
+// The deferred-watermark route is defined by the instruction files: when the E1
+// watermark is deferred, E3 with an empty list and E8 with no accepted item go
+// to E14, then E15, then E1. The schema audit's PHASE-GRAPH-NORMALIZED rule
+// checks that every edge names an existing node, not which edges exist, so
+// without this test either E14 edge could be removed with every other test
+// still passing (#5856). It is the one live-graph check in this suite: the
+// audit, which would be its natural home, is outside that issue's scope.
+test('the phase graph keeps the deferred-watermark route E3/E8 to E14 to E15 to E1', () => {
+  const graph = readJson('schemas/phase-graph.json') as {
+    nodes: Array<{ id: string; next: string[] }>;
+  };
+  const nextOf = (id: string): string[] => {
+    const node = graph.nodes.find((candidate) => candidate.id === id);
+    assert.ok(node, `phase graph has a node ${id}`);
+    return node.next;
+  };
+  for (const [from, to] of [
+    ['E3', 'E14'],
+    ['E8', 'E14'],
+    ['E14', 'E15'],
+    ['E15', 'E1'],
+  ] as const) {
+    const next = nextOf(from);
+    assert.ok(next.includes(to), `${from} leads to ${to}; next is [${next}]`);
+  }
 });
 
 // The live phase-graph normalization and resume-route agreements moved out of
