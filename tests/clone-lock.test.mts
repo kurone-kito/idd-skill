@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFile, execFileSync, spawnSync } from 'node:child_process';
+import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
 import {
   existsSync,
   mkdtempSync,
@@ -52,6 +52,163 @@ function setupRepo(): string {
 
 function teardown(primary: string): void {
   rmSync(primary, { recursive: true, force: true });
+}
+
+function startCliExec(
+  primary: string,
+  commandScript: string,
+  timeoutMs?: number,
+): ReturnType<typeof spawn> {
+  const args = [
+    CLI_PATH,
+    '--exec',
+    '--agent-id',
+    'agent-signal-test',
+    '--repo',
+    primary,
+  ];
+  if (timeoutMs !== undefined) args.push('--timeout-ms', String(timeoutMs));
+  args.push('--', process.execPath, '-e', commandScript);
+  return spawn(process.execPath, args, {
+    env: fixtureEnv(),
+    stdio: 'ignore',
+  });
+}
+
+async function waitForCondition(
+  condition: () => boolean,
+  description: string,
+  wrapper?: ReturnType<typeof spawn>,
+): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  while (!condition()) {
+    if (
+      wrapper !== undefined &&
+      (wrapper.exitCode !== null || wrapper.signalCode !== null)
+    ) {
+      throw new Error(`${description}; wrapper exited before it was ready`);
+    }
+    if (Date.now() >= deadline) {
+      throw new Error(`timed out waiting for ${description}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+function waitForProcessExit(
+  child: ReturnType<typeof spawn>,
+  timeoutMs = 10_000,
+): Promise<{ code: number | null; signal: NodeJS.Signals | null }> {
+  if (child.exitCode !== null || child.signalCode !== null) {
+    return Promise.resolve({ code: child.exitCode, signal: child.signalCode });
+  }
+  return new Promise((resolve, reject) => {
+    const cleanup = (): void => {
+      clearTimeout(timer);
+      child.off('error', onError);
+      child.off('exit', onExit);
+    };
+    const onError = (error: Error): void => {
+      cleanup();
+      reject(error);
+    };
+    const onExit = (
+      code: number | null,
+      signal: NodeJS.Signals | null,
+    ): void => {
+      cleanup();
+      resolve({ code, signal });
+    };
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(
+        new Error(
+          `timed out waiting for child process ${child.pid ?? '<unknown>'} to exit`,
+        ),
+      );
+    }, timeoutMs);
+    child.once('error', onError);
+    child.once('exit', onExit);
+  });
+}
+
+function isPidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false;
+    throw error;
+  }
+}
+
+async function stopPid(pid: number): Promise<void> {
+  try {
+    process.kill(pid, 'SIGKILL');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+  }
+  await waitForCondition(
+    () => !isPidAlive(pid),
+    `child process ${pid} to stop`,
+  );
+}
+
+function readyScript(readyPath: string, body: string): string {
+  return (
+    `const fs=require('node:fs');const ready=${JSON.stringify(readyPath)};` +
+    `const temp=ready+'.tmp';` +
+    `${body};fs.writeFileSync(temp,String(process.pid));fs.renameSync(temp,ready);`
+  );
+}
+
+async function assertSignalForwarded(
+  signal: NodeJS.Signals,
+  expectedStatus: number,
+): Promise<void> {
+  const primary = setupRepo();
+  let wrapper: ReturnType<typeof spawn> | null = null;
+  let wrapperExit: Promise<{
+    code: number | null;
+    signal: NodeJS.Signals | null;
+  }> | null = null;
+  let childPid: number | null = null;
+  try {
+    const readyPath = join(primary, 'child-ready.txt');
+    wrapper = startCliExec(
+      primary,
+      readyScript(readyPath, 'setInterval(()=>{},1000)'),
+    );
+    wrapperExit = waitForProcessExit(wrapper);
+    await waitForCondition(
+      () => existsSync(readyPath),
+      'wrapped child readiness file',
+      wrapper,
+    );
+    childPid = Number(readFileSync(readyPath, 'utf8'));
+    assert.ok(childPid > 0);
+    assert.equal(checkCloneLock(primary).present, true);
+
+    assert.equal(wrapper.kill(signal), true);
+    const exit = await wrapperExit;
+    assert.equal(exit.code, expectedStatus);
+    assert.equal(exit.signal, null);
+    assert.equal(checkCloneLock(primary).present, false);
+    assert.equal(isPidAlive(childPid), false);
+  } finally {
+    if (
+      wrapper !== null &&
+      wrapper.exitCode === null &&
+      wrapper.signalCode === null
+    ) {
+      wrapper.kill('SIGKILL');
+      await wrapperExit?.catch(() => undefined);
+    }
+    if (childPid !== null && isPidAlive(childPid)) {
+      await stopPid(childPid);
+    }
+    teardown(primary);
+  }
 }
 
 test('resolveCloneLockPath resolves to the shared git-common-dir, identically from the primary and a linked worktree', () => {
@@ -424,6 +581,222 @@ test('CLI: --exec propagates the wrapped command exit code and requires a `--` c
       },
     );
   } finally {
+    teardown(primary);
+  }
+});
+
+test(
+  'CLI: --exec forwards SIGTERM, waits for the child, then releases the lock',
+  { skip: process.platform === 'win32' },
+  async () => assertSignalForwarded('SIGTERM', 143),
+);
+
+test(
+  'CLI: --exec forwards SIGINT, waits for the child, then releases the lock',
+  { skip: process.platform === 'win32' },
+  async () => assertSignalForwarded('SIGINT', 130),
+);
+
+test(
+  'CLI: --exec forwards SIGHUP, waits for the child, then releases the lock',
+  { skip: process.platform === 'win32' },
+  async () => assertSignalForwarded('SIGHUP', 129),
+);
+
+test('CLI: --exec keeps the lock until a child that traps SIGTERM exits', {
+  skip: process.platform === 'win32',
+}, async () => {
+  const primary = setupRepo();
+  let wrapper: ReturnType<typeof spawn> | null = null;
+  let wrapperExit: Promise<{
+    code: number | null;
+    signal: NodeJS.Signals | null;
+  }> | null = null;
+  let childPid: number | null = null;
+  try {
+    const readyPath = join(primary, 'child-ready.txt');
+    const signalsPath = join(primary, 'child-signals.txt');
+    const childScript = readyScript(
+      readyPath,
+      `const signals=${JSON.stringify(signalsPath)};` +
+        `process.on('SIGTERM',()=>{fs.appendFileSync(signals,'SIGTERM\\n');` +
+        `setTimeout(()=>process.exit(0),1000)});` +
+        `process.on('SIGINT',()=>fs.appendFileSync(signals,'SIGINT\\n'));` +
+        'setInterval(()=>{},1000)',
+    );
+    wrapper = startCliExec(primary, childScript);
+    wrapperExit = waitForProcessExit(wrapper);
+    await waitForCondition(
+      () => existsSync(readyPath),
+      'wrapped child readiness file',
+      wrapper,
+    );
+    childPid = Number(readFileSync(readyPath, 'utf8'));
+    assert.ok(childPid > 0);
+
+    assert.equal(wrapper.kill('SIGTERM'), true);
+    await waitForCondition(
+      () =>
+        existsSync(signalsPath) &&
+        readFileSync(signalsPath, 'utf8').includes('SIGTERM'),
+      'child to record SIGTERM',
+      wrapper,
+    );
+    assert.equal(checkCloneLock(primary).present, true);
+
+    assert.equal(wrapper.kill('SIGINT'), true);
+    await waitForCondition(
+      () => readFileSync(signalsPath, 'utf8').includes('SIGTERM\nSIGINT\n'),
+      'child to record SIGINT after SIGTERM',
+      wrapper,
+    );
+    assert.equal(checkCloneLock(primary).present, true);
+
+    const exit = await wrapperExit;
+    assert.equal(exit.code, 143);
+    assert.equal(exit.signal, null);
+    assert.equal(checkCloneLock(primary).present, false);
+    assert.equal(isPidAlive(childPid), false);
+  } finally {
+    if (
+      wrapper !== null &&
+      wrapper.exitCode === null &&
+      wrapper.signalCode === null
+    ) {
+      wrapper.kill('SIGKILL');
+      await wrapperExit?.catch(() => undefined);
+    }
+    if (childPid !== null && isPidAlive(childPid)) {
+      await stopPid(childPid);
+    }
+    teardown(primary);
+  }
+});
+
+test('CLI: --exec preserves exit 7 and releases the lock when no signal arrives', async () => {
+  const primary = setupRepo();
+  let wrapper: ReturnType<typeof spawn> | null = null;
+  let wrapperExit: Promise<{
+    code: number | null;
+    signal: NodeJS.Signals | null;
+  }> | null = null;
+  try {
+    wrapper = startCliExec(primary, 'process.exit(7)');
+    wrapperExit = waitForProcessExit(wrapper);
+    const exit = await wrapperExit;
+    assert.equal(exit.code, 7);
+    assert.equal(exit.signal, null);
+    assert.equal(checkCloneLock(primary).present, false);
+  } finally {
+    if (
+      wrapper !== null &&
+      wrapper.exitCode === null &&
+      wrapper.signalCode === null
+    ) {
+      wrapper.kill('SIGKILL');
+      await wrapperExit?.catch(() => undefined);
+    }
+    teardown(primary);
+  }
+});
+
+test('CLI: SIGKILL leaves the lock and a second --exec times out', {
+  skip: process.platform === 'win32',
+}, async () => {
+  const primary = setupRepo();
+  let wrapper: ReturnType<typeof spawn> | null = null;
+  let wrapperExit: Promise<{
+    code: number | null;
+    signal: NodeJS.Signals | null;
+  }> | null = null;
+  let waiter: ReturnType<typeof spawn> | null = null;
+  let waiterExit: Promise<{
+    code: number | null;
+    signal: NodeJS.Signals | null;
+  }> | null = null;
+  let childPid: number | null = null;
+  try {
+    const readyPath = join(primary, 'child-ready.txt');
+    wrapper = startCliExec(
+      primary,
+      readyScript(readyPath, 'setInterval(()=>{},1000)'),
+    );
+    wrapperExit = waitForProcessExit(wrapper);
+    await waitForCondition(
+      () => existsSync(readyPath),
+      'wrapped child readiness file',
+      wrapper,
+    );
+    childPid = Number(readFileSync(readyPath, 'utf8'));
+    assert.ok(childPid > 0);
+
+    assert.equal(wrapper.kill('SIGKILL'), true);
+    const exit = await wrapperExit;
+    assert.equal(exit.signal, 'SIGKILL');
+    assert.equal(checkCloneLock(primary).present, true);
+
+    waiter = startCliExec(primary, 'process.exit(0)', 200);
+    waiterExit = waitForProcessExit(waiter);
+    const waiterResult = await waiterExit;
+    assert.equal(waiterResult.code, 3);
+    assert.equal(checkCloneLock(primary).present, true);
+  } finally {
+    if (
+      waiter !== null &&
+      waiter.exitCode === null &&
+      waiter.signalCode === null
+    ) {
+      waiter.kill('SIGKILL');
+      await waiterExit?.catch(() => undefined);
+    }
+    if (
+      wrapper !== null &&
+      wrapper.exitCode === null &&
+      wrapper.signalCode === null
+    ) {
+      wrapper.kill('SIGKILL');
+      await wrapperExit?.catch(() => undefined);
+    }
+    if (childPid !== null && isPidAlive(childPid)) {
+      await stopPid(childPid);
+    }
+    teardown(primary);
+  }
+});
+
+test('withCloneLock removes signal handlers when releasing its lock throws', async () => {
+  const primary = setupRepo();
+  const fs = require('node:fs') as typeof import('node:fs');
+  const originalUnlinkSync = fs.unlinkSync;
+  const releaseError = Object.assign(new Error('injected unlink failure'), {
+    code: 'EACCES',
+  });
+  const signals = ['SIGTERM', 'SIGINT', 'SIGHUP'] as const;
+  const listenersBefore = signals.map((signal) =>
+    process.listenerCount(signal),
+  );
+  try {
+    fs.unlinkSync = (() => {
+      throw releaseError;
+    }) as typeof fs.unlinkSync;
+    require('node:module').syncBuiltinESMExports();
+
+    await assert.rejects(
+      withCloneLock(primary, 'agent-a', process.execPath, [
+        '-e',
+        'process.exit(0)',
+      ]),
+      (error: unknown) => error === releaseError,
+    );
+    assert.equal(checkCloneLock(primary).present, true);
+    assert.deepEqual(
+      signals.map((signal) => process.listenerCount(signal)),
+      listenersBefore,
+    );
+  } finally {
+    fs.unlinkSync = originalUnlinkSync;
+    require('node:module').syncBuiltinESMExports();
+    rmSync(resolveCloneLockPath(primary), { force: true });
     teardown(primary);
   }
 });

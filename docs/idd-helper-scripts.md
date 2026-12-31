@@ -7605,6 +7605,10 @@ that runs it is
   set to `--repo`, then releases the lock even if the command fails,
   exiting with the command's own exit code; exits `3` if the lock
   could not be acquired within `--timeout-ms` (default 120000).
+  A `SIGTERM`, `SIGINT`, or `SIGHUP` to it is forwarded to the command:
+  the lock is released after the command has exited, and the exit code
+  is `128` plus the signal number. A `SIGKILL` or a host crash still
+  leaves the lock file.
 - `--check` reports `{ path, present, holder?, malformed?,
   holderAlive? }` read-only; `holderAlive` (diagnostic only, from
   `process.kill(pid, 0)`) reports whether the recorded holder still

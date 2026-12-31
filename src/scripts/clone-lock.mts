@@ -82,9 +82,16 @@
 // as contention adds no takeover, no removal, and no second coordination
 // path. POSIX behavior is unchanged: any error other than `EEXIST` is
 // thrown at once.
+//
+// When the `--exec` wrapper receives SIGTERM, SIGINT, or SIGHUP while its
+// child is running, it forwards the signal and waits for the child to exit
+// before releasing its own token-checked lock. This is the holder's normal
+// release, not stale-lock takeover; SIGKILL or a host crash still leaves the
+// lock file behind.
 
 import { execFileSync, spawn } from 'node:child_process';
 import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { constants as osConstants } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseCliArgs } from './cli-args.mts';
 import type { HelperCliResult } from './helper-cli-runner.mts';
@@ -110,6 +117,12 @@ const CLONE_LOCK_TOKEN_ENV = 'IDD_CLONE_LOCK_TOKEN';
 const DEFAULT_TIMEOUT_MS = 120_000;
 /** Delay between retry attempts while waiting for a held lock. */
 const POLL_INTERVAL_MS = 200;
+/** Signals that `--exec` forwards to its wrapped command. */
+const FORWARDED_SIGNALS: readonly NodeJS.Signals[] = [
+  'SIGTERM',
+  'SIGINT',
+  'SIGHUP',
+];
 /**
  * Windows only (#3679): how many times `acquireCloneLockAtPath` retries
  * after a create fails with `EPERM`/`EACCES` before it rethrows the error
@@ -547,7 +560,8 @@ export function checkCloneLock(repoPath: string): CheckCloneLockOutcome {
  * must not redirect the wrapped command at a different repository than
  * the one just locked), then release the lock -- even if the command
  * fails. Returns the command's exit code (`null` when it was killed by a
- * signal).
+ * signal), or 128 plus the first received signal's number when this wrapper
+ * receives SIGTERM, SIGINT, or SIGHUP while the command runs.
  */
 export async function withCloneLock(
   repoPath: string,
@@ -557,9 +571,25 @@ export async function withCloneLock(
   timeoutMs: number = DEFAULT_TIMEOUT_MS,
 ): Promise<number | null> {
   const handle = acquireCloneLock(repoPath, agentId, timeoutMs);
+  let child: ReturnType<typeof spawn> | null = null;
+  let forwardedSignal: NodeJS.Signals | null = null;
+  const handlers: Array<{ signal: NodeJS.Signals; handler: () => void }> = [];
   try {
-    return await new Promise<number | null>((resolve, reject) => {
-      const child = spawn(command, args, {
+    for (const signal of FORWARDED_SIGNALS) {
+      const handler = (): void => {
+        forwardedSignal ??= signal;
+        try {
+          child?.kill(signal);
+        } catch {
+          // Keep the lock until the child exits even if this platform cannot
+          // send the signal.
+        }
+      };
+      handlers.push({ signal, handler });
+      process.on(signal, handler);
+    }
+    const status = await new Promise<number | null>((resolve, reject) => {
+      child = spawn(command, args, {
         stdio: 'inherit',
         cwd: repoPath,
         env: {
@@ -568,11 +598,24 @@ export async function withCloneLock(
           [CLONE_LOCK_TOKEN_ENV]: handle.token,
         },
       });
-      child.once('error', reject);
+      child.once('error', (error) => {
+        // A failed signal delivery can emit `error` after spawn. The child
+        // may still be running, so only a spawn failure can release early.
+        if (child?.pid === undefined) reject(error);
+      });
       child.once('exit', (code) => resolve(code));
     });
+    return forwardedSignal === null
+      ? status
+      : 128 + (osConstants.signals[forwardedSignal] ?? 0);
   } finally {
-    releaseCloneLock(handle);
+    try {
+      releaseCloneLock(handle);
+    } finally {
+      for (const { signal, handler } of handlers) {
+        process.off(signal, handler);
+      }
+    }
   }
 }
 
@@ -683,7 +726,11 @@ Clone-scoped mutual-exclusion lock: serializes \`git worktree add\`,
 clone across concurrent sessions. \`--exec\` blocks (retrying) until the
 lock is acquired, runs <command> [args...] with stdio inherited and cwd
 set to --repo, then releases the lock -- even if the command fails --
-and exits with the command's own exit code. A held lock is NEVER taken
+and exits with the command's own exit code. A \`SIGTERM\`, \`SIGINT\`, or
+\`SIGHUP\` received while the command runs is forwarded to it; the lock is
+released after the command exits, and the wrapper exits with 128 plus the
+signal number. A \`SIGKILL\` or a host crash still leaves the lock file.
+A held lock is NEVER taken
 over automatically, regardless of how long it has been held: exits 3 if
 the lock could not be acquired within --timeout-ms (default 120000),
 naming the lock path and its recorded holder's pid in the error message.
