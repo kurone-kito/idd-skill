@@ -565,10 +565,10 @@ function makeRuleViolation(
         '',
       );
     case 'review-triage-repeating-advisory-hold':
-      return replaceFixtureText(
+      return replaceFixturePattern(
         documents,
         'idd-template/.github/instructions/idd-review-triage.instructions.md',
-        "A repeating `missingThreads` entry that's a no-new-content advisory-bot reply needs a hold comment; stop instead of re-posting the disposition (#3324).",
+        /Ack-only `missingThreads` \(#5837\): no repost; any Step 1 `embeddedFindings\[\]` entry with `uncoveredCount > 0` → E1; else apply F2's \*\*Watermark before hold\*\*; hold if listed\./,
         '',
       );
     case 'f2-ack-only-override-condition':

@@ -1147,7 +1147,7 @@ const RULES = [
     check({ text }) {
       for (const path of [REVIEW_TRIAGE, LIVE_REVIEW_TRIAGE]) {
         requirePhrases(path, collapsed(text(path)), [
-          "A repeating `missingThreads` entry that's a no-new-content advisory-bot reply needs a hold comment; stop instead of re-posting the disposition (#3324).",
+          "Ack-only `missingThreads` (#5837): no repost; any Step 1 `embeddedFindings[]` entry with `uncoveredCount > 0` → E1; else apply F2's **Watermark before hold**; hold if listed.",
         ]);
       }
     },
