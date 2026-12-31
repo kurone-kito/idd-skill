@@ -32,6 +32,7 @@ import {
   type CommandResult,
   createDefaultDeps,
   createDefaultRunner,
+  quotePosixShellArgument,
   runClaimIssue,
   runClaimPrechecks,
   worktreePathProblem,
@@ -3289,6 +3290,18 @@ test('a final assert that is not already_owned keep is claim-not-verified and ne
   });
 });
 
+test(
+  'quotePosixShellArgument round-trips apostrophes through a POSIX shell',
+  { skip: process.platform === 'win32' },
+  () => {
+    const values = ["repo's checkout", "helper's bundle", "worktree's path"];
+    const command = `set -- ${values.map(quotePosixShellArgument).join(' ')}; printf '%s\\0' "$@"`;
+    const result = spawnSync('sh', ['-c', command], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.stdout.split('\0').slice(0, -1), values);
+  },
+);
+
 test('a final assert retries no-verdict reads three times and preserves the claim', () => {
   withApplyFixture((fixture) => {
     const run = runApply(fixture, {
@@ -3304,6 +3317,9 @@ test('a final assert retries no-verdict reads three times and preserves the clai
     assert.match(report.nextAction ?? '', /resume-claim-routing\.mjs/);
     assert.match(report.nextAction ?? '', /'--agent-id' 'claude-0a1b2c3d'/);
     assert.match(report.nextAction ?? '', /authoring-hold reassertion/);
+    assert.match(report.nextAction ?? '', /lost-claim-cleanup/);
+    assert.match(report.nextAction ?? '', /activation-nonce-mismatch/);
+    assert.match(report.nextAction ?? '', /unclaimed-by/);
     assert.equal(report.lostClaimCleanupRequired, false);
     assert.equal(run.sleepCalls.at(-1), run.sleepCalls.at(-2));
     assert.ok((run.sleepCalls.at(-1) ?? 0) > 0);
@@ -4096,6 +4112,8 @@ test('the help text documents the flags and no longer says the helper deletes no
     '--confirmation <owner>/<repo>#<number>',
     '--decision <id>',
     'b1-preserve-failed',
+    'lost-claim-cleanup',
+    'activation-nonce-mismatch',
   ]) {
     assert.ok(stdout.includes(needle), needle);
   }

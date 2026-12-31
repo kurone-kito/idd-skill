@@ -6802,12 +6802,16 @@ path](../.github/instructions/idd-suitability.instructions.md#mutation-policy-an
      total, stopping at the first printed verdict regardless of its value.
      Three no-verdict runs remain `claim-not-verified`; the report includes
      the run count and a manual assertion command as `nextAction`, and does
-     not request lost-claim cleanup. Continue Claim verification step 5 and
-     B1 Step 3 only if the manual assertion reports `already_owned` / `keep`.
-     The command uses the active helper bundle path and quotes each argument,
-     so it also works when helper scripts are not copied into the adopter
-     checkout. After an authoring-hold reassertion, continue the hold/release
-     decision only when the manual assertion reports `already_owned` / `keep`.
+     not request lost-claim cleanup before its verdict is known. Continue Claim
+     verification step 5 and B1 Step 3 only if the manual assertion reports
+     `already_owned` / `keep`. The command uses the active helper bundle path
+     and quotes each argument, so it also works when helper scripts are not
+     copied into the adopter checkout. After an authoring-hold reassertion,
+     continue the hold/release decision only when the manual assertion reports
+     `already_owned` / `keep`. If it prints a lost verdict, follow
+     `lost-claim-cleanup` (`idd-claim.instructions.md`) for this claim ID. Do
+     not run cleanup or post `unclaimed-by` before a printed lost verdict, and
+     never post `unclaimed-by` for `activation-nonce-mismatch`.
      This protects a valid claim after a transient unreadable assertion,
      as observed in issue `#5744`.
   7. A second hold check. A hold, or an unreadable label, first checks the

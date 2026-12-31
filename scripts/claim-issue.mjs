@@ -2751,6 +2751,9 @@ function assertClaim(state) {
  * `already_owned` with `keep` verifies the claim; the verdict is read on every
  * exit. Used after the settle delay, and again before any release.
  */
+export function quotePosixShellArgument(value) {
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
 function checkFinalAssert(state) {
   const identity = state.identity;
   if (identity === null) {
@@ -2806,7 +2809,7 @@ function checkFinalAssert(state) {
     typeof verdict.state !== 'string' ||
     typeof verdict.action !== 'string';
   if (noVerdict) {
-    const quote = (value) => `'${value.replaceAll("'", `"'"'`)}'`;
+    const quote = quotePosixShellArgument;
     const command = [
       process.execPath,
       state.deps.childScript('resume-claim-routing.mjs'),
@@ -2824,7 +2827,7 @@ function checkFinalAssert(state) {
     ]
       .map(quote)
       .join(' ');
-    const manual = `Run this read-only assertion from ${quote(state.primary)}: cd ${quote(state.primary)} && ${command}. For a fresh claim, continue Claim verification step 5 and B1 Step 3 only if it reports already_owned / keep. For an authoring-hold reassertion, continue the hold/release decision only if it reports already_owned / keep.`;
+    const manual = `Run this read-only assertion from ${quote(state.primary)}: cd ${quote(state.primary)} && ${command}. For a fresh claim, continue Claim verification step 5 and B1 Step 3 only if it reports already_owned / keep. For an authoring-hold reassertion, continue the hold/release decision only if it reports already_owned / keep. If it prints a lost verdict, follow lost-claim-cleanup (idd-claim.instructions.md) for this claim ID. Do not run cleanup or post unclaimed-by before a printed lost verdict, and never post unclaimed-by for activation-nonce-mismatch.`;
     return applyFail(
       'claim-not-verified',
       manual,
@@ -3339,7 +3342,8 @@ exists, a failure keeps the worktree, its branch, and the worktree-local claim
 lock; the report's nextAction says what to run next. A final assert that
 prints no verdict is retried up to three times after claim.verifySettleDelay;
 if it remains unreadable, run the read-only assert by hand and do not release
-or clean up the claim until its verdict is known.
+or clean up the claim until its verdict is known. If it prints a lost verdict,
+follow lost-claim-cleanup; never post unclaimed-by for activation-nonce-mismatch.
 The report's nextAction quotes the assertion command from the active helper
 bundle; after a hold reassertion, it resumes the hold/release decision only
 when that assertion reports already_owned / keep.
