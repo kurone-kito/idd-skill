@@ -3356,6 +3356,32 @@ test('a final assert retry accepts an already_owned keep verdict', () => {
   });
 });
 
+test('a final assert accepts an already_owned keep verdict on the third run', () => {
+  withApplyFixture((fixture) => {
+    const run = runApply(fixture, {
+      assertResults: [
+        { status: 1, stdout: '', stderr: '' },
+        { status: 1, stdout: '{', stderr: '' },
+        OWNED,
+      ],
+    });
+    assert.equal(exitOf(run.result), 0, run.stderr);
+    const report = run.report;
+    assert.ok(report);
+    assert.match(stepOf(report, 'assert')?.detail ?? '', /run 3 of 3/);
+    assert.equal(
+      run.log.filter((entry) => entry.includes('--assert')).length,
+      3,
+    );
+    assert.deepEqual(
+      run.assertEvents
+        .slice(-5)
+        .map((event) => (event === 'assert' ? event : 'sleep')),
+      ['assert', 'sleep', 'assert', 'sleep', 'assert'],
+    );
+  });
+});
+
 test('a no-verdict hold reassert stops without releasing or requiring cleanup', () => {
   withApplyFixture((fixture) => {
     const run = runApply(fixture, {
