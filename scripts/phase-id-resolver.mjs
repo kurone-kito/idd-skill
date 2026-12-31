@@ -5,11 +5,11 @@
 // source named above by `pnpm run build`. Edit the .mts source, never
 // the generated .mjs. See docs/typescript-sources.md.
 // Canonical machine-facing phase IDs. This set must cover every phase route
-// `resume-route-selection` can emit (documented enum
-// `D1|D4|E1|E15|Esync|F1|F2|stop`) so a route the resume helper selects always
-// resolves here instead of throwing `unknown_phase_id`;
-// `tests/phase-id-resolver.test.mts` guards that union. `Esync` (the E-phase
-// branch-resync route) is therefore listed below. Two deliberate boundaries:
+// `resume-route-selection` can emit (its documented route enum; the
+// RESUME-ROUTE-ENUM rule of the schema audit compares the live one) so a route
+// the resume helper selects always resolves here instead of throwing
+// `unknown_phase_id`. `Esync` (the E-phase branch-resync route) is therefore
+// listed below. Three deliberate boundaries:
 //   - `stop` is a terminal control signal (stop-and-report), not a phase, so it
 //     is intentionally NOT canonical and resolves to `unknown_phase_id`.
 //   - bare `A` is the collapsed routing-graph-only node in
@@ -17,6 +17,10 @@
 //     this list enumerates the concrete discovery sub-phases `A0..A5` instead,
 //     so bare `A` is intentionally non-canonical (it resolves to
 //     `unknown_phase_id`) rather than being added here.
+//   - `D3.5`, `D3.6`, and `D3.7` are checkpoints inside D3 and have no ID of
+//     their own today, so they resolve to `unknown_phase_id`.
+//     `docs/phase-reorder-proposal.md` records the names planned for them; do
+//     not add IDs for them here.
 import { parseCliArgs } from './cli-args.mjs';
 import {
   applyHelperCliOutcomeWhenDisabled,
@@ -29,6 +33,7 @@ const DEFAULT_CANONICAL_PHASE_IDS = [
   'A0',
   'A0_O',
   'A0_T',
+  'A0_C',
   'A1',
   'A1_5',
   'A2',
@@ -77,6 +82,7 @@ const DEFAULT_CANONICAL_PHASE_IDS = [
 const DEFAULT_LEGACY_ALIASES = {
   A0_O: ['A0-O', 'A0O'],
   A0_T: ['A0-T', 'A0T'],
+  A0_C: ['A0-C', 'A0C'],
   A1_5: ['A1.5', 'A1-5', 'A15'],
   A3_5: ['A3.5', 'A3-5', 'A35'],
   A4_5: ['A4.5', 'A4-5', 'A45'],
