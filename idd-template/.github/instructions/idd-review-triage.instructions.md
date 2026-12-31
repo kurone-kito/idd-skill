@@ -723,8 +723,10 @@ stricter subset — not an override path of its own.) A
 verify-then-confirm reply (analysis before the confirmation verb)
 isn't recognized, so #2125's override doesn't fire (recognized
 replies are unaffected). Repeating no-new-content advisory-bot
-`missingThreads`: don't re-post disposition (#3324); apply F2's
-**Watermark before hold**; if it remains, hold.
+`missingThreads`: don't re-post disposition (#3324); if any Step 1
+`embeddedFindings` entry has `uncoveredCount` above zero, return to E1
+(observed in issue #5837); otherwise apply F2's **Watermark before hold**;
+if it remains, hold.
 
 [needs-decision route]: ../../docs/idd-review-policy-profiles.md#needs-decision-deferral
 [wave gradient]: ../../docs/idd-review-policy-profiles.md#wave-gradient-urgency-defer
