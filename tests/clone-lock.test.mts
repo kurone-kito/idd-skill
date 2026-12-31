@@ -59,6 +59,20 @@ function startCliExec(
   commandScript: string,
   timeoutMs?: number,
 ): ReturnType<typeof spawn> {
+  return startCliCommand(
+    primary,
+    process.execPath,
+    ['-e', commandScript],
+    timeoutMs,
+  );
+}
+
+function startCliCommand(
+  primary: string,
+  command: string,
+  commandArgs: string[],
+  timeoutMs?: number,
+): ReturnType<typeof spawn> {
   const args = [
     CLI_PATH,
     '--exec',
@@ -68,7 +82,7 @@ function startCliExec(
     primary,
   ];
   if (timeoutMs !== undefined) args.push('--timeout-ms', String(timeoutMs));
-  args.push('--', process.execPath, '-e', commandScript);
+  args.push('--', command, ...commandArgs);
   return spawn(process.execPath, args, {
     env: fixtureEnv(),
     stdio: 'ignore',
@@ -135,9 +149,25 @@ function waitForProcessExit(
 function isPidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
-    return true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false;
+    throw error;
+  }
+  if (process.platform !== 'linux') return true;
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    const commandEnd = stat.lastIndexOf(')');
+    return (
+      commandEnd < 0 ||
+      !['Z', 'X'].includes(
+        stat
+          .slice(commandEnd + 2)
+          .trim()
+          .split(/\s+/)[0] ?? '',
+      )
+    );
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
     throw error;
   }
 }
@@ -602,6 +632,133 @@ test(
   { skip: process.platform === 'win32' },
   async () => assertSignalForwarded('SIGHUP', 129),
 );
+
+test('CLI: --exec signals shell descendants before releasing the lock', {
+  skip: process.platform === 'win32',
+}, async () => {
+  const primary = setupRepo();
+  let wrapper: ReturnType<typeof spawn> | null = null;
+  let wrapperExit: Promise<{
+    code: number | null;
+    signal: NodeJS.Signals | null;
+  }> | null = null;
+  let descendantPid: number | null = null;
+  try {
+    const descendantPath = join(primary, 'descendant-pid.txt');
+    wrapper = startCliCommand(primary, 'sh', [
+      '-c',
+      'sleep 60 & echo $! > "$1"; wait',
+      'sh',
+      descendantPath,
+    ]);
+    wrapperExit = waitForProcessExit(wrapper);
+    await waitForCondition(
+      () => existsSync(descendantPath),
+      'shell descendant readiness file',
+      wrapper,
+    );
+    descendantPid = Number(readFileSync(descendantPath, 'utf8'));
+    assert.ok(descendantPid > 0);
+    assert.equal(checkCloneLock(primary).present, true);
+
+    assert.equal(wrapper.kill('SIGTERM'), true);
+    const exit = await wrapperExit;
+    assert.equal(exit.code, 143);
+    assert.equal(exit.signal, null);
+    assert.equal(isPidAlive(descendantPid), false);
+    assert.equal(checkCloneLock(primary).present, false);
+  } finally {
+    if (
+      wrapper !== null &&
+      wrapper.exitCode === null &&
+      wrapper.signalCode === null
+    ) {
+      wrapper.kill('SIGKILL');
+      await wrapperExit?.catch(() => undefined);
+    }
+    if (descendantPid !== null && isPidAlive(descendantPid)) {
+      await stopPid(descendantPid);
+    }
+    teardown(primary);
+  }
+});
+
+test('CLI: --exec keeps the lock until a signaled descendant exits', {
+  skip: process.platform === 'win32',
+}, async () => {
+  const primary = setupRepo();
+  let wrapper: ReturnType<typeof spawn> | null = null;
+  let wrapperExit: Promise<{
+    code: number | null;
+    signal: NodeJS.Signals | null;
+  }> | null = null;
+  let parentPid: number | null = null;
+  let descendantPid: number | null = null;
+  try {
+    const parentPath = join(primary, 'parent-pid.txt');
+    const descendantPath = join(primary, 'descendant-pid.txt');
+    const signalPath = join(primary, 'descendant-signal.txt');
+    const descendantScript =
+      `const fs=require('node:fs');` +
+      `process.on('SIGTERM',()=>{fs.writeFileSync(${JSON.stringify(signalPath)},'SIGTERM');` +
+      'setTimeout(()=>process.exit(0),3000)});' +
+      `fs.writeFileSync(${JSON.stringify(descendantPath)},String(process.pid));` +
+      'setInterval(()=>{},1000)';
+    const parentScript =
+      `const fs=require('node:fs');const {spawn}=require('node:child_process');` +
+      `fs.writeFileSync(${JSON.stringify(parentPath)},String(process.pid));` +
+      `spawn(process.execPath,['-e',${JSON.stringify(descendantScript)}],{stdio:'ignore'});` +
+      'setInterval(()=>{},1000)';
+    wrapper = startCliExec(primary, parentScript);
+    wrapperExit = waitForProcessExit(wrapper);
+    await waitForCondition(
+      () => existsSync(parentPath) && existsSync(descendantPath),
+      'command and descendant readiness files',
+      wrapper,
+    );
+    parentPid = Number(readFileSync(parentPath, 'utf8'));
+    descendantPid = Number(readFileSync(descendantPath, 'utf8'));
+    assert.ok(parentPid > 0);
+    assert.ok(descendantPid > 0);
+    assert.equal(checkCloneLock(primary).present, true);
+
+    assert.equal(wrapper.kill('SIGTERM'), true);
+    await waitForCondition(
+      () => existsSync(signalPath),
+      'descendant to record SIGTERM',
+      wrapper,
+    );
+    await waitForCondition(
+      () => parentPid !== null && !isPidAlive(parentPid),
+      'direct child to stop while its descendant is still running',
+      wrapper,
+    );
+    assert.equal(descendantPid !== null && isPidAlive(descendantPid), true);
+    assert.equal(checkCloneLock(primary).present, true);
+
+    const exit = await wrapperExit;
+    assert.equal(exit.code, 143);
+    assert.equal(exit.signal, null);
+    assert.equal(isPidAlive(descendantPid), false);
+    assert.equal(checkCloneLock(primary).present, false);
+  } finally {
+    if (
+      wrapper !== null &&
+      wrapper.exitCode === null &&
+      wrapper.signalCode === null
+    ) {
+      wrapper.kill('SIGKILL');
+      await wrapperExit?.catch(() => undefined);
+    }
+    if (parentPid !== null && isPidAlive(parentPid)) {
+      await stopPid(parentPid);
+    }
+    if (descendantPid !== null && isPidAlive(descendantPid)) {
+      await stopPid(descendantPid);
+    }
+    teardown(primary);
+  }
+});
 
 test('CLI: --exec keeps the lock until a child that traps SIGTERM exits', {
   skip: process.platform === 'win32',
