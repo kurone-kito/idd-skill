@@ -32,6 +32,8 @@ import {
   type CommandResult,
   createDefaultDeps,
   createDefaultRunner,
+  quotePosixShellArgument,
+  quotePowerShellArgument,
   runClaimIssue,
   runClaimPrechecks,
   worktreePathProblem,
@@ -1317,6 +1319,8 @@ test('--help prints usage, exits 0, and runs nothing', () => {
   assert.match(stdout, /^Usage:/);
   assert.match(stdout, /issue-state/);
   assert.match(stdout, /issue-closed/);
+  assert.match(stdout, /active helper/);
+  assert.match(stdout, /hold\/release decision/);
   assert.deepEqual(record.calls, []);
 });
 
@@ -1713,6 +1717,8 @@ interface ApplyScenario {
   /** The answer of every fresh-claim gate read without `--own-worktree` (default: claimable). */
   gate?: CommandResult;
   assert?: CommandResult;
+  /** One response per final assert invocation, including hold reassertions. */
+  assertResults?: CommandResult[];
   recordTokensFails?: boolean;
   acquireFails?: boolean;
   lockTimeout?: boolean;
@@ -1794,6 +1800,8 @@ interface ApplyRun {
   comments: { login: string; body: string }[];
   /** The working directory of each `claim-lock` call, in call order. */
   claimLockDirectories: string[];
+  sleepCalls: number[];
+  assertEvents: string[];
 }
 
 function exitOf(result: HelperCliResult): number {
@@ -1975,6 +1983,8 @@ function runApply(
   let matchingRefsCalls = 0;
   let localCalls = 0;
   let assertCalls = 0;
+  const sleepCalls: number[] = [];
+  const assertEvents: string[] = [];
   let readTokensCalls = 0;
   const labelReads = [...(scenario.labelReads ?? [])];
   const outcomes = new Map<string, PostOutcome[]>(
@@ -2130,6 +2140,8 @@ function runApply(
     if (script === 'resume-claim-routing.mjs') {
       if (rest.includes('--assert')) {
         assertCalls += 1;
+        const queued = scenario.assertResults?.shift();
+        if (queued !== undefined) return queued;
         if (scenario.assertFailsAfterFirst && assertCalls > 1) {
           return {
             status: 1,
@@ -2295,6 +2307,9 @@ function runApply(
       const script = basename(String(args[0] ?? ''));
       const rest = args.slice(1);
       log.push(`${script} ${rest.join(' ')}`);
+      if (script === 'resume-claim-routing.mjs' && rest.includes('--assert')) {
+        assertEvents.push('assert');
+      }
       if (script === 'claim-lock.mjs') {
         claimLockDirectories.push(options?.cwd ?? '');
       }
@@ -2327,7 +2342,10 @@ function runApply(
           }
         : LOCAL_ABSENT;
     },
-    sleepMs: () => undefined,
+    sleepMs: (ms) => {
+      sleepCalls.push(ms);
+      assertEvents.push(`sleep:${ms}`);
+    },
     now: () => NOW,
     mintClaimId: () => CLAIM_ID,
     mintNonce: () => NONCE,
@@ -2362,6 +2380,8 @@ function runApply(
     posts,
     comments,
     claimLockDirectories,
+    sleepCalls,
+    assertEvents,
   };
 }
 
@@ -3271,6 +3291,170 @@ test('a final assert that is not already_owned keep is claim-not-verified and ne
   });
 });
 
+test('quotePosixShellArgument round-trips apostrophes through a POSIX shell', {
+  skip: process.platform === 'win32',
+}, () => {
+  const values = ["repo's checkout", "helper's bundle", "worktree's path"];
+  const command = `set -- ${values.map(quotePosixShellArgument).join(' ')}; printf '%s\\0' "$@"`;
+  const result = spawnSync('sh', ['-c', command], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.stdout.split('\0').slice(0, -1), values);
+});
+
+test('quotePowerShellArgument doubles PowerShell apostrophe delimiters', () => {
+  const values = ["repo's checkout", 'left‘middle’right'];
+  assert.deepEqual(values.map(quotePowerShellArgument), [
+    "'repo''s checkout'",
+    "'left‘‘middle’’right'",
+  ]);
+});
+
+test('quotePowerShellArgument round-trips apostrophe delimiters', {
+  skip: process.platform !== 'win32',
+}, () => {
+  const values = ["repo's checkout", 'left‘middle’right'];
+  const command = `$values = @(${values.map(quotePowerShellArgument).join(', ')}); [Console]::Out.Write(($values -join [char]0))`;
+  const result = spawnSync(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-Command', command],
+    { encoding: 'utf8', windowsHide: true },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.stdout.split('\0'), values);
+});
+
+test('a final assert retries no-verdict reads three times and preserves the claim', () => {
+  withApplyFixture((fixture) => {
+    const run = runApply(fixture, {
+      assertResults: [
+        { status: 1, stdout: '', stderr: 'temporary output gap' },
+        { status: 1, stdout: '{', stderr: '' },
+        { status: 1, stdout: JSON.stringify({ state: 'stale' }), stderr: '' },
+      ],
+    });
+    const report = assertStopped(run, 'claim-not-verified');
+    assert.match(run.report?.steps.at(-1)?.detail ?? '', /after 3 of 3 runs/);
+    assert.match(report.nextAction ?? '', /cd '.*primary'/);
+    assert.match(
+      report.nextAction ?? '',
+      /Set-Location -LiteralPath '.*primary'/,
+    );
+    assert.match(report.nextAction ?? '', /resume-claim-routing\.mjs/);
+    assert.match(report.nextAction ?? '', /'--agent-id' 'claude-0a1b2c3d'/);
+    assert.match(report.nextAction ?? '', /authoring-hold reassertion/);
+    assert.match(report.nextAction ?? '', /lost-claim-cleanup/);
+    assert.match(report.nextAction ?? '', /activation-nonce-mismatch/);
+    assert.match(report.nextAction ?? '', /unclaimed-by/);
+    assert.equal(report.lostClaimCleanupRequired, false);
+    assert.equal(run.sleepCalls.at(-1), run.sleepCalls.at(-2));
+    assert.ok((run.sleepCalls.at(-1) ?? 0) > 0);
+    assert.deepEqual(
+      run.assertEvents
+        .slice(-5)
+        .map((event) => (event === 'assert' ? event : 'sleep')),
+      ['assert', 'sleep', 'assert', 'sleep', 'assert'],
+    );
+    assert.equal(
+      run.posts.some((post) => post.type === 'unclaim'),
+      false,
+    );
+  });
+});
+
+test('a final assert stops retrying as soon as a printed non-success verdict appears', () => {
+  withApplyFixture((fixture) => {
+    const run = runApply(fixture, {
+      assertResults: [
+        { status: 1, stdout: '', stderr: '' },
+        {
+          status: 1,
+          stdout: JSON.stringify({ state: 'stale', action: 'takeover' }),
+          stderr: '',
+        },
+      ],
+    });
+    assertStopped(run, 'claim-not-verified');
+    assert.equal(
+      run.log.filter((entry) => entry.includes('--assert')).length,
+      2,
+    );
+  });
+});
+
+test('a final assert retry accepts an already_owned keep verdict', () => {
+  withApplyFixture((fixture) => {
+    const run = runApply(fixture, {
+      assertResults: [{ status: 1, stdout: '', stderr: '' }, OWNED],
+    });
+    assert.equal(exitOf(run.result), 0, run.stderr);
+    const report = run.report;
+    assert.ok(report);
+    assert.match(stepOf(report, 'assert')?.detail ?? '', /run 2 of 3/);
+    assert.equal(
+      run.log.filter((entry) => entry.includes('--assert')).length,
+      2,
+    );
+  });
+});
+
+test('a final assert accepts an already_owned keep verdict on the third run', () => {
+  withApplyFixture((fixture) => {
+    const run = runApply(fixture, {
+      assertResults: [
+        { status: 1, stdout: '', stderr: '' },
+        { status: 1, stdout: '{', stderr: '' },
+        OWNED,
+      ],
+    });
+    assert.equal(exitOf(run.result), 0, run.stderr);
+    const report = run.report;
+    assert.ok(report);
+    assert.match(stepOf(report, 'assert')?.detail ?? '', /run 3 of 3/);
+    assert.equal(
+      run.log.filter((entry) => entry.includes('--assert')).length,
+      3,
+    );
+    assert.deepEqual(
+      run.assertEvents
+        .slice(-5)
+        .map((event) => (event === 'assert' ? event : 'sleep')),
+      ['assert', 'sleep', 'assert', 'sleep', 'assert'],
+    );
+  });
+});
+
+test('a no-verdict hold reassert stops without releasing or requiring cleanup', () => {
+  withApplyFixture((fixture) => {
+    const run = runApply(fixture, {
+      labelReads: [[], ['status:authoring']],
+      assertResults: [
+        OWNED,
+        { status: 1, stdout: '', stderr: '' },
+        { status: 1, stdout: '', stderr: '' },
+        { status: 1, stdout: '', stderr: '' },
+      ],
+    });
+    const report = assertStopped(run, 'recovery-hold');
+    assert.match(report.nextAction ?? '', /resume-claim-routing\.mjs/);
+    assert.match(report.nextAction ?? '', /hold\/release decision/);
+    assert.equal(report.lostClaimCleanupRequired, false);
+    assert.equal(
+      run.log.filter((entry) => entry.includes('--assert')).length,
+      4,
+    );
+    assert.deepEqual(
+      run.assertEvents
+        .slice(-5)
+        .map((event) => (event === 'assert' ? event : 'sleep')),
+      ['assert', 'sleep', 'assert', 'sleep', 'assert'],
+    );
+    assert.equal(
+      run.posts.some((post) => post.type === 'unclaim'),
+      false,
+    );
+  });
+});
+
 test('a hold that appears after the verify releases the claim, and the release is verified', () => {
   withApplyFixture((fixture) => {
     const run = runApply(fixture, { labelReads: [[], ['status:authoring']] });
@@ -3963,6 +4147,10 @@ test('the help text documents the flags and no longer says the helper deletes no
     '--confirmation <owner>/<repo>#<number>',
     '--decision <id>',
     'b1-preserve-failed',
+    'lost-claim-cleanup',
+    'activation-nonce-mismatch',
+    'prints no verdict is retried up to three times after claim.verifySettleDelay;',
+    'run the read-only assert by hand and do not release',
   ]) {
     assert.ok(stdout.includes(needle), needle);
   }

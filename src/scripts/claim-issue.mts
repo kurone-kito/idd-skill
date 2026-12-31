@@ -3232,7 +3232,18 @@ function acquireLock(state: ApplyState): ApplyOutcome {
   );
 }
 
-/** The final assert, after the settle delay. Only `already_owned` with `keep` verifies the claim. */
+export function quotePosixShellArgument(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+export function quotePowerShellArgument(value: string): string {
+  return `'${value
+    .replaceAll("'", "''")
+    .replaceAll('‘', '‘‘')
+    .replaceAll('’', '’’')}'`;
+}
+
+/** Run the final claim assertion after its settle delay. */
 function assertClaim(state: ApplyState): ApplyOutcome {
   state.deps.sleepMs(state.settleMs);
   return checkFinalAssert(state);
@@ -3252,9 +3263,54 @@ function checkFinalAssert(state: ApplyState): ApplyOutcome {
       'no worktree identity exists',
     );
   }
-  const assert = state.deps.run(
-    process.execPath,
-    [
+  const args = [
+    state.deps.childScript('resume-claim-routing.mjs'),
+    '--issue',
+    String(state.issue),
+    '--assert',
+    '--claim-id',
+    identity.claimId,
+    '--agent-id',
+    identity.agentId,
+    '--nonce',
+    identity.nonce,
+    '--worktree',
+    identity.worktree,
+  ];
+  let assert: CommandResult | null = null;
+  let verdict: Record<string, unknown> | null = null;
+  let attempts = 0;
+  for (; attempts < 3; attempts += 1) {
+    assert = state.deps.run(process.execPath, args, { cwd: state.primary });
+    verdict = parseJsonObject(assert.stdout);
+    if (
+      verdict !== null &&
+      typeof verdict.state === 'string' &&
+      typeof verdict.action === 'string'
+    ) {
+      attempts += 1;
+      break;
+    }
+    if (attempts < 2) state.deps.sleepMs(state.settleMs);
+  }
+  if (assert === null) throw new Error('final assert did not run');
+  if (
+    assert.status === 0 &&
+    verdict !== null &&
+    verdict.state === 'already_owned' &&
+    verdict.action === 'keep'
+  ) {
+    return applyPass(
+      `the final assert says already_owned / keep (run ${attempts} of 3)`,
+    );
+  }
+  const noVerdict =
+    verdict === null ||
+    typeof verdict.state !== 'string' ||
+    typeof verdict.action !== 'string';
+  if (noVerdict) {
+    const args = [
+      process.execPath,
       state.deps.childScript('resume-claim-routing.mjs'),
       '--issue',
       String(state.issue),
@@ -3267,19 +3323,16 @@ function checkFinalAssert(state: ApplyState): ApplyOutcome {
       identity.nonce,
       '--worktree',
       identity.worktree,
-    ],
-    { cwd: state.primary },
-  );
-  // The helper prints its verdict on every exit; the status only says whether
-  // the claim is verified, so the JSON is read either way.
-  const verdict = parseJsonObject(assert.stdout);
-  if (
-    assert.status === 0 &&
-    verdict !== null &&
-    verdict.state === 'already_owned' &&
-    verdict.action === 'keep'
-  ) {
-    return applyPass('the final assert says already_owned / keep');
+    ];
+    const posixCommand = args.map(quotePosixShellArgument).join(' ');
+    const powershellCommand = args.map(quotePowerShellArgument).join(' ');
+    const manual = `Run this read-only assertion in a POSIX shell from ${quotePosixShellArgument(state.primary)}: \`cd ${quotePosixShellArgument(state.primary)} && ${posixCommand}\`. In PowerShell, run: \`Set-Location -LiteralPath ${quotePowerShellArgument(state.primary)}; & ${powershellCommand}\`. For a fresh claim, continue Claim verification step 5 and B1 Step 3 only when the command exits 0 and reports already_owned / keep. For an authoring-hold reassertion, continue the hold/release decision only when the command exits 0 and reports already_owned / keep. If it prints a lost verdict, follow lost-claim-cleanup (idd-claim.instructions.md) for this claim ID. Do not run cleanup or post unclaimed-by before a printed lost verdict, and never post unclaimed-by for activation-nonce-mismatch.`;
+    return applyFail(
+      'claim-not-verified',
+      manual,
+      `resume-claim-routing --assert printed no verdict after ${attempts} of 3 runs (last status ${describeStatus(assert)})`,
+      { lost: false },
+    );
   }
   const reason =
     verdict !== null && typeof verdict.reason === 'string'
@@ -3344,10 +3397,13 @@ function recheckHoldAfterVerify(state: ApplyState): ApplyOutcome {
   }
   const reassert = checkFinalAssert(state);
   if (!reassert.ok) {
+    const nextAction =
+      reassert.failure.lost === false ? reassert.failure.nextAction : holdStop;
     return applyFail(
       'recovery-hold',
-      holdStop,
+      nextAction,
       `${cause}; before the release the claim did not verify again: ${reassert.failure.detail}`,
+      reassert.failure.lost === false ? { lost: false } : {},
     );
   }
   postMarker(state, [
@@ -3821,7 +3877,14 @@ reads the authoring label only; the owner-marker log replay is not done
 
 Without --preserve-b1-leftovers the helper deletes nothing. Once the worktree
 exists, a failure keeps the worktree, its branch, and the worktree-local claim
-lock; the report's nextAction says what to run next (lost-claim-cleanup).
+lock; the report's nextAction says what to run next. A final assert that
+prints no verdict is retried up to three times after claim.verifySettleDelay;
+if it remains unreadable, run the read-only assert by hand and do not release
+or clean up the claim until its verdict is known. If it prints a lost verdict,
+follow lost-claim-cleanup; never post unclaimed-by for activation-nonce-mismatch.
+The report's nextAction quotes the assertion command from the active helper
+bundle; after a hold reassertion, it resumes the hold/release decision only
+when that assertion reports already_owned / keep.
 
 --preserve-b1-leftovers (issue 4970) is the one mode that changes a B1
 leftover: a local branch of the claim's name, or something at the computed
