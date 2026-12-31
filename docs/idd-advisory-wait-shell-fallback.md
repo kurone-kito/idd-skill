@@ -620,8 +620,12 @@ case "$REGISTRATION_STATUS" in
     # instructions-only profile: post the same advisory-wait body manually
     # through the GitHub issue-comments API, preserving the marker grammar.
     ;;
-  1 | 2 | 3)
+  1 | 2)
     echo "E14 registration did not prove a safe marker step; stop and ask" >&2
+    exit 2
+    ;;
+  3)
+    echo "E14 claim/HEAD guard failed; restart from E1" >&2
     exit 2
     ;;
   *)

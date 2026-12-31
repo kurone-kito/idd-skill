@@ -32,13 +32,20 @@ import {
 // fixture named `gh` on a sandbox PATH that holds no real gh, and the script
 // is fed on stdin.
 
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DOC = join(
-  dirname(fileURLToPath(import.meta.url)),
-  '..',
+  ROOT,
   'idd-template',
   'docs',
   'idd-advisory-wait-shell-fallback.md',
 );
+const DOC_COPIES = [
+  { name: 'template', path: DOC },
+  {
+    name: 'generated',
+    path: join(ROOT, 'docs', 'idd-advisory-wait-shell-fallback.md'),
+  },
+] as const;
 
 // Tools the blocks may call. Everything else, including curl and node, is
 // absent from the sandbox PATH on purpose.
@@ -82,6 +89,57 @@ function findTool(name: string): string | null {
   });
   const path = result.stdout.trim();
   return result.status === 0 && path !== '' ? path : null;
+}
+
+function e14CaseBlock(documentPath: string): string {
+  const document = readFileSync(documentPath, 'utf8');
+  const start = document.indexOf('case "$REGISTRATION_STATUS" in');
+  assert.notEqual(start, -1, `${documentPath}: E14 case was not found`);
+  const end = document.indexOf('\nesac', start);
+  assert.notEqual(end, -1, `${documentPath}: E14 case is not closed`);
+  return document.slice(start, end + '\nesac'.length);
+}
+
+function runE14Case(
+  documentPath: string,
+  status: number,
+): {
+  status: number | null;
+  stderr: string;
+  error: Error | undefined;
+} {
+  const result = spawnSync(
+    'bash',
+    ['-c', `REGISTRATION_STATUS=${status}\n${e14CaseBlock(documentPath)}`],
+    { encoding: 'utf8' },
+  );
+  return { status: result.status, stderr: result.stderr, error: result.error };
+}
+
+for (const document of DOC_COPIES) {
+  test(`${document.name} E14 status 3 restarts from E1 (#5900)`, {
+    skip: SKIP_REASON ?? false,
+  }, () => {
+    const run = runE14Case(document.path, 3);
+    assert.equal(run.error, undefined);
+    assert.equal(run.status, 2, run.stderr);
+    assert.match(run.stderr, /E14 claim\/HEAD guard failed; restart from E1/);
+    assert.doesNotMatch(run.stderr, /stop and ask/);
+  });
+
+  test(`${document.name} E14 statuses 1 and 2 still stop and ask (#5900)`, {
+    skip: SKIP_REASON ?? false,
+  }, () => {
+    for (const status of [1, 2]) {
+      const run = runE14Case(document.path, status);
+      assert.equal(run.error, undefined);
+      assert.equal(run.status, 2, run.stderr);
+      assert.match(
+        run.stderr,
+        /E14 registration did not prove a safe marker step; stop and ask/,
+      );
+    }
+  });
 }
 
 const PR_NUMBER = '3909';
