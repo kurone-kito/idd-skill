@@ -3232,7 +3232,18 @@ function acquireLock(state: ApplyState): ApplyOutcome {
   );
 }
 
-/** The final assert, after the settle delay. Only `already_owned` with `keep` verifies the claim. */
+export function quotePosixShellArgument(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+export function quotePowerShellArgument(value: string): string {
+  return `'${value
+    .replaceAll("'", "''")
+    .replaceAll('‘', '‘‘')
+    .replaceAll('’', '’’')}'`;
+}
+
+/** Run the final claim assertion after its settle delay. */
 function assertClaim(state: ApplyState): ApplyOutcome {
   state.deps.sleepMs(state.settleMs);
   return checkFinalAssert(state);
@@ -3243,14 +3254,6 @@ function assertClaim(state: ApplyState): ApplyOutcome {
  * `already_owned` with `keep` verifies the claim; the verdict is read on every
  * exit. Used after the settle delay, and again before any release.
  */
-export function quotePosixShellArgument(value: string): string {
-  return `'${value.replaceAll("'", "'\\''")}'`;
-}
-
-export function quotePowerShellArgument(value: string): string {
-  return `'${value.replaceAll("'", "''")}'`;
-}
-
 function checkFinalAssert(state: ApplyState): ApplyOutcome {
   const identity = state.identity;
   if (identity === null) {
@@ -3323,7 +3326,7 @@ function checkFinalAssert(state: ApplyState): ApplyOutcome {
     ];
     const posixCommand = args.map(quotePosixShellArgument).join(' ');
     const powershellCommand = args.map(quotePowerShellArgument).join(' ');
-    const manual = `Run this read-only assertion in a POSIX shell from ${quotePosixShellArgument(state.primary)}: cd ${quotePosixShellArgument(state.primary)} && ${posixCommand}. In PowerShell, run: Set-Location -LiteralPath ${quotePowerShellArgument(state.primary)}; & ${powershellCommand}. For a fresh claim, continue Claim verification step 5 and B1 Step 3 only if it reports already_owned / keep. For an authoring-hold reassertion, continue the hold/release decision only if it reports already_owned / keep. If it prints a lost verdict, follow lost-claim-cleanup (idd-claim.instructions.md) for this claim ID. Do not run cleanup or post unclaimed-by before a printed lost verdict, and never post unclaimed-by for activation-nonce-mismatch.`;
+    const manual = `Run this read-only assertion in a POSIX shell from ${quotePosixShellArgument(state.primary)}: \`cd ${quotePosixShellArgument(state.primary)} && ${posixCommand}\`. In PowerShell, run: \`Set-Location -LiteralPath ${quotePowerShellArgument(state.primary)}; & ${powershellCommand}\`. For a fresh claim, continue Claim verification step 5 and B1 Step 3 only when the command exits 0 and reports already_owned / keep. For an authoring-hold reassertion, continue the hold/release decision only when the command exits 0 and reports already_owned / keep. If it prints a lost verdict, follow lost-claim-cleanup (idd-claim.instructions.md) for this claim ID. Do not run cleanup or post unclaimed-by before a printed lost verdict, and never post unclaimed-by for activation-nonce-mismatch.`;
     return applyFail(
       'claim-not-verified',
       manual,

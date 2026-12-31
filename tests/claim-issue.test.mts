@@ -3301,11 +3301,26 @@ test('quotePosixShellArgument round-trips apostrophes through a POSIX shell', {
   assert.deepEqual(result.stdout.split('\0').slice(0, -1), values);
 });
 
-test('quotePowerShellArgument doubles embedded apostrophes', () => {
-  assert.equal(
-    quotePowerShellArgument("repo's checkout"),
+test('quotePowerShellArgument doubles PowerShell apostrophe delimiters', () => {
+  const values = ["repo's checkout", 'left‘middle’right'];
+  assert.deepEqual(values.map(quotePowerShellArgument), [
     "'repo''s checkout'",
+    "'left‘‘middle’’right'",
+  ]);
+});
+
+test('quotePowerShellArgument round-trips apostrophe delimiters', {
+  skip: process.platform !== 'win32',
+}, () => {
+  const values = ["repo's checkout", 'left‘middle’right'];
+  const command = `$values = @(${values.map(quotePowerShellArgument).join(', ')}); [Console]::Out.Write(($values -join [char]0))`;
+  const result = spawnSync(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-Command', command],
+    { encoding: 'utf8', windowsHide: true },
   );
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.stdout.split('\0'), values);
 });
 
 test('a final assert retries no-verdict reads three times and preserves the claim', () => {
@@ -3423,6 +3438,16 @@ test('a no-verdict hold reassert stops without releasing or requiring cleanup', 
     assert.match(report.nextAction ?? '', /resume-claim-routing\.mjs/);
     assert.match(report.nextAction ?? '', /hold\/release decision/);
     assert.equal(report.lostClaimCleanupRequired, false);
+    assert.equal(
+      run.log.filter((entry) => entry.includes('--assert')).length,
+      4,
+    );
+    assert.deepEqual(
+      run.assertEvents
+        .slice(-5)
+        .map((event) => (event === 'assert' ? event : 'sleep')),
+      ['assert', 'sleep', 'assert', 'sleep', 'assert'],
+    );
     assert.equal(
       run.posts.some((post) => post.type === 'unclaim'),
       false,
