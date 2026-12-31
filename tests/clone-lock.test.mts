@@ -821,7 +821,9 @@ test('CLI: --exec keeps the lock while a zombie leader has a running thread', {
       encoding: 'utf8',
       timeout: 10_000,
     });
-    if (compiler.error?.code === 'ENOENT') {
+    if (
+      (compiler.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT'
+    ) {
       context.skip('cc is required to build the Linux process fixture');
       return;
     }
