@@ -1255,7 +1255,7 @@ const RULES: readonly RuleDefinition[] = [
     check({ text }) {
       for (const path of [REVIEW_TRIAGE, LIVE_REVIEW_TRIAGE]) {
         requirePhrases(path, collapsed(text(path)), [
-          "A repeating `missingThreads` entry that's a no-new-content advisory-bot reply needs a hold comment; stop instead of re-posting the disposition (#3324).",
+          "For a repeating no-new-content advisory-bot `missingThreads` entry, never re-post the disposition (#3324): apply F2's **Watermark before hold**.",
         ]);
       }
     },

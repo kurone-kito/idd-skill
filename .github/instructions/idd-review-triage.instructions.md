@@ -727,9 +727,9 @@ mixed cause stays on the normal E1 path.
 stricter subset — not an override path of its own.) A
 verify-then-confirm reply (analysis before the confirmation verb)
 isn't recognized, so #2125's override doesn't fire (recognized
-replies are unaffected). A repeating `missingThreads` entry that's a
-no-new-content advisory-bot reply needs a hold comment; stop instead
-of re-posting the disposition (#3324).
+replies are unaffected). For a repeating no-new-content advisory-bot
+`missingThreads` entry, never re-post the disposition (#3324): apply
+F2's **Watermark before hold**.
 
 [needs-decision route]: ../../docs/idd-review-policy-profiles.md#needs-decision-deferral
 [wave gradient]: ../../docs/idd-review-policy-profiles.md#wave-gradient-urgency-defer

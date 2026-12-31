@@ -568,7 +568,7 @@ function makeRuleViolation(
       return replaceFixtureText(
         documents,
         'idd-template/.github/instructions/idd-review-triage.instructions.md',
-        "A repeating `missingThreads` entry that's a no-new-content advisory-bot reply needs a hold comment; stop instead of re-posting the disposition (#3324).",
+        "For a repeating no-new-content advisory-bot `missingThreads` entry, never re-post the disposition (#3324): apply F2's **Watermark before hold**.",
         '',
       );
     case 'f2-ack-only-override-condition':
