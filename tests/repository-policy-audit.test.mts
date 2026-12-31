@@ -568,7 +568,7 @@ function makeRuleViolation(
       return replaceFixturePattern(
         documents,
         'idd-template/.github/instructions/idd-review-triage.instructions.md',
-        /Repeating no-new-content advisory-bot\s+`missingThreads`:\s+don't re-post disposition \(#3324\); if any Step 1 `embeddedFindings` entry has `uncoveredCount` above zero, return to E1 \(observed in issue #5837\); otherwise apply F2's \*\*Watermark before hold\*\*;\s+if it remains, hold\./,
+        /Ack-only `missingThreads` \(#5837\): no repost; Step 1 `embeddedFindings\.uncoveredCount > 0` → E1; else F2 \*\*Watermark before hold\*\*; hold if listed\./,
         '',
       );
     case 'f2-ack-only-override-condition':
