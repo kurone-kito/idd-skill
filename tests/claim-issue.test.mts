@@ -4124,6 +4124,8 @@ test('the help text documents the flags and no longer says the helper deletes no
     'b1-preserve-failed',
     'lost-claim-cleanup',
     'activation-nonce-mismatch',
+    'prints no verdict is retried up to three times after claim.verifySettleDelay;',
+    'run the read-only assert by hand and do not release',
   ]) {
     assert.ok(stdout.includes(needle), needle);
   }
