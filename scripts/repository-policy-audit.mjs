@@ -1147,7 +1147,7 @@ const RULES = [
     check({ text }) {
       for (const path of [REVIEW_TRIAGE, LIVE_REVIEW_TRIAGE]) {
         requirePhrases(path, collapsed(text(path)), [
-          "For a repeating no-new-content advisory-bot `missingThreads` entry, never re-post the disposition (#3324): apply F2's **Watermark before hold**.",
+          "Repeating no-new-content advisory-bot `missingThreads`: don't re-post disposition (#3324); apply F2's **Watermark before hold**; if it remains, hold.",
         ]);
       }
     },
