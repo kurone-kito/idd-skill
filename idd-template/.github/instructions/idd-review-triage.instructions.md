@@ -719,7 +719,8 @@ stricter subset — not an override path of its own.) A
 verify-then-confirm reply (analysis before the confirmation verb)
 isn't recognized, so #2125's override doesn't fire (recognized
 replies are unaffected). Ack-only `missingThreads` (#5837): no repost;
-Step 1 `embeddedFindings.uncoveredCount > 0` → E1; else F2 **Watermark
+Step 1 any `embeddedFindings[]` entry with `uncoveredCount > 0` → E1;
+else F2 **Watermark
 before hold**; hold if listed.
 
 [needs-decision route]: ../../docs/idd-review-policy-profiles.md#needs-decision-deferral
