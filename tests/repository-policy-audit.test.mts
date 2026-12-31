@@ -568,7 +568,7 @@ function makeRuleViolation(
       return replaceFixturePattern(
         documents,
         'idd-template/.github/instructions/idd-review-triage.instructions.md',
-        /Ack-only `missingThreads` \(#5837\): no repost; Step 1 any `embeddedFindings\[\]` entry with `uncoveredCount > 0` → E1; else F2 \*\*Watermark before hold\*\*; hold if listed\./,
+        /Ack-only `missingThreads` \(#5837\): no repost; any Step 1 `embeddedFindings\[\]` entry with `uncoveredCount > 0` → E1; else apply F2's \*\*Watermark before hold\*\*; hold if listed\./,
         '',
       );
     case 'f2-ack-only-override-condition':
