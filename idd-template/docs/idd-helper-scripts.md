@@ -7628,6 +7628,16 @@ that runs it is
   set to `--repo`, then releases the lock even if the command fails,
   exiting with the command's own exit code; exits `3` if the lock
   could not be acquired within `--timeout-ms` (default 120000).
+  A `SIGTERM`, `SIGINT`, or `SIGHUP` to it is forwarded to the command's
+  POSIX process group, and the lock is released after that group has no
+  running processes. On Windows the signal goes to the direct child, and
+  the wrapper waits for that child. The exit code is `128` plus the first
+  signal number. A `SIGKILL` or a host crash still leaves the lock file.
+  On POSIX the wrapped command has no controlling terminal: inherited
+  standard streams still work, but opening `/dev/tty` is unsupported.
+  Terminal job-control signals such as Ctrl-Z do not reach the detached
+  command; suspending the wrapper can leave it running while the lock
+  is held.
 - `--check` reports `{ path, present, holder?, malformed?,
   holderAlive? }` read-only; `holderAlive` (diagnostic only, from
   `process.kill(pid, 0)`) reports whether the recorded holder still
