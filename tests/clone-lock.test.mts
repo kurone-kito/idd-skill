@@ -3,6 +3,7 @@ import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
 import {
   existsSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -170,6 +171,49 @@ function isPidAlive(pid: number): boolean {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
     throw error;
   }
+}
+
+function linuxProcessState(pid: number): string | null {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    const commandEnd = stat.lastIndexOf(')');
+    return commandEnd < 0
+      ? null
+      : (stat
+          .slice(commandEnd + 2)
+          .trim()
+          .split(/\s+/)[0] ?? null);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+function hasRunningLinuxTask(pid: number): boolean {
+  let taskEntries: string[];
+  try {
+    taskEntries = readdirSync(`/proc/${pid}/task`);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+  return taskEntries.some((taskId) => {
+    try {
+      const stat = readFileSync(`/proc/${pid}/task/${taskId}/stat`, 'utf8');
+      const commandEnd = stat.lastIndexOf(')');
+      const state =
+        commandEnd < 0
+          ? null
+          : (stat
+              .slice(commandEnd + 2)
+              .trim()
+              .split(/\s+/)[0] ?? null);
+      return state !== null && state !== 'Z' && state !== 'X';
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      throw error;
+    }
+  });
 }
 
 async function stopPid(pid: number): Promise<void> {
@@ -647,7 +691,8 @@ test('CLI: --exec signals shell descendants before releasing the lock', {
     const descendantPath = join(primary, 'descendant-pid.txt');
     wrapper = startCliCommand(primary, 'sh', [
       '-c',
-      'sleep 60 & echo $! > "$1"; wait',
+      'sleep 60 & child=$!; temp="$1.tmp"; ' +
+        'printf "%s" "$child" > "$temp"; mv "$temp" "$1"; wait',
       'sh',
       descendantPath,
     ]);
@@ -698,17 +743,18 @@ test('CLI: --exec keeps the lock until a signaled descendant exits', {
     const parentPath = join(primary, 'parent-pid.txt');
     const descendantPath = join(primary, 'descendant-pid.txt');
     const signalPath = join(primary, 'descendant-signal.txt');
-    const descendantScript =
-      `const fs=require('node:fs');` +
+    const descendantScript = readyScript(
+      descendantPath,
       `process.on('SIGTERM',()=>{fs.writeFileSync(${JSON.stringify(signalPath)},'SIGTERM');` +
-      'setTimeout(()=>process.exit(0),3000)});' +
-      `fs.writeFileSync(${JSON.stringify(descendantPath)},String(process.pid));` +
-      'setInterval(()=>{},1000)';
-    const parentScript =
-      `const fs=require('node:fs');const {spawn}=require('node:child_process');` +
-      `fs.writeFileSync(${JSON.stringify(parentPath)},String(process.pid));` +
-      `spawn(process.execPath,['-e',${JSON.stringify(descendantScript)}],{stdio:'ignore'});` +
-      'setInterval(()=>{},1000)';
+        'setTimeout(()=>process.exit(0),3000)});' +
+        'setInterval(()=>{},1000)',
+    );
+    const parentScript = readyScript(
+      parentPath,
+      `const {spawn}=require('node:child_process');` +
+        `spawn(process.execPath,['-e',${JSON.stringify(descendantScript)}],{stdio:'ignore'});` +
+        'setInterval(()=>{},1000)',
+    );
     wrapper = startCliExec(primary, parentScript);
     wrapperExit = waitForProcessExit(wrapper);
     await waitForCondition(
@@ -755,6 +801,151 @@ test('CLI: --exec keeps the lock until a signaled descendant exits', {
     }
     if (descendantPid !== null && isPidAlive(descendantPid)) {
       await stopPid(descendantPid);
+    }
+    teardown(primary);
+  }
+});
+
+test('CLI: --exec keeps the lock while a zombie leader has a running thread', {
+  skip: process.platform !== 'linux',
+}, async (context) => {
+  const primary = setupRepo();
+  let wrapper: ReturnType<typeof spawn> | null = null;
+  let wrapperExit: Promise<{
+    code: number | null;
+    signal: NodeJS.Signals | null;
+  }> | null = null;
+  let childPid: number | null = null;
+  try {
+    const compiler = spawnSync('cc', ['--version'], {
+      encoding: 'utf8',
+      timeout: 10_000,
+    });
+    if (compiler.error?.code === 'ENOENT') {
+      context.skip('cc is required to build the Linux process fixture');
+      return;
+    }
+    assert.equal(
+      compiler.status,
+      0,
+      compiler.stderr || compiler.error?.message,
+    );
+
+    const sourcePath = join(primary, 'zombie-leader.c');
+    const executablePath = join(primary, 'zombie-leader');
+    const readyPath = join(primary, 'child-ready.txt');
+    const signalPath = join(primary, 'child-signal.txt');
+    writeFileSync(
+      sourcePath,
+      [
+        '#define _POSIX_C_SOURCE 200809L',
+        '#include <fcntl.h>',
+        '#include <pthread.h>',
+        '#include <signal.h>',
+        '#include <stdatomic.h>',
+        '#include <stdio.h>',
+        '#include <stdlib.h>',
+        '#include <unistd.h>',
+        'static int signal_fd = -1;',
+        'static atomic_int worker_ready = 0;',
+        'static void on_sigterm(int signal_number) {',
+        '  (void)signal_number;',
+        '  const char marker[] = "SIGTERM";',
+        '  (void)write(signal_fd, marker, sizeof(marker) - 1);',
+        '}',
+        'static void *worker(void *argument) {',
+        '  const char *signal_path = argument;',
+        '  signal_fd = open(signal_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);',
+        '  if (signal_fd < 0) { atomic_store(&worker_ready, -1); return NULL; }',
+        '  struct sigaction action = {0};',
+        '  action.sa_handler = on_sigterm;',
+        '  sigemptyset(&action.sa_mask);',
+        '  sigaction(SIGTERM, &action, NULL);',
+        '  atomic_store(&worker_ready, 1);',
+        '  for (;;) pause();',
+        '  return NULL;',
+        '}',
+        'int main(int argc, char **argv) {',
+        '  if (argc != 3) return 2;',
+        '  pthread_t thread;',
+        '  if (pthread_create(&thread, NULL, worker, argv[2]) != 0) return 3;',
+        '  while (!atomic_load(&worker_ready)) {}',
+        '  if (atomic_load(&worker_ready) < 0) return 6;',
+        '  char ready_tmp[4096];',
+        '  int temp_length = snprintf(ready_tmp, sizeof(ready_tmp), "%s.tmp", argv[1]);',
+        '  if (temp_length < 0 || (size_t)temp_length >= sizeof(ready_tmp)) return 4;',
+        '  int ready_fd = open(ready_tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);',
+        '  if (ready_fd < 0) return 4;',
+        '  char pid[32];',
+        '  int length = snprintf(pid, sizeof(pid), "%ld", (long)getpid());',
+        '  if (write(ready_fd, pid, (size_t)length) != length) { close(ready_fd); return 5; }',
+        '  close(ready_fd);',
+        '  if (rename(ready_tmp, argv[1]) != 0) return 7;',
+        '  pthread_exit(NULL);',
+        '}',
+      ].join('\n'),
+    );
+    const build = spawnSync(
+      'cc',
+      ['-std=c11', '-pthread', sourcePath, '-o', executablePath],
+      { encoding: 'utf8', timeout: 10_000 },
+    );
+    assert.equal(build.status, 0, build.stderr || build.error?.message);
+
+    wrapper = startCliCommand(primary, executablePath, [readyPath, signalPath]);
+    wrapperExit = waitForProcessExit(wrapper);
+    await waitForCondition(
+      () => existsSync(readyPath),
+      'zombie-leader fixture readiness file',
+      wrapper,
+    );
+    const reportedPid = Number(readFileSync(readyPath, 'utf8'));
+    assert.ok(Number.isSafeInteger(reportedPid) && reportedPid > 0);
+    childPid = reportedPid;
+    await waitForCondition(
+      () =>
+        linuxProcessState(childPid as number) === 'Z' &&
+        hasRunningLinuxTask(childPid as number),
+      'zombie process leader with a live thread',
+      wrapper,
+    );
+    assert.equal(checkCloneLock(primary).present, true);
+
+    assert.equal(wrapper.kill('SIGTERM'), true);
+    await waitForCondition(
+      () =>
+        existsSync(signalPath) &&
+        readFileSync(signalPath, 'utf8').includes('SIGTERM'),
+      'live thread to receive SIGTERM',
+      wrapper,
+    );
+    assert.equal(checkCloneLock(primary).present, true);
+    assert.equal(wrapper.exitCode, null);
+
+    try {
+      process.kill(-childPid, 'SIGKILL');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+    }
+    const exit = await wrapperExit;
+    assert.equal(exit.code, 143);
+    assert.equal(exit.signal, null);
+    assert.equal(checkCloneLock(primary).present, false);
+  } finally {
+    if (childPid !== null && Number.isSafeInteger(childPid) && childPid > 0) {
+      try {
+        process.kill(-childPid, 'SIGKILL');
+      } catch {
+        // The process group may exit between the test and cleanup checks.
+      }
+    }
+    if (
+      wrapper !== null &&
+      wrapper.exitCode === null &&
+      wrapper.signalCode === null
+    ) {
+      wrapper.kill('SIGKILL');
+      await wrapperExit?.catch(() => undefined);
     }
     teardown(primary);
   }

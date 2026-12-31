@@ -88,6 +88,12 @@
 // own token-checked lock. On Windows it waits for the direct child. This is
 // the holder's normal release, not stale-lock takeover; SIGKILL or a host
 // crash still leaves the lock file behind.
+//
+// A detached POSIX command has no controlling terminal: inherited stdin,
+// stdout, and stderr work, but opening /dev/tty is unsupported. Terminal
+// job-control signals such as Ctrl-Z target the wrapper's foreground
+// group, not the detached command, so suspending the wrapper can leave the
+// command running while the lock remains held.
 import { execFileSync, spawn } from 'node:child_process';
 import { readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { constants as osConstants } from 'node:os';
@@ -161,6 +167,18 @@ function processGroupExists(processGroupId) {
  * still has work running; fall back to the process-group probe if /proc cannot
  * be inspected completely. Other POSIX systems use the process-group probe.
  */
+function parseProcStat(stat) {
+  const commandEnd = stat.lastIndexOf(')');
+  if (commandEnd < 0) return null;
+  const fields = stat
+    .slice(commandEnd + 2)
+    .trim()
+    .split(/\s+/);
+  const state = fields[0];
+  const processGroupId = Number(fields[2]);
+  if (state === undefined || !Number.isSafeInteger(processGroupId)) return null;
+  return { state, processGroupId };
+}
 function hasRunningProcessInGroup(processGroupId) {
   if (process.platform !== 'linux') {
     return processGroupExists(processGroupId);
@@ -182,19 +200,48 @@ function hasRunningProcessInGroup(processGroupId) {
       if (code !== 'ENOENT' && code !== 'ESRCH') inspectionIncomplete = true;
       continue;
     }
-    const commandEnd = stat.lastIndexOf(')');
-    if (commandEnd < 0) {
+    const process = parseProcStat(stat);
+    if (process === null) {
       inspectionIncomplete = true;
       continue;
     }
-    const fields = stat
-      .slice(commandEnd + 2)
-      .trim()
-      .split(/\s+/);
-    const state = fields[0];
-    const groupId = Number(fields[2]);
-    if (groupId === processGroupId && state !== 'Z' && state !== 'X') {
-      return true;
+    if (process.processGroupId !== processGroupId) continue;
+    if (process.state !== 'Z' && process.state !== 'X') return true;
+    // The process-group leader can be a zombie while one of its threads
+    // still runs. Inspect its tasks before treating that group as empty.
+    let taskEntries;
+    try {
+      taskEntries = readdirSync(join('/proc', entry, 'task'));
+    } catch (error) {
+      const code = error.code;
+      if (code !== 'ENOENT' && code !== 'ESRCH') inspectionIncomplete = true;
+      continue;
+    }
+    for (const taskEntry of taskEntries) {
+      if (!/^\d+$/.test(taskEntry)) continue;
+      let taskStat;
+      try {
+        taskStat = readFileSync(
+          join('/proc', entry, 'task', taskEntry, 'stat'),
+          'utf8',
+        );
+      } catch (error) {
+        const code = error.code;
+        if (code !== 'ENOENT' && code !== 'ESRCH') inspectionIncomplete = true;
+        continue;
+      }
+      const task = parseProcStat(taskStat);
+      if (task === null) {
+        inspectionIncomplete = true;
+        continue;
+      }
+      if (
+        task.processGroupId === processGroupId &&
+        task.state !== 'Z' &&
+        task.state !== 'X'
+      ) {
+        return true;
+      }
     }
   }
   return inspectionIncomplete && processGroupExists(processGroupId);
@@ -723,6 +770,10 @@ group; the lock is released after that group has no running processes, and
 the wrapper exits with 128 plus the signal number. On Windows the signal is
 sent to the direct child and the wrapper waits for that child. A \`SIGKILL\`
 or a host crash still leaves the lock file.
+On POSIX the wrapped command has no controlling terminal: inherited standard
+streams still work, but opening /dev/tty is unsupported. Terminal job-control
+signals such as Ctrl-Z do not reach the detached command; suspending the
+wrapper can leave it running while the lock is held.
 A held lock is NEVER taken
 over automatically, regardless of how long it has been held: exits 3 if
 the lock could not be acquired within --timeout-ms (default 120000),
