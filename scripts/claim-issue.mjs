@@ -2806,8 +2806,25 @@ function checkFinalAssert(state) {
     typeof verdict.state !== 'string' ||
     typeof verdict.action !== 'string';
   if (noVerdict) {
-    const quotedWorktree = `'${identity.worktree.replaceAll("'", "'\\''")}'`;
-    const manual = `Run this read-only assertion by hand and continue Claim verification step 5 and B1 Step 3 only if it reports already_owned / keep: node scripts/resume-claim-routing.mjs --issue ${state.issue} --assert --claim-id ${identity.claimId} --agent-id ${identity.agentId} --nonce ${identity.nonce} --worktree ${quotedWorktree}`;
+    const quote = (value) => `'${value.replaceAll("'", `"'"'`)}'`;
+    const command = [
+      process.execPath,
+      state.deps.childScript('resume-claim-routing.mjs'),
+      '--issue',
+      String(state.issue),
+      '--assert',
+      '--claim-id',
+      identity.claimId,
+      '--agent-id',
+      identity.agentId,
+      '--nonce',
+      identity.nonce,
+      '--worktree',
+      identity.worktree,
+    ]
+      .map(quote)
+      .join(' ');
+    const manual = `Run this read-only assertion from ${quote(state.primary)}: cd ${quote(state.primary)} && ${command}. For a fresh claim, continue Claim verification step 5 and B1 Step 3 only if it reports already_owned / keep. For an authoring-hold reassertion, continue the hold/release decision only if it reports already_owned / keep.`;
     return applyFail(
       'claim-not-verified',
       manual,
@@ -3323,6 +3340,9 @@ lock; the report's nextAction says what to run next. A final assert that
 prints no verdict is retried up to three times after claim.verifySettleDelay;
 if it remains unreadable, run the read-only assert by hand and do not release
 or clean up the claim until its verdict is known.
+The report's nextAction quotes the assertion command from the active helper
+bundle; after a hold reassertion, it resumes the hold/release decision only
+when that assertion reports already_owned / keep.
 
 --preserve-b1-leftovers (issue 4970) is the one mode that changes a B1
 leftover: a local branch of the claim's name, or something at the computed

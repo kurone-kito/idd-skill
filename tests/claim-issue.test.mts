@@ -1317,6 +1317,8 @@ test('--help prints usage, exits 0, and runs nothing', () => {
   assert.match(stdout, /^Usage:/);
   assert.match(stdout, /issue-state/);
   assert.match(stdout, /issue-closed/);
+  assert.match(stdout, /active helper/);
+  assert.match(stdout, /hold\/release decision/);
   assert.deepEqual(record.calls, []);
 });
 
@@ -1797,6 +1799,7 @@ interface ApplyRun {
   /** The working directory of each `claim-lock` call, in call order. */
   claimLockDirectories: string[];
   sleepCalls: number[];
+  assertEvents: string[];
 }
 
 function exitOf(result: HelperCliResult): number {
@@ -1979,6 +1982,7 @@ function runApply(
   let localCalls = 0;
   let assertCalls = 0;
   const sleepCalls: number[] = [];
+  const assertEvents: string[] = [];
   let readTokensCalls = 0;
   const labelReads = [...(scenario.labelReads ?? [])];
   const outcomes = new Map<string, PostOutcome[]>(
@@ -2301,6 +2305,9 @@ function runApply(
       const script = basename(String(args[0] ?? ''));
       const rest = args.slice(1);
       log.push(`${script} ${rest.join(' ')}`);
+      if (script === 'resume-claim-routing.mjs' && rest.includes('--assert')) {
+        assertEvents.push('assert');
+      }
       if (script === 'claim-lock.mjs') {
         claimLockDirectories.push(options?.cwd ?? '');
       }
@@ -2333,7 +2340,10 @@ function runApply(
           }
         : LOCAL_ABSENT;
     },
-    sleepMs: (ms) => sleepCalls.push(ms),
+    sleepMs: (ms) => {
+      sleepCalls.push(ms);
+      assertEvents.push(`sleep:${ms}`);
+    },
     now: () => NOW,
     mintClaimId: () => CLAIM_ID,
     mintNonce: () => NONCE,
@@ -2369,6 +2379,7 @@ function runApply(
     comments,
     claimLockDirectories,
     sleepCalls,
+    assertEvents,
   };
 }
 
@@ -3289,10 +3300,19 @@ test('a final assert retries no-verdict reads three times and preserves the clai
     });
     const report = assertStopped(run, 'claim-not-verified');
     assert.match(run.report?.steps.at(-1)?.detail ?? '', /after 3 of 3 runs/);
-    assert.match(report.nextAction ?? '', /resume-claim-routing\.mjs --issue/);
+    assert.match(report.nextAction ?? '', /cd '.*primary'/);
+    assert.match(report.nextAction ?? '', /resume-claim-routing\.mjs/);
+    assert.match(report.nextAction ?? '', /'--agent-id' 'claude-0a1b2c3d'/);
+    assert.match(report.nextAction ?? '', /authoring-hold reassertion/);
     assert.equal(report.lostClaimCleanupRequired, false);
     assert.equal(run.sleepCalls.at(-1), run.sleepCalls.at(-2));
     assert.ok((run.sleepCalls.at(-1) ?? 0) > 0);
+    assert.deepEqual(
+      run.assertEvents
+        .slice(-5)
+        .map((event) => (event === 'assert' ? event : 'sleep')),
+      ['assert', 'sleep', 'assert', 'sleep', 'assert'],
+    );
     assert.equal(
       run.posts.some((post) => post.type === 'unclaim'),
       false,
@@ -3348,7 +3368,8 @@ test('a no-verdict hold reassert stops without releasing or requiring cleanup', 
       ],
     });
     const report = assertStopped(run, 'recovery-hold');
-    assert.match(report.nextAction ?? '', /resume-claim-routing\.mjs --issue/);
+    assert.match(report.nextAction ?? '', /resume-claim-routing\.mjs/);
+    assert.match(report.nextAction ?? '', /hold\/release decision/);
     assert.equal(report.lostClaimCleanupRequired, false);
     assert.equal(
       run.posts.some((post) => post.type === 'unclaim'),

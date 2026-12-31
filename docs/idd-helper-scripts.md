@@ -6804,6 +6804,12 @@ path](../.github/instructions/idd-suitability.instructions.md#mutation-policy-an
      the run count and a manual assertion command as `nextAction`, and does
      not request lost-claim cleanup. Continue Claim verification step 5 and
      B1 Step 3 only if the manual assertion reports `already_owned` / `keep`.
+     The command uses the active helper bundle path and quotes each argument,
+     so it also works when helper scripts are not copied into the adopter
+     checkout. After an authoring-hold reassertion, continue the hold/release
+     decision only when the manual assertion reports `already_owned` / `keep`.
+     This protects a valid claim after a transient unreadable assertion,
+     as observed in issue `#5744`.
   7. A second hold check. A hold, or an unreadable label, first checks the
      claim again: the worktree lock is acquired with its tokens read back,
      and the claim is asserted. Any failure there posts nothing and stops
@@ -6819,7 +6825,8 @@ path](../.github/instructions/idd-suitability.instructions.md#mutation-policy-an
   a `nextAction`. Without `--preserve-b1-leftovers` the helper deletes
   nothing. Once the worktree exists, a failure keeps the worktree, its
   branch, and the worktree-local lock. A no-verdict final assert is the
-  exception: it gives a manual read-only assert command and does not request
+  exception: it gives a quoted manual read-only assert command using the
+  active helper bundle path and does not request
   `lost-claim-cleanup` until the claim verdict is known.
 - The routing and marker helpers that the write half calls run from the
   primary checkout, so each one reads the policy that the fast-forward
