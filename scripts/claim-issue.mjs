@@ -2754,6 +2754,9 @@ function assertClaim(state) {
 export function quotePosixShellArgument(value) {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
+export function quotePowerShellArgument(value) {
+  return `'${value.replaceAll("'", "''")}'`;
+}
 function checkFinalAssert(state) {
   const identity = state.identity;
   if (identity === null) {
@@ -2809,8 +2812,7 @@ function checkFinalAssert(state) {
     typeof verdict.state !== 'string' ||
     typeof verdict.action !== 'string';
   if (noVerdict) {
-    const quote = quotePosixShellArgument;
-    const command = [
+    const args = [
       process.execPath,
       state.deps.childScript('resume-claim-routing.mjs'),
       '--issue',
@@ -2824,10 +2826,10 @@ function checkFinalAssert(state) {
       identity.nonce,
       '--worktree',
       identity.worktree,
-    ]
-      .map(quote)
-      .join(' ');
-    const manual = `Run this read-only assertion from ${quote(state.primary)}: cd ${quote(state.primary)} && ${command}. For a fresh claim, continue Claim verification step 5 and B1 Step 3 only if it reports already_owned / keep. For an authoring-hold reassertion, continue the hold/release decision only if it reports already_owned / keep. If it prints a lost verdict, follow lost-claim-cleanup (idd-claim.instructions.md) for this claim ID. Do not run cleanup or post unclaimed-by before a printed lost verdict, and never post unclaimed-by for activation-nonce-mismatch.`;
+    ];
+    const posixCommand = args.map(quotePosixShellArgument).join(' ');
+    const powershellCommand = args.map(quotePowerShellArgument).join(' ');
+    const manual = `Run this read-only assertion in a POSIX shell from ${quotePosixShellArgument(state.primary)}: cd ${quotePosixShellArgument(state.primary)} && ${posixCommand}. In PowerShell, run: Set-Location -LiteralPath ${quotePowerShellArgument(state.primary)}; & ${powershellCommand}. For a fresh claim, continue Claim verification step 5 and B1 Step 3 only if it reports already_owned / keep. For an authoring-hold reassertion, continue the hold/release decision only if it reports already_owned / keep. If it prints a lost verdict, follow lost-claim-cleanup (idd-claim.instructions.md) for this claim ID. Do not run cleanup or post unclaimed-by before a printed lost verdict, and never post unclaimed-by for activation-nonce-mismatch.`;
     return applyFail(
       'claim-not-verified',
       manual,

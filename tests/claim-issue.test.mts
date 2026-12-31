@@ -33,6 +33,7 @@ import {
   createDefaultDeps,
   createDefaultRunner,
   quotePosixShellArgument,
+  quotePowerShellArgument,
   runClaimIssue,
   runClaimPrechecks,
   worktreePathProblem,
@@ -3300,6 +3301,13 @@ test('quotePosixShellArgument round-trips apostrophes through a POSIX shell', {
   assert.deepEqual(result.stdout.split('\0').slice(0, -1), values);
 });
 
+test('quotePowerShellArgument doubles embedded apostrophes', () => {
+  assert.equal(
+    quotePowerShellArgument("repo's checkout"),
+    "'repo''s checkout'",
+  );
+});
+
 test('a final assert retries no-verdict reads three times and preserves the claim', () => {
   withApplyFixture((fixture) => {
     const run = runApply(fixture, {
@@ -3312,6 +3320,10 @@ test('a final assert retries no-verdict reads three times and preserves the clai
     const report = assertStopped(run, 'claim-not-verified');
     assert.match(run.report?.steps.at(-1)?.detail ?? '', /after 3 of 3 runs/);
     assert.match(report.nextAction ?? '', /cd '.*primary'/);
+    assert.match(
+      report.nextAction ?? '',
+      /Set-Location -LiteralPath '.*primary'/,
+    );
     assert.match(report.nextAction ?? '', /resume-claim-routing\.mjs/);
     assert.match(report.nextAction ?? '', /'--agent-id' 'claude-0a1b2c3d'/);
     assert.match(report.nextAction ?? '', /authoring-hold reassertion/);
