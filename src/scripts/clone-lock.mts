@@ -82,9 +82,23 @@
 // as contention adds no takeover, no removal, and no second coordination
 // path. POSIX behavior is unchanged: any error other than `EEXIST` is
 // thrown at once.
+//
+// When the `--exec` wrapper receives SIGTERM, SIGINT, or SIGHUP while its
+// child is running, it forwards the signal to the child's POSIX process group
+// and waits until that group has no running processes before releasing its
+// own token-checked lock. On Windows it waits for the direct child. This is
+// the holder's normal release, not stale-lock takeover; SIGKILL or a host
+// crash still leaves the lock file behind.
+//
+// A detached POSIX command has no controlling terminal: inherited stdin,
+// stdout, and stderr work, but opening /dev/tty is unsupported. Terminal
+// job-control signals such as Ctrl-Z target the wrapper's foreground
+// group, not the detached command, so suspending the wrapper can leave the
+// command running while the lock remains held.
 
 import { execFileSync, spawn } from 'node:child_process';
-import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { constants as osConstants } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseCliArgs } from './cli-args.mts';
 import type { HelperCliResult } from './helper-cli-runner.mts';
@@ -110,6 +124,12 @@ const CLONE_LOCK_TOKEN_ENV = 'IDD_CLONE_LOCK_TOKEN';
 const DEFAULT_TIMEOUT_MS = 120_000;
 /** Delay between retry attempts while waiting for a held lock. */
 const POLL_INTERVAL_MS = 200;
+/** Signals that `--exec` forwards to its wrapped command. */
+const FORWARDED_SIGNALS: readonly NodeJS.Signals[] = [
+  'SIGTERM',
+  'SIGINT',
+  'SIGHUP',
+];
 /**
  * Windows only (#3679): how many times `acquireCloneLockAtPath` retries
  * after a create fails with `EPERM`/`EACCES` before it rethrows the error
@@ -148,6 +168,123 @@ function sanitizedGitEnvironment(): NodeJS.ProcessEnv {
   delete env.GIT_COMMON_DIR;
   delete env.GIT_OBJECT_DIRECTORY;
   return env;
+}
+
+function processGroupExists(processGroupId: number): boolean {
+  try {
+    process.kill(-processGroupId, 0);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false;
+    return true;
+  }
+}
+
+/**
+ * Linux keeps orphaned zombies visible to `kill(pid, 0)` until PID 1 reaps
+ * them. Ignore those entries when deciding whether a command's process group
+ * still has work running; fall back to the process-group probe if /proc cannot
+ * be inspected completely. Other POSIX systems use the process-group probe.
+ */
+function parseProcStat(stat: string): {
+  state: string;
+  processGroupId: number;
+} | null {
+  const commandEnd = stat.lastIndexOf(')');
+  if (commandEnd < 0) return null;
+  const fields = stat
+    .slice(commandEnd + 2)
+    .trim()
+    .split(/\s+/);
+  const state = fields[0];
+  const processGroupId = Number(fields[2]);
+  if (state === undefined || !Number.isSafeInteger(processGroupId)) return null;
+  return { state, processGroupId };
+}
+
+function hasRunningProcessInGroup(processGroupId: number): boolean {
+  if (process.platform !== 'linux') {
+    return processGroupExists(processGroupId);
+  }
+
+  let entries: string[];
+  try {
+    entries = readdirSync('/proc');
+  } catch {
+    return processGroupExists(processGroupId);
+  }
+
+  let inspectionIncomplete = false;
+  for (const entry of entries) {
+    if (!/^\d+$/.test(entry)) continue;
+    let stat: string;
+    try {
+      stat = readFileSync(`/proc/${entry}/stat`, 'utf8');
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT' && code !== 'ESRCH') inspectionIncomplete = true;
+      continue;
+    }
+    const process = parseProcStat(stat);
+    if (process === null) {
+      inspectionIncomplete = true;
+      continue;
+    }
+    if (process.processGroupId !== processGroupId) continue;
+    if (process.state !== 'Z' && process.state !== 'X') return true;
+
+    // The process-group leader can be a zombie while one of its threads
+    // still runs. Inspect its tasks before treating that group as empty.
+    let taskEntries: string[];
+    try {
+      taskEntries = readdirSync(join('/proc', entry, 'task'));
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT' && code !== 'ESRCH') inspectionIncomplete = true;
+      continue;
+    }
+    for (const taskEntry of taskEntries) {
+      if (!/^\d+$/.test(taskEntry)) continue;
+      let taskStat: string;
+      try {
+        taskStat = readFileSync(
+          join('/proc', entry, 'task', taskEntry, 'stat'),
+          'utf8',
+        );
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== 'ENOENT' && code !== 'ESRCH') inspectionIncomplete = true;
+        continue;
+      }
+      const task = parseProcStat(taskStat);
+      if (task === null) {
+        inspectionIncomplete = true;
+        continue;
+      }
+      if (
+        task.processGroupId === processGroupId &&
+        task.state !== 'Z' &&
+        task.state !== 'X'
+      ) {
+        return true;
+      }
+    }
+  }
+  return inspectionIncomplete && processGroupExists(processGroupId);
+}
+
+async function waitForProcessGroupExit(processGroupId: number): Promise<void> {
+  let emptyChecks = 0;
+  while (emptyChecks < 2) {
+    if (hasRunningProcessInGroup(processGroupId)) {
+      emptyChecks = 0;
+    } else {
+      emptyChecks += 1;
+    }
+    if (emptyChecks < 2) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
 }
 
 /** Pause before the single retry of a spurious `git rev-parse` exit. */
@@ -546,8 +683,12 @@ export function checkCloneLock(repoPath: string): CheckCloneLockOutcome {
  * an ambient `GIT_DIR`/`GIT_WORK_TREE` the caller happened to have set
  * must not redirect the wrapped command at a different repository than
  * the one just locked), then release the lock -- even if the command
- * fails. Returns the command's exit code (`null` when it was killed by a
- * signal).
+ * fails. When this wrapper receives a signal, POSIX commands get the signal
+ * through their process group and the lock stays held until that group has no
+ * running processes; on Windows, the wrapper waits for the direct child.
+ * Returns the command's exit code (`null` when it was killed by a signal), or
+ * 128 plus the first received signal's number when this wrapper receives
+ * SIGTERM, SIGINT, or SIGHUP while the command runs.
  */
 export async function withCloneLock(
   repoPath: string,
@@ -557,9 +698,33 @@ export async function withCloneLock(
   timeoutMs: number = DEFAULT_TIMEOUT_MS,
 ): Promise<number | null> {
   const handle = acquireCloneLock(repoPath, agentId, timeoutMs);
+  let child: ReturnType<typeof spawn> | null = null;
+  let childProcessGroupId: number | null = null;
+  let forwardedSignal: NodeJS.Signals | null = null;
+  const handlers: Array<{ signal: NodeJS.Signals; handler: () => void }> = [];
   try {
-    return await new Promise<number | null>((resolve, reject) => {
-      const child = spawn(command, args, {
+    for (const signal of FORWARDED_SIGNALS) {
+      const handler = (): void => {
+        forwardedSignal ??= signal;
+        try {
+          if (child?.pid !== undefined) {
+            if (process.platform === 'win32') {
+              child.kill(signal);
+            } else {
+              process.kill(-child.pid, signal);
+            }
+          }
+        } catch {
+          // Keep the lock until the child process group exits even if this
+          // platform cannot send the signal.
+        }
+      };
+      handlers.push({ signal, handler });
+      process.on(signal, handler);
+    }
+    const status = await new Promise<number | null>((resolve, reject) => {
+      child = spawn(command, args, {
+        detached: process.platform !== 'win32',
         stdio: 'inherit',
         cwd: repoPath,
         env: {
@@ -568,11 +733,29 @@ export async function withCloneLock(
           [CLONE_LOCK_TOKEN_ENV]: handle.token,
         },
       });
-      child.once('error', reject);
+      childProcessGroupId =
+        process.platform === 'win32' ? null : (child.pid ?? null);
+      child.once('error', (error) => {
+        // A failed signal delivery can emit `error` after spawn. The child
+        // may still be running, so only a spawn failure can release early.
+        if (child?.pid === undefined) reject(error);
+      });
       child.once('exit', (code) => resolve(code));
     });
+    if (forwardedSignal !== null && childProcessGroupId !== null) {
+      await waitForProcessGroupExit(childProcessGroupId);
+    }
+    return forwardedSignal === null
+      ? status
+      : 128 + (osConstants.signals[forwardedSignal] ?? 0);
   } finally {
-    releaseCloneLock(handle);
+    try {
+      releaseCloneLock(handle);
+    } finally {
+      for (const { signal, handler } of handlers) {
+        process.off(signal, handler);
+      }
+    }
   }
 }
 
@@ -683,7 +866,17 @@ Clone-scoped mutual-exclusion lock: serializes \`git worktree add\`,
 clone across concurrent sessions. \`--exec\` blocks (retrying) until the
 lock is acquired, runs <command> [args...] with stdio inherited and cwd
 set to --repo, then releases the lock -- even if the command fails --
-and exits with the command's own exit code. A held lock is NEVER taken
+and exits with the command's own exit code. A \`SIGTERM\`, \`SIGINT\`, or
+\`SIGHUP\` received while the command runs is forwarded to its POSIX process
+group; the lock is released after that group has no running processes, and
+the wrapper exits with 128 plus the signal number. On Windows the signal is
+sent to the direct child and the wrapper waits for that child. A \`SIGKILL\`
+or a host crash still leaves the lock file.
+On POSIX the wrapped command has no controlling terminal: inherited standard
+streams still work, but opening /dev/tty is unsupported. Terminal job-control
+signals such as Ctrl-Z do not reach the detached command; suspending the
+wrapper can leave it running while the lock is held.
+A held lock is NEVER taken
 over automatically, regardless of how long it has been held: exits 3 if
 the lock could not be acquired within --timeout-ms (default 120000),
 naming the lock path and its recorded holder's pid in the error message.
