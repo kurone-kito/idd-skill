@@ -510,6 +510,51 @@ test('a marker inside a code fence or an inline span does not make a Copilot bod
   assert.equal(counted(COPILOT, 'COMMENTED', wrapped), false);
 });
 
+test('a review that quotes a notice inside code still counts (#6086)', () => {
+  const quotedMarker =
+    '<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->';
+  const inlineQuote = `${OVERVIEW_MARKER}\n\nThe fixture \`${quotedMarker}\` is not anchored.`;
+  const fencedMarker = `**Actionable comments posted: 1**\n\n\`\`\`\n${quotedMarker}\n\`\`\`\n`;
+  const fencedHeading =
+    '**Actionable comments posted: 1**\n\n```\n## Review limit reached\n```\n';
+  // The raw bodies match the notice test; only the code-stripped text does not.
+  for (const body of [inlineQuote, fencedMarker, fencedHeading]) {
+    assert.equal(isAdvisoryNonReviewNotice(body), true);
+  }
+  assert.equal(counted(COPILOT, 'COMMENTED', inlineQuote), true);
+  assert.equal(counted(CODERABBIT, 'COMMENTED', fencedMarker), true);
+  assert.equal(counted(CODERABBIT, 'COMMENTED', fencedHeading), true);
+  // A real notice, with its marker outside code, is still skipped.
+  assert.equal(
+    counted(CODERABBIT, 'COMMENTED', CODERABBIT_RATE_LIMIT_BODY),
+    false,
+  );
+});
+
+test('a whole-body acknowledgement notice is skipped even with inline code in it (#6086)', () => {
+  const alreadyReviewed =
+    '<!-- This is an auto-generated reply by CodeRabbit -->\n' +
+    '<!-- CodeRabbit review command invocation: v2:abc123 -->\n' +
+    '<details>\n<summary>⚠️ Action not completed</summary>\n\n' +
+    'Already reviewed the last commit. Use `@coderabbitai full review` to rerun a\n' +
+    'review of the entire changeset.\n\n' +
+    '> Note: CodeRabbit is an incremental review system and does not re-review already reviewed commits.\n' +
+    'This command is applicable only when automatic reviews are paused.\n\n</details>';
+  const rateLimited =
+    '<!-- This is an auto-generated reply by CodeRabbit -->\n' +
+    '<!-- CodeRabbit review command invocation: v2:def456 -->\n' +
+    'Sure, taking a look at this now.\n\n' +
+    '<details>\n<summary>⚠️ Action not completed</summary>\n\n' +
+    'Review rate limited.\n\n' +
+    '> Note: CodeRabbit is an incremental review system and does not re-review already reviewed commits.\n' +
+    'This command is applicable only when automatic reviews are paused.\n\n</details>';
+  for (const body of [alreadyReviewed, rateLimited]) {
+    assert.equal(isAdvisoryNonReviewNotice(body), true);
+    assert.equal(counted(CODERABBIT, 'COMMENTED', body), false);
+    assert.equal(counted('human-reviewer', 'COMMENTED', body), true);
+  }
+});
+
 test('the notice rule covers every known review bot and every Copilot login form (#6086)', () => {
   const codexNotice =
     'You have reached your Codex usage limits for code reviews.';

@@ -14516,14 +14516,18 @@ const COPILOT_OVERVIEW_MARKER_LINE_PATTERN = /^<!--\s*ccr-overview-v2\s*-->/im;
 /**
  * True when a `COMMENTED` review says that a review could not run, so it is
  * not review activity (#6086). Three cases, each gated on the author so a
- * human who quotes a notice is never skipped:
+ * human who quotes a notice is never skipped. The marker and heading tests
+ * read the body without its Markdown code regions, so a real review that
+ * quotes a notice marker in a code fence or an inline code span still counts:
  *
- * - a known review bot (`isKnownReviewBot`) whose body
- *   `isAdvisoryNonReviewNotice` accepts;
+ * - a known review bot (`isKnownReviewBot`) whose visible body
+ *   `isAdvisoryNonReviewNotice` accepts, or whose whole body is one of the
+ *   anchored notices (CodeRabbit's already-reviewed and rate-limited
+ *   acknowledgements, Codex's usage-limit sentence);
  * - a Copilot login whose body `classifyCopilotReviewBody` reads as `error`
  *   or `decline-no-reviewable-files`;
- * - a Copilot login whose body is `unrecognized` and has no line, outside
- *   Markdown code regions, that starts with the `ccr-overview-v2` marker. This
+ * - a Copilot login whose body is `unrecognized` and has no line that starts
+ *   with the `ccr-overview-v2` marker. This
  *   covers a notice with wording the classifier does not know, such as a
  *   budget-limit notice (no sample exists yet), and the decline sentence
  *   followed by a thread list (reviews 5604002464 on PR #4604 and 5435534490
@@ -14536,7 +14540,18 @@ const COPILOT_OVERVIEW_MARKER_LINE_PATTERN = /^<!--\s*ccr-overview-v2\s*-->/im;
  */
 function isCouldNotReviewNotice(authorLogin, body) {
   const login = String(authorLogin ?? '');
-  if (isKnownReviewBot(login) && isAdvisoryNonReviewNotice(body)) {
+  const visible = stripMarkdownCodeRegions(body);
+  // The acknowledgement notices and Codex's usage-limit sentence are matched
+  // against the whole body from its start, so a quote inside code cannot trip
+  // them, and their wording holds inline code (`@coderabbitai full review`)
+  // that reading the visible text would blank. Read those on the raw body.
+  if (
+    isKnownReviewBot(login) &&
+    (isCodeRabbitAlreadyReviewedAcknowledgement(body) ||
+      isCodeRabbitRateLimitedAcknowledgement(body) ||
+      isCodexUsageLimitNotice(body) ||
+      isAdvisoryNonReviewNotice(visible))
+  ) {
     return true;
   }
   if (!isCopilotReviewerLogin(login)) {
@@ -14548,7 +14563,7 @@ function isCouldNotReviewNotice(authorLogin, body) {
   }
   return (
     shape === 'unrecognized' &&
-    !COPILOT_OVERVIEW_MARKER_LINE_PATTERN.test(stripMarkdownCodeRegions(body))
+    !COPILOT_OVERVIEW_MARKER_LINE_PATTERN.test(visible)
   );
 }
 /**
