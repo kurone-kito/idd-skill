@@ -463,10 +463,15 @@ including Claude Haiku 5.5.
   `idd-discover.instructions.md` when it defines a route for an ask.
   Do not leave a question open. Follow the hold or stop named by the
   phase file. If no route is named and an issue is claimed, post a hold
-  comment there with the question. If no issue is claimed, include the
-  question in the final message and end the run. Do not take the unsafe
-  step while awaiting a reply. Apply the `## Decision questions`
-  checklist to the question text.
+  comment there with the hold reason, question, and a checkable resume
+  condition, following the shared
+  [Hold / suspend procedure](.github/instructions/idd-overview-appendix.instructions.md#hold--suspend).
+  Keep the claim and re-post its claim comment every 12 hours while the
+  hold remains active. Leave live status digests untouched in this
+  repository. If no issue is claimed, include the question in the final
+  message and end the run. Do not take the unsafe step while awaiting a
+  reply. Apply the `## Decision questions` checklist to the question
+  text.
 
 ## Dogfood: token-cost events
 
