@@ -87,6 +87,10 @@ profile.
   semantics. Anywhere a lite file and its standard counterpart would
   disagree on behavior is a defect in the lite file, not an
   intentionally relaxed rule.
+- **Non-goal: no unattended loop.** Claude Haiku 5.5 uses the standard
+  instruction files for an unattended full IDD loop. Lite files are for
+  one issue named and watched by a person, who decides what follows a
+  Lite stop.
 
 **Why shape, not fit, is the problem.** `audit/sync-manifest.json`'s
 `bundleBudgets` already cap every phase-file bundle well inside a
