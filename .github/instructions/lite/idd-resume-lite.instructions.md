@@ -108,22 +108,33 @@ With `evidence.forced_handoff`, retry `--claim-id <new_claim_id>` and
 Adopt the pair; post a missing nonce, wait for settlement, verify its winner,
 then Step 2.
 
-After any helper map, `roadmap-audit/*` stays A1.5-only (no worktree; children
-unlocked).
+Three prefixes below use the coordination route after helper/table matches,
+without worktree or Step 2. Stop via §LWR unless matching worktree is
+confirmed absent.
+
+- `roadmap-audit/*` → A1.5 only (children unlocked).
+- `suitability-close/*` → step 2 of "High-confidence coordination-close" in
+  `idd-suitability.instructions.md`.
+- `draft-carrier/*` → step 2 of the Re-authoring steps that A0-C names
+  (`idd-discover.instructions.md`).
+
+Never repeat step 1 of the last two: it posts a new claim. If the procedure
+no longer applies or cannot run, release the claim and return to Discover.
 
 Written table (`instructions-only` only): first matching row.
 
-| Claim state                                                                                 | Action                                                        |
-| ------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| Active claim = this session's verified `{claim-id}` and branch starts with `roadmap-audit/` | Re-run A1.5 only → STOP                                       |
-| Active claim = this session's verified `{claim-id}`                                         | → Step 2                                                      |
-| Forced-handoff names this session's verified `{claim-id}` as displaced                      | STOP — displaced; no push/comment/resolve/merge               |
-| Forced-handoff recovery confirmed for this session                                          | A5 re-claim after GitHub shows handoff → Step 2               |
-| Stale/released + local worktree occupied or unreadable                                      | STOP — see §LWR; verify owner                                 |
-| No active claim                                                                             | A5 re-claim → Step 2                                          |
-| Active non-stale claim (other session, < 24 h)                                              | STOP                                                          |
-| Active stale claim (other session, ≥ 24 h) and branch starts with `roadmap-audit/`          | A5 takeover `supersedes: <prior-id>`; re-run A1.5 only → STOP |
-| Active stale claim (other session, ≥ 24 h)                                                  | A5 takeover `supersedes: <prior-id>` → Step 2                 |
+<!-- biome-ignore format: compact -->
+| Claim state | Action |
+| --- | --- |
+| Active claim = this session's verified `{claim-id}` and branch starts with `roadmap-audit/`, `suitability-close/`, or `draft-carrier/` | Coordination route above → STOP |
+| Active claim = this session's verified `{claim-id}` | → Step 2 |
+| Forced-handoff names this session's verified `{claim-id}` as displaced | STOP — displaced; no push/comment/resolve/merge |
+| Forced-handoff recovery confirmed for this session | A5 re-claim after GitHub shows handoff → Step 2 |
+| Stale coordination claim (other session, ≥ 24 h) | A5 only after matching worktree confirmed absent (§LWR); route above → STOP |
+| Stale/released + matching worktree not confirmed absent | STOP — §LWR; verify owner |
+| No active claim | A5 re-claim → Step 2 |
+| Active non-stale claim (other session, < 24 h) | STOP |
+| Active stale claim (other session, ≥ 24 h) | A5 takeover `supersedes: <prior-id>` → Step 2 |
 
 All claim writes use A5 post-and-verify (`post-idd-marker` / claim helper
 settle delay). Same-agent non-stale claims are **not** inheritable by
@@ -133,16 +144,26 @@ agent-id alone.
 
 `{branch}` = active claim `branch:` field **verbatim**.
 
-| Situation                              | Action                                                          |
-| -------------------------------------- | --------------------------------------------------------------- |
-| PR exists, no worktree                 | Create sibling worktree (B1); install-deps, then re-match below |
-| Remote branch, no PR, no worktree      | Create sibling worktree (B1); install-deps                      |
-| Worktree dirty with open reviews       | Stop and report; do not discard uncommitted work                |
-| Worktree dirty, no reviews             | Finish or stash per operator policy; prefer stop-and-ask        |
-| Worktree clean with unpushed commits   | → D1 / push path after claim revalidation                       |
-| Worktree clean, no unpushed            | → Step 3                                                        |
-| Multiple open PRs for the claim branch | STOP — ambiguous                                                |
-| No PR, no remote, no local branch      | → B1 fresh worktree                                             |
+"Unpushed" = `git log @{u}..HEAD`. No upstream: fetch with §W7's exact refspec for
+the PR's `{branch}` or, without a PR, `{development-branch}`, then log that
+origin ref against `HEAD`. Empty = none; failure → STOP. First row:
+
+<!-- biome-ignore format: compact -->
+| Situation | Action |
+| --- | --- |
+| Multiple open PRs for the claim branch | STOP — ambiguous |
+| PR exists, no worktree | Create sibling worktree (B1); install-deps, then re-match below |
+| Remote branch, no PR, no worktree | Create sibling worktree (B1); install-deps |
+| `git status` reports a rebase, merge, or cherry-pick in progress | STOP and report |
+| Worktree dirty with open reviews | Stop and report; do not discard uncommitted work |
+| Worktree dirty, no reviews | Finish or stash per operator policy; prefer stop-and-ask |
+| Worktree clean, no PR, no commit beyond the base | → B2 of `idd-work-lite.instructions.md` |
+| Worktree clean with unpushed commits | No PR: §CSA first. → D1 / push path after claim revalidation |
+| Worktree clean, no unpushed | → Step 3 |
+| No PR, no remote, no local branch | → B1 fresh worktree |
+
+§CSA audits inherited commits, including earlier turns, before any push or PR
+bundling.
 
 Keep the primary worktree on `{default-branch}`; never `git switch` it.
 
@@ -151,6 +172,7 @@ Keep the primary worktree on `{default-branch}`; never `git switch` it.
 On helper-enabled profiles, run `resume-route-selection.mjs --issue <N>` (stop
 and ask on failure; no table fallback). Map `route`:
 
+- `B2` → `idd-work-lite.instructions.md`, from B2 (no commit yet)
 - `D1` → `idd-pr-submit-lite.instructions.md`, from D1 (sync/push/open
   PR)
 - `D4` → `idd-pr-submit-lite.instructions.md`, D4 section only (CI

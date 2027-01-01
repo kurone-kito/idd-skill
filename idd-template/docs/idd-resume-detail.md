@@ -247,8 +247,7 @@ applies), through the profile-selected claim-lock command:
    <new_agent_id> --claim-id <new_claim_id> --nonce <nonce>`. That call
    overwrites the record keyed by the claim-id without a holder check, so
    run before the check it would replace another session's token record.
-   The target is `W`, not the primary checkout that
-   `idd-claim.instructions.md` names for a fresh claim: recording in the
+   The target is `W`, never the primary checkout: recording in the
    primary lets the takeover succeed while routing still returns
    `owner_evidence_required` (preventive; no observed incident yet).
 2. Post the nonce, wait, and confirm the winner, then run the routing call.
@@ -313,9 +312,10 @@ the `--check` run immediately before the takeover. `resume-claim-routing`
 and `claim-lock` remain fail-closed outside this exact recovery path.
 
 **Content-scope audit** — Once the successor's post-handoff routing
-(Step 2 in `idd-resume.instructions.md`) lands it on §W7 or §W8 with
-inherited commits on `{branch}`, run the content-scope audit described
-in §CSA before those commits are pushed or bundled into a PR. The
+(Step 2 in `idd-resume.instructions.md`) lands it on §W7, §W8, or the
+Resume Step 2 row "clean, unpushed" with no PR, with inherited commits
+on `{branch}`, run the content-scope audit described in §CSA before those
+commits are pushed or bundled into a PR. The
 displaced session is by definition unreachable, so its own planning
 comment can never substitute for this independent check.
 
@@ -1004,8 +1004,11 @@ for the full rule.
 
 ## §W2 — PR exists (1 match), rebase in progress
 
-Check `.git/rebase-merge` and `.git/rebase-apply` in the worktree. Continue
-or abort the rebase as appropriate for the situation. Then route:
+An in-progress rebase is present when `test -d "$(git -C <worktree>
+rev-parse --git-path rebase-merge)"` or the same test for `rebase-apply`
+succeeds. Do not test a literal `.git/...` path: `.git` is a file in a
+linked worktree (§LWR step 3). Continue or abort the rebase as appropriate
+for the situation. Then route:
 
 - No reviews yet on the PR → D1
 - Reviews exist → E11
@@ -1072,7 +1075,9 @@ for the full rule.
 
 ## §W8 — No PR, no remote branch, no worktree, local branch exists
 
-Restore the worktree from the local branch. Then route:
+Restore the worktree from the local branch. Then route. With no upstream,
+"unpushed" means commits beyond `origin/{development-branch}`, as the
+"Unpushed commits" signal of Resume defines it:
 
 - Unpushed commits exist → run the content-scope audit (§CSA, below)
   against `{branch}`, then D1.
@@ -1080,14 +1085,12 @@ Restore the worktree from the local branch. Then route:
 
 ## §CSA — Content-Scope Audit for Inherited Commits
 
-Applies wherever §W7 or §W8 resumes work from commit(s) this session
-itself did not just author on `{branch}` — including after §FH routes
-there via forced-handoff recovery — whether recovering its own crashed
-prior turn or taking over from a different, possibly-dead session.
-Neither case has a live author left to confirm what was actually
-verified, so before any of these commits get pushed or bundled into a
-PR, the resuming session must independently audit their content
-against the target issue's own declared scope (observed 2026-09-21 on
+Applies to every commit on `{branch}` this session did not just author,
+including earlier turns and takeovers. Run it on §W1–§W8 and dirty or
+clean Resume Step 2 routes, including forced-handoff recovery via §FH.
+Before any such commit is pushed or bundled into a PR, independently audit
+the full range against the target issue's declared scope. No live author
+remains to confirm its verification (observed 2026-09-21 on
 an adopter repository, reported via kurone-kito/idd-skill#3166: an
 inherited unpushed commit correctly implemented an issue's declared
 requirements but also silently bundled in a third, undeclared feature,
