@@ -315,8 +315,7 @@ contract](../../docs/idd-helper-scripts.md#merge-execution-f3)
      `postFailureState`). `MERGED` → as after a success. `OPEN` at the
      validated head after a `5xx`, "Something went wrong", timeout, or
      lost connection → rerun steps 3–4 once. Anything else, a second
-     failure, or a missing token scope → post the error text in a hold
-     and stop.
+     failure, missing token scope, or no read-back → hold with error text.
 
    When a merge failure routes to F1, D4, E1, or a hold, update the
    digest after recording the failure evidence: `Phase` to
