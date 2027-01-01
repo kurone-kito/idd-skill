@@ -167,8 +167,34 @@ do not pass
 
 A **counted review** is a submitted review (not `PENDING`) from any login,
 in state `APPROVED` or `CHANGES_REQUESTED` or with a non-blank body, that
-carries no review-reply stamp and no hidden IDD marker. Review rounds count
-counted reviews, not Copilot reviews.
+carries no review-reply stamp and no hidden IDD marker, and is not a
+could-not-review notice. Review rounds count counted reviews, not Copilot
+reviews.
+
+A **could-not-review notice** is a `COMMENTED` review that says a review could
+not run. It is not a counted review: it does not end the wait early, does not
+move the quiet-window anchor, and does not raise the review count. The marker
+and heading tests below read the body without its code fences and inline code
+spans, so a real review that quotes a notice in a code fence or an inline code
+span is still a counted review. It is one of these, and approvals and change
+requests are never one:
+
+- From CodeRabbit, Codex, or Copilot, a rate-limit, usage-limit,
+  review-limit, skipped-review, paused-review, or already-reviewed notice.
+- From Copilot, its error notice ("Copilot encountered an error and was unable
+  to review this pull request") or its notice that it "wasn't able to review
+  any files".
+- From Copilot, any other body that is not a review: it has no line that
+  starts with the overview marker `<!-- ccr-overview-v2 -->`, and it is not a
+  legacy overview. A real review can open with a quoted `> [!NOTE]`
+  line before the marker (observed 2026-11-05 on PR `#5047`, review
+  5787644532, and 2026-11-08 on PR `#5120`, review 5817449220).
+
+A human review that only quotes such a notice is a counted review (preventive;
+no observed incident yet). Observed 2026-12-07 and 2026-12-08 on PRs `#5571`,
+`#5540`, `#5541`, and `#5581`: Copilot posted its error notice and its
+no-reviewable-files notice as `COMMENTED` reviews with a non-blank body, which
+a test of the state and the body alone counted as a review.
 
 ### Requesting reviews
 
@@ -333,7 +359,36 @@ except where a step cites an observation.
 
    Keep a review only if it is a counted review above, using the same
    `markerPrefix` (the review-reply stamp is `<!-- {markerPrefix}-review-reply -->`,
-   and a hidden IDD marker is any `<!-- {markerPrefix}-`). Keep a thread comment
+   and a hidden IDD marker is any `<!-- {markerPrefix}-`). Decide the
+   could-not-review exception by hand for a `COMMENTED` review only (an
+   approval or a change request is always kept):
+   - From a CodeRabbit login (`coderabbitai` or `coderabbitai[bot]`), a Codex
+     login (`chatgpt-codex-connector` or `chatgpt-codex-connector[bot]`), or a
+     Copilot login (below), drop a review that carries one of these notices:
+     - a CodeRabbit marker comment such as `rate limited by coderabbit.ai`,
+       `skip review by coderabbit.ai`, or `review paused by coderabbit.ai`, or
+       a heading line `Review limit reached`, wherever it sits in the body
+       outside code fences and inline code spans;
+     - a body that is, as a whole, CodeRabbit's already-reviewed or
+       rate-limited reply, or Codex's sentence about its usage limits for code
+       reviews.
+
+     This test is an approximation of the helper's wording match: if you
+     cannot tell whether such a body is a notice, stop and ask the operator (a
+     delegated worker reports `held`).
+   - Then, from a Copilot login (`copilot`, `copilot-pull-request-reviewer`,
+     or `copilot-pull-request-reviewer[bot]`, any case), keep it only when a
+     line outside code fences and inline code spans starts with
+     `<!-- ccr-overview-v2 -->`, or when it is a legacy overview (it opens
+     with `## Pull request overview`, holds a `<details>` block whose summary
+     is `Review details` or `Pull request overview`, or holds
+     `<summary>Suppressed comments (N)</summary>`). Drop every other one; that
+     includes the error notice, which begins "Copilot encountered an error",
+     and the decline notice, which begins "Copilot wasn't able to review any
+     files".
+   - From any other login, keep it, even when it quotes a notice.
+
+   Keep a thread comment
    or a pull request comment unless its body carries that stamp or marker. Also
    drop, from the pull request comments only, the trusted agent operational
    comments that E1 excludes (a listed prefix or a live-status digest, written

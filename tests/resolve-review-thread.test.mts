@@ -5414,7 +5414,8 @@ test('the quiet-window count follows the review state and mixes logins (#5667)',
             id: 3,
             user: { login: TRIAGE_LOGIN },
             state: 'COMMENTED',
-            body: 'Copilot finding.',
+            // A real Copilot review starts with the overview marker (#6086).
+            body: '<!-- ccr-overview-v2 -->\n\nCopilot finding.',
           },
           ...extra,
         ],
@@ -5439,6 +5440,33 @@ test('the quiet-window count follows the review state and mixes logins (#5667)',
     countAllReviews: true,
   });
   assert.equal(belowCap.verdict?.verdict, 'keep');
+});
+
+test('a could-not-review notice does not count toward the quiet-window cap (#6086)', () => {
+  const copilotErrorNotice = {
+    id: 90,
+    user: { login: TRIAGE_LOGIN },
+    state: 'COMMENTED',
+    // Copilot's error notice, review 6228730818 on pull request 5571.
+    body: 'Copilot encountered an error and was unable to review this pull request. You can try again by re-requesting a review.',
+  };
+  const flags = { tier: 'high', urgency: 'high' } as const;
+  const triage = (reviews: unknown[]) =>
+    buildTriage(
+      createFakeProviderAdapter({
+        reviews: { [TRIAGE_PR]: reviews },
+        changeRequestHeadShas: { [TRIAGE_PR]: TRIAGE_HEAD },
+      }),
+      ACCEPTED_FIXED,
+      flags,
+      { deferAllAfterRounds: 3, countAllReviews: true },
+    );
+  // Two real reviews and one notice are two reviews, below a cap of 3.
+  const belowCap = triage([...quietWindowReviewRows(2), copilotErrorNotice]);
+  assert.equal(belowCap.verdict?.verdict, 'keep');
+  // Three real reviews reach the cap.
+  const atCap = triage(quietWindowReviewRows(3));
+  assert.equal(atCap.verdict?.verdict, 'defer');
 });
 
 test('compute-only triage under quiet-window reads the configured marker prefix (#5667)', () => {

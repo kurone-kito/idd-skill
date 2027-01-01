@@ -51,6 +51,7 @@ import {
   MARKDOWN_HTML_BLOCK_START_PATTERN,
   MARKDOWN_THEMATIC_BREAK_PATTERN,
   maskMarkdownForScan,
+  stripMarkdownCodeRegions,
 } from './markdown-code.mjs';
 import {
   advisoryWaitFamilyMarkerStart,
@@ -14504,10 +14505,73 @@ function carriesQuietWindowMarker(body, markerPrefix) {
   );
 }
 /**
+ * A line of a Copilot review body that starts with the `ccr-overview-v2`
+ * marker. It mirrors `V2_MARKER_PATTERN` in `copilot-review-body.mts` (which
+ * `classifyCopilotReviewBody` anchors at the body start) but matches at the
+ * start of any line, because a real review can open with a quoted `> [!NOTE]`
+ * line before the marker (reviews 5787644532 on PR #5047 and 5817449220 on PR
+ * #5120). Keep the two spellings in step.
+ */
+const COPILOT_OVERVIEW_MARKER_LINE_PATTERN = /^<!--\s*ccr-overview-v2\s*-->/im;
+/**
+ * True when a `COMMENTED` review says that a review could not run, so it is
+ * not review activity (#6086). Three cases, each gated on the author so a
+ * human who quotes a notice is never skipped. The marker and heading tests
+ * read the body without its Markdown code regions, so a real review that
+ * quotes a notice marker in a code fence or an inline code span still counts:
+ *
+ * - a known review bot (`isKnownReviewBot`) whose visible body
+ *   `isAdvisoryNonReviewNotice` accepts, or whose whole body is one of the
+ *   anchored notices (CodeRabbit's already-reviewed and rate-limited
+ *   acknowledgements, Codex's usage-limit sentence);
+ * - a Copilot login whose body `classifyCopilotReviewBody` reads as `error`
+ *   or `decline-no-reviewable-files`;
+ * - a Copilot login whose body is `unrecognized` and has no line that starts
+ *   with the `ccr-overview-v2` marker. This
+ *   covers a notice with wording the classifier does not know, such as a
+ *   budget-limit notice (no sample exists yet), and the decline sentence
+ *   followed by a thread list (reviews 5604002464 on PR #4604 and 5435534490
+ *   on PR #3737).
+ *
+ * Observed 2026-12-07 on PR #5571 (review 6228730818, Copilot's error notice)
+ * and 2026-12-07 to 2026-12-08 on PRs #5540, #5541, and #5581 (Copilot's
+ * no-reviewable-files notice): both counted as a review. The Copilot login set
+ * is the default one, not `advisoryWait.primaryBotLogin`.
+ */
+function isCouldNotReviewNotice(authorLogin, body) {
+  const login = String(authorLogin ?? '');
+  const visible = stripMarkdownCodeRegions(body);
+  // The acknowledgement notices and Codex's usage-limit sentence are matched
+  // against the whole body from its start, so a quote inside code cannot trip
+  // them, and their wording holds inline code (`@coderabbitai full review`)
+  // that reading the visible text would blank. Read those on the raw body.
+  if (
+    isKnownReviewBot(login) &&
+    (isCodeRabbitAlreadyReviewedAcknowledgement(body) ||
+      isCodeRabbitRateLimitedAcknowledgement(body) ||
+      isCodexUsageLimitNotice(body) ||
+      isAdvisoryNonReviewNotice(visible))
+  ) {
+    return true;
+  }
+  if (!isCopilotReviewerLogin(login)) {
+    return false;
+  }
+  const { shape } = classifyCopilotReviewBody(body);
+  if (shape === 'error' || shape === 'decline-no-reviewable-files') {
+    return true;
+  }
+  return (
+    shape === 'unrecognized' &&
+    !COPILOT_OVERVIEW_MARKER_LINE_PATTERN.test(visible)
+  );
+}
+/**
  * True when a review counts as review activity: it is not `PENDING`, its body
  * carries neither the review-reply stamp nor an operational marker of
  * `markerPrefix`, and it is an approval, a change request, or has a
- * non-empty body.
+ * non-empty body. A `COMMENTED` review that is a notice that a review could
+ * not run (see {@link isCouldNotReviewNotice}) is not counted (#6086).
  */
 export function isCountedReview(review, markerPrefix) {
   if (review.state === 'PENDING') {
@@ -14517,10 +14581,15 @@ export function isCountedReview(review, markerPrefix) {
   if (carriesQuietWindowMarker(body, markerPrefix)) {
     return false;
   }
-  return (
-    review.state === 'APPROVED' ||
-    review.state === 'CHANGES_REQUESTED' ||
-    body.trim() !== ''
+  if (review.state === 'APPROVED' || review.state === 'CHANGES_REQUESTED') {
+    return true;
+  }
+  if (body.trim() === '') {
+    return false;
+  }
+  return !(
+    review.state === 'COMMENTED' &&
+    isCouldNotReviewNotice(review.authorLogin, body)
   );
 }
 /**
@@ -14566,6 +14635,8 @@ function quietWindowAnchorMs(input, countedReviews) {
  * `quietWindowMinutes`; otherwise `WAIT`. With no known anchor, or a window
  * that cannot be placed (not a finite non-negative number), `quietUntil` is
  * `null` and the outcome is never `QUIET_ELAPSED`, so the caller fails closed.
+ * A notice that a review could not run is not a counted review (#6086), so it
+ * neither ends the wait early nor moves the anchor.
  */
 export function evaluateReviewQuietWindow(input) {
   const counted = input.reviews.filter((review) =>
