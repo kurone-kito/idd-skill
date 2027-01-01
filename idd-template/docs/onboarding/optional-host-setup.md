@@ -429,13 +429,15 @@ Actions settings. `issues: read` covers
 privately. Waiver writes need `issues: write` and `pull-requests: write`;
 the probe has neither.
 
-**Protect the required workflow definition with CODEOWNERS.** A
-`pull_request`-triggered workflow runs its definition from the PR's
-synthetic merge ref before any job step can perform the trusted
-`{default-branch}` checkout, so that checkout protects the helper and
-config the job runs but not the workflow definition itself changed in
-the PR (preventive guidance; no observed incident is being claimed
-here).
+**Protect the required workflow definition with CODEOWNERS.** GitHub
+runs the base branch's copy of the advisory-convergence workflow, which
+declares `pull_request_target`, so a pull request cannot change the
+definition that judges it. A merged change to that workflow, or to the
+active CODEOWNERS file, governs every later pull request, and that is
+what the entries below protect (preventive guidance; no observed
+incident is being claimed here). An adopter copy that switches to the
+`pull_request` trigger loses the first property, so keep
+`pull_request_target` (preventive; no observed incident yet).
 
 Add CODEOWNERS coverage for the workflow and for the active CODEOWNERS
 file itself. GitHub searches `.github/`, the repository root, then
