@@ -144,7 +144,7 @@ agent-id alone.
 
 `{branch}` = active claim `branch:` field **verbatim**.
 
-"Unpushed" = `git log @{u}..HEAD`. No upstream: use §W7's exact refspec for
+"Unpushed" = `git log @{u}..HEAD`. No upstream: fetch with §W7's exact refspec for
 the PR's `{branch}` or, without a PR, `{development-branch}`, then log that
 origin ref against `HEAD`. Empty = none; failure → STOP. First row:
 

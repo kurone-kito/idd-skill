@@ -29,7 +29,7 @@ Collect all signals before routing. Use GitHub server timestamps only.
 | Worktrees                | `git worktree list` output.                                                                                                                                                     |
 | Local branch             | Whether the branch named in the claim comment exists locally.                                                                                                                   |
 | Worktree state           | `git status` in worktree (if it exists); otherwise `missing`.                                                                                                                   |
-| Unpushed commits         | `git log @{u}..HEAD` in worktree. No upstream: use §W7's exact refspec for `{branch}` with a PR, else `{development-branch}`; log `origin/{branch}..HEAD` or `origin/{development-branch}..HEAD`, respectively. Empty = none; failures → stop. |
+| Unpushed commits         | `git log @{u}..HEAD` in worktree. No upstream: fetch with §W7's exact refspec for `{branch}` with a PR, else `{development-branch}`; log `origin/{branch}..HEAD` or `origin/{development-branch}..HEAD`, respectively. Empty = none; failures → stop. |
 | Local HEAD SHA           | `git rev-parse HEAD` in worktree.                                                                                                                                               |
 | Live digest state        | Count of `<!-- idd-live-status: current -->` comments on issue/PR. Do not use digest text to route resume.                                                                      |
 
