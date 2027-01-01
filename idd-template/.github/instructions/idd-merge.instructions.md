@@ -243,6 +243,11 @@ discipline](idd-ci.instructions.md#wake-up-discipline).
    pointing to the merge commit and matched head SHA — not a merge
    gate, and must not happen before the successful merge command.
 5. If merge fails:
+   - Read `postFailureState` or `gh pr view {pr-number} -R {owner}/{repo}
+     --json state,headRefOid`. `MERGED` → revalidate active claim, update
+     digest per step 4, F4. Else match cause rows. Unmatched `OPEN` at
+     validated head on first plain transient failure (`5xx`/timeout/lost
+     connection/"Something went wrong") → rerun steps 3–4 once; else hold.
    - `gh pr merge --merge` fails with "the base branch policy
      prohibits the merge" despite a passing Gate checklist and a
      configured pull-request-only bypass actor → that scoped bypass
@@ -306,12 +311,6 @@ contract](../../docs/idd-helper-scripts.md#merge-execution-f3)
      **(d)** thread with `**Awaiting maintainer decision**` reply →
      post a hold comment and stop. Cases **(b)**-**(c)** together are
      the **F3 awaiting-reviewer restart-F2 path** cited elsewhere.
-   - Other → `postFailureState`; else `gh pr view
-     {pr-number} --json state,headRefOid` (`-R {owner}/{repo}` if F3
-     used `--owner`/`--repo`). `MERGED` → update digest, then F4.
-     `OPEN` at validated head on first failure (no `--admin`)
-     with `5xx`/timeout/connection loss/"Something went wrong" → rerun
-     steps 3–4 once. Else hold with error.
 
    When a merge failure routes to F1, D4, E1, or a hold, update the
    digest after recording the failure evidence: `Phase` to
