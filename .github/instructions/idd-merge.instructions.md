@@ -311,11 +311,11 @@ contract](../../docs/idd-helper-scripts.md#merge-execution-f3)
      **(d)** thread with `**Awaiting maintainer decision**` reply →
      post a hold comment and stop. Cases **(b)**-**(c)** together are
      the **F3 awaiting-reviewer restart-F2 path** cited elsewhere.
-   - Other failures → use `idd-merge-execute.mjs --apply` JSON's
-     `postFailureState` absent → hold. `MERGED` → as after success. `OPEN` at
-     validated head after `5xx`, "Something went wrong", timeout or lost
-     connection on the first failure → rerun steps 3–4 once. Other state,
-     head, second failure or missing token scope → hold with error text.
+   - Other failures → helper JSON's `postFailureState` or, if absent,
+     `gh pr view {pr-number} --json state,headRefOid`. No read-back → hold.
+     `MERGED` → as after success. `OPEN` at validated head after `5xx`,
+     "Something went wrong", timeout or lost connection on the first failure
+     → rerun steps 3–4 once. Else → hold with error text.
 
    When a merge failure routes to F1, D4, E1, or a hold, update the
    digest after recording the failure evidence: `Phase` to
