@@ -248,11 +248,11 @@ discipline](idd-ci.instructions.md#wake-up-discipline).
    pointing to the merge commit and matched head SHA — not a merge
    gate, and must not happen before the successful merge command.
 5. If merge fails:
-   - Read `postFailureState` or `gh pr view {pr-number} -R {owner}/{repo}
-     --json state,headRefOid`. `MERGED` → revalidate active claim, update
-     digest per step 4, F4. Else match cause rows. Unmatched `OPEN` at
-     validated head on first plain transient failure (`5xx`/timeout/lost
-     connection/"Something went wrong") → rerun steps 3–4 once; else hold.
+   - Read state/head via `postFailureState` or `gh pr view`; unreadable
+     or mismatched → hold. `MERGED` → revalidate claim, update digest, F4.
+     `OPEN` at validated head → cause rows. Unmatched first transient
+     (`5xx`/"Something went wrong"/timeout/lost connection) → retry steps
+     3–4 once; resume/unknown retry history or other failure → hold.
    - `gh pr merge --merge` fails with "the base branch policy
      prohibits the merge" despite a passing Gate checklist and a
      configured pull-request-only bypass actor → that scoped bypass
