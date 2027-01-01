@@ -768,6 +768,9 @@ export const POLICY_DEFAULTS = Object.freeze({
     // opt-in lets that run pass, and only while the global-only profile is
     // active (see pre-merge-readiness.mts and protocol-helpers.mts).
     allowNoRequiredChecksInGlobalOnly: false,
+    // Issue #6027: no check names are tolerated unless a later reader uses
+    // an explicitly configured list.
+    cancelTolerantChecks: Object.freeze([]),
     // Issue #5738 (roadmap #5734): exact check names the CI gate uses when the
     // server-side required checks are unreadable because of a plan limit.
     // Empty means unset, so the plan-limited case behaves like any other
@@ -1449,6 +1452,10 @@ export function normalizePolicyConfig(config) {
         c?.ciGate?.trustSourcePinnedRequiredChecks === true,
       allowNoRequiredChecksInGlobalOnly:
         c?.ciGate?.allowNoRequiredChecksInGlobalOnly === true,
+      cancelTolerantChecks: parseNonEmptyStringArray(
+        c?.ciGate?.cancelTolerantChecks,
+        POLICY_DEFAULTS.ciGate.cancelTolerantChecks,
+      ),
       // Same parser as the other string lists: a non-array, an empty array,
       // or an entry that is empty, whitespace-only, or not a string falls back
       // to the unset default, so an invalid list never counts as declared.

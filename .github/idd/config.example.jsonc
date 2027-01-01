@@ -527,7 +527,11 @@
   //   // - It counts only in that plan-limited case, never when the protection
   //   //   reads succeed, and it never replaces a readable required-check set.
   //   // - An empty array, a non-array, or an empty entry is treated as unset.
-  //   "substituteRequiredChecks": ["local/ci"]
+  //   "substituteRequiredChecks": ["local/ci"],
+  //   // Exact names of non-required GitHub Actions checks read from the PR
+  //   // base ref. After one rerun, `cancelled` or `timed_out` may pass only
+  //   // when the rerun ends the same way. A `failure` always holds. Default: []
+  //   "cancelTolerantChecks": []
   // },
 
   // Outage relief: a repository-scoped declaration while a provider service

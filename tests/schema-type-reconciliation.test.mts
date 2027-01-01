@@ -375,6 +375,7 @@ interface PolicyConfigFile {
     trustEmptyProtectionReads?: boolean;
     trustSourcePinnedRequiredChecks?: boolean;
     allowNoRequiredChecksInGlobalOnly?: boolean;
+    cancelTolerantChecks?: string[];
     substituteRequiredChecks?: string[];
   };
   discover?: {
@@ -1987,6 +1988,7 @@ const policyConfigFixture = {
     trustEmptyProtectionReads: true,
     trustSourcePinnedRequiredChecks: true,
     allowNoRequiredChecksInGlobalOnly: true,
+    cancelTolerantChecks: ['node-22 / test'],
     substituteRequiredChecks: ['local/ci'],
   },
   discover: {
