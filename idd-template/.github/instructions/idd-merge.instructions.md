@@ -275,13 +275,8 @@ contract](../../docs/idd-helper-scripts.md#merge-execution-f3)
        require CODEOWNER review, the `status: "clear"` trigger does not
        match and a `BLOCKED` state is not by itself a CODEOWNER
        deadlock; the remaining escalation on **this topology** is a
-       human `--admin` (or `hold-and-report`). Distributed
-       `auto-admin-retry` is unchanged when `status: "clear"` with a
-       bypass-available `reason`, `prAuthorIsSoleEligibleCodeowner:
-       true`, and `codeownerEligibilityUnreadable: false` hold. See
-       `docs/permissions.md` (kurone-kito/idd-skill#1663) for this
-       repository's own dated observation.
-       `idd-merge-execute.mjs --apply` applies it.
+       human `--admin` (or `hold-and-report`).
+       `idd-merge-execute.mjs --apply` applies this retry.
 
        ```sh
        gh pr merge {pr-number} --merge --match-head-commit "${PR_HEAD_SHA_F3}" --admin
@@ -292,7 +287,7 @@ contract](../../docs/idd-helper-scripts.md#merge-execution-f3)
        condition above does not hold, or the `--admin` retry also
        fails, post a hold comment with the GitHub error text(s) and
        stop for a maintainer decision (kurone-kito/idd-skill#1493,
-       #1494) — the same hold-and-report outcome as the opt-in tier.
+       #1494).
    - Base branch updated or conflict → return to
      `idd-pre-merge.instructions.md` F1
    - CI condition no longer met → return to
@@ -311,6 +306,12 @@ contract](../../docs/idd-helper-scripts.md#merge-execution-f3)
      **(d)** thread with `**Awaiting maintainer decision**` reply →
      post a hold comment and stop. Cases **(b)**-**(c)** together are
      the **F3 awaiting-reviewer restart-F2 path** cited elsewhere.
+   - Any other failure → read `state` and `headRefOid` (helper:
+     `postFailureState`). `MERGED` → as after a success. `OPEN` at the
+     validated head after a `5xx`, "Something went wrong", timeout, or
+     lost connection → rerun steps 3–4 once. Anything else, a second
+     failure, or a missing token scope → post the error text in a hold
+     and stop.
 
    When a merge failure routes to F1, D4, E1, or a hold, update the
    digest after recording the failure evidence: `Phase` to
