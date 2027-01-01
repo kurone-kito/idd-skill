@@ -22,6 +22,7 @@ Resume stale checks use the `claim-stale-age` policy default from
 
 Collect all signals before routing. Use GitHub server timestamps only.
 
+<!-- biome-ignore format: compact -->
 | Signal                   | What to collect                                                                                                                                                                 |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Claim state              | Active `{claim-id}`, agent-id, branch, latest valid `claimed-by` `created_at`; `none` if unclaimed. Record suspicious marker-shaped comments from untrusted authors separately. |
@@ -33,7 +34,7 @@ Collect all signals before routing. Use GitHub server timestamps only.
 | Worktrees                | `git worktree list` output.                                                                                                                                                     |
 | Local branch             | Whether the branch named in the claim comment exists locally.                                                                                                                   |
 | Worktree state           | `git status` in worktree (if it exists); otherwise `missing`.                                                                                                                   |
-| Unpushed commits         | `git log @{u}..HEAD` in worktree. Treat all commits as unpushed if no upstream is configured.                                                                                   |
+| Unpushed commits         | `git log @{u}..HEAD` in worktree. No upstream: fetch with §W7's exact refspec for `{branch}` with a PR, else `{development-branch}`; log `origin/{branch}..HEAD` or `origin/{development-branch}..HEAD`, respectively. Empty = none; failures → stop. |
 | Local HEAD SHA           | `git rev-parse HEAD` in worktree.                                                                                                                                               |
 | Live digest state        | Count of `<!-- idd-live-status: current -->` comments on issue/PR. Do not use digest text to route resume.                                                                      |
 
@@ -178,24 +179,39 @@ Absent or disagreeing helper evidence requires the porcelain occupancy scan.
 If that scan fails, is malformed, or is unreadable, treat it as unknown and
 stop before re-claim or takeover; never treat failure as no match.
 
-| Claim state                                                                                    | Route                                                                                               |
-| ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| PR merged; claim = this session's verified `{claim-id}`                                        | Run F4 steps 2-7 (guarded); also step 1 if non-default branch + open closing issue; STOP (§MC)      |
-| PR merged; claim released (no active claim); its branch = `{branch}`; no local worktree for it | Run F4 step 4 + step 5's `git branch -d` only (guarded); skip steps 6-7; STOP (§MC)                 |
-| FH evidence names this session's already-verified `{claim-id}`                                 | STOP — current session is displaced; do not push, comment, resolve, request reviewers, or merge     |
-| Issue closed with no PR merged, or any other closed/merged state                               | Post a hold comment naming the state; STOP — never remove a worktree or branch                      |
-| This session's claim; branch starts with `roadmap-audit/`                                      | Re-run A1.5; skip worktree creation; STOP (roadmap coordination only)                               |
-| Active claim = this session's verified `{claim-id}`                                            | Continue with same `{claim-id}`; ignore stale FH evidence citing a different `{claim-id}`; → Step 2 |
-| Forced-handoff recovery confirmed (§FH)                                                        | Re-claim via A5 after GitHub reflects handoff; cite evidence in digest `Authoritative by`; → Step 2 |
-| No active claim after release + matching local worktree is occupied or unreadable              | STOP — route to §LWR or verify owner-resume / forced-handoff successor claim-id                     |
-| No new-format claims + legacy `claimed-by` + later trusted `unclaimed-by` (same agent)         | Treat as unclaimed → fresh A5 claim → Step 2                                                        |
-| No new-format claims + legacy `claimed-by`, age < 24 h                                         | STOP — not inheritable even if agent-id matches                                                     |
-| No new-format claims + legacy `claimed-by`, age ≥ 24 h                                         | Migrate via A5 with `supersedes: none`; → Step 2                                                    |
-| No active claim                                                                                | Re-claim via A5; → Step 2                                                                           |
-| Active non-stale claim (< 24 h, other session)                                                 | STOP — not inheritable even if agent-id matches                                                     |
-| Active stale claim (≥ 24 h, other session) + matching local worktree is occupied or unreadable | STOP — route to §LWR or verify owner-resume / forced-handoff successor claim-id                     |
-| Stale claim (other session); branch starts with `roadmap-audit/`                               | Takeover via A5 (`supersedes: <prior-id>`); re-run A1.5; STOP (roadmap-side only)                   |
-| Active stale claim (≥ 24 h, other session)                                                     | Takeover via A5 with `supersedes: <prior-id>`; → Step 2                                             |
+<!-- biome-ignore format: compact -->
+| Claim state | Route |
+| --- | --- |
+| PR merged; claim = this session's verified `{claim-id}` | Run F4 steps 2-7 (guarded); also step 1 if non-default branch + open closing issue; STOP (§MC) |
+| PR merged; claim released (no active claim); its branch = `{branch}`; no local worktree for it | Run F4 step 4 + step 5's `git branch -d` only (guarded); skip steps 6-7; STOP (§MC) |
+| FH evidence names this session's already-verified `{claim-id}` | STOP — current session is displaced; do not push, comment, resolve, request reviewers, or merge |
+| Issue closed with no PR merged, or any other closed/merged state | Post a hold comment naming the state; STOP — never remove a worktree or branch |
+| This session's claim; branch starts with `roadmap-audit/`, `suitability-close/`, or `draft-carrier/` | Coordination route below; no worktree; STOP before Step 2 |
+| Active claim = this session's verified `{claim-id}` | Continue with same `{claim-id}`; ignore stale FH evidence citing a different `{claim-id}`; → Step 2 |
+| Forced-handoff recovery confirmed (§FH) | Re-claim via A5 after GitHub reflects handoff; cite evidence in digest `Authoritative by`; → Step 2 |
+| No active claim after release + matching worktree is not confirmed absent | STOP — route to §LWR or verify owner-resume / forced-handoff successor claim-id |
+| No new-format claims + legacy `claimed-by` + later trusted `unclaimed-by` (same agent) | Treat as unclaimed → fresh A5 claim → Step 2 |
+| No new-format claims + legacy `claimed-by`, age < 24 h | STOP — not inheritable even if agent-id matches |
+| No new-format claims + legacy `claimed-by`, age ≥ 24 h | Migrate via A5 with `supersedes: none`; → Step 2 |
+| No active claim | Re-claim via A5; → Step 2 |
+| Active non-stale claim (< 24 h, other session) | STOP — not inheritable even if agent-id matches |
+| Stale claim (other session); branch starts with `roadmap-audit/`, `suitability-close/`, or `draft-carrier/` | Matching worktree not confirmed absent → STOP (§LWR); otherwise take over same branch via A5 (`supersedes: <prior-id>`), then coordination route below |
+| Active stale claim (≥ 24 h, other session) + matching worktree is not confirmed absent | STOP — route to §LWR or verify owner-resume / forced-handoff successor claim-id |
+| Active stale claim (≥ 24 h, other session) | Takeover via A5 with `supersedes: <prior-id>`; → Step 2 |
+
+**Coordination route**, also after a helper map. These claims have no
+worktree. If a matching worktree is not confirmed absent, stop via §LWR.
+Route by the `branch:` prefix:
+
+- `roadmap-audit/` → re-run A1.5.
+- `suitability-close/` → step 2 of the
+  [coordination-close](idd-suitability.instructions.md#high-confidence-coordination-close-1485).
+- `draft-carrier/` → step 2 of the re-authoring steps that A0-C names
+  (`idd-discover.instructions.md`).
+
+Never repeat step 1 of the last two: it posts a new claim. If the
+procedure no longer applies or cannot run, release the claim and return to
+Discover.
 
 All re-claims, migrations, and takeovers must use A5 race-safe verification
 from `idd-claim.instructions.md`. Forced-handoff recovery never waives the
@@ -218,24 +234,25 @@ multi-digest and forced-handoff edge cases. Do not use digest text to route.
 recompute). When creating a worktree, follow the B1 worktree creation
 sub-procedure and run **install-deps** as specified there.
 
-| PR exists      | Remote branch | Local state                | Action   |
-| -------------- | ------------- | -------------------------- | -------- |
-| yes (1 match)  | —             | no worktree                | §W1      |
-| yes (1 match)  | —             | rebase in progress         | §W2      |
-| yes (1 match)  | —             | dirty, reviews exist       | §W3      |
-| yes (1 match)  | —             | dirty, no reviews          | §W4      |
-| yes (1 match)  | —             | clean, unpushed            | §W5      |
-| yes (1 match)  | —             | clean, no unpushed         | → Step 3 |
-| yes (multiple) | —             | —                          | §W6      |
-| no             | yes           | —                          | §W7      |
-| no             | no            | no worktree, no branch     | → B1     |
-| no             | no            | no worktree, branch exists | §W8      |
-| no             | no            | dirty                      | → B3     |
-| no             | no            | clean, unpushed            | → D1     |
-| no             | no            | clean, no unpushed         | → B2     |
+| PR exists      | Remote branch | Local state                | Action    |
+| -------------- | ------------- | -------------------------- | --------- |
+| yes (1 match)  | —             | no worktree                | §W1       |
+| yes (1 match)  | —             | rebase in progress         | §W2       |
+| yes (1 match)  | —             | dirty, reviews exist       | §W3       |
+| yes (1 match)  | —             | dirty, no reviews          | §W4       |
+| yes (1 match)  | —             | clean, unpushed            | §W5       |
+| yes (1 match)  | —             | clean, no unpushed         | → Step 3  |
+| yes (multiple) | —             | —                          | §W6       |
+| no             | yes           | —                          | §W7       |
+| no             | no            | no worktree, no branch     | → B1      |
+| no             | no            | no worktree, branch exists | §W8       |
+| no             | no            | dirty                      | → B3      |
+| no             | no            | clean, unpushed            | §CSA → D1 |
+| no             | no            | clean, no unpushed         | → B2      |
 
-Section numbers §W1–§W8 and §FH are detail entries in
-`docs/idd-resume-detail.md`.
+§W1–§W8, §FH, and §CSA are in `docs/idd-resume-detail.md`. §CSA audits
+inherited commits, including earlier turns, before any push or PR bundling,
+on dirty and PR-backed routes too.
 
 After routing, refresh the digest only when the route materially changes what
 a human should expect next (e.g., `Phase: resume → B3`, `Phase: resume → D1`,
@@ -251,8 +268,10 @@ with:
 node scripts/resume-route-selection.mjs --issue {issue-number}
 ```
 
-Map helper `route` to the Step 3 table outcomes:
+Map helper `route` to the Step 2 or Step 3 table outcomes:
 
+- `B2` → `idd-work.instructions.md`, from B2 for a clean branch with no
+  commit of its own.
 - `D1`, `D4`, `E1`, `E15`, `Esync`, `F1`, `F2` → matching row outcome.
 - `stop` → stop and report the helper reason; do not mutate state.
 
