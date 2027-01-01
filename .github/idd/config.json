@@ -42,8 +42,11 @@
   "issueScope": "roadmap-first",
   "orphanFirstPolicy": "none",
   "issueAuthoring": {
-    "journalIssue": "kurone-kito/idd-skill#4748",
-    "retiredJournalIssues": ["kurone-kito/idd-skill#2674"]
+    "journalIssue": "kurone-kito/idd-skill#6080",
+    "retiredJournalIssues": [
+      "kurone-kito/idd-skill#2674",
+      "kurone-kito/idd-skill#4748"
+    ]
   },
   "advisoryWait": {
     "convergenceScope": "idd-claimed",

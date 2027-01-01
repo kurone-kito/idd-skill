@@ -6415,6 +6415,23 @@ test('cleanup evidence CLI accepts direct and complete sweep report inputs (#374
     const directPath = join(tempRoot, 'direct.json');
     const reportPath = join(tempRoot, 'sweep-report.json');
     const unconfirmedPath = join(tempRoot, 'unconfirmed.json');
+    // The CLI pairs the journal collection with the issue that
+    // issueAuthoring.journalIssue names in the repository config (the CLI
+    // runs from the repository root), so read the owner, repository, and
+    // number from that reference instead of repeating them: a journal
+    // rotation, even to another repository, then leaves this test alone
+    // (#6038). The pattern is the schema's own for a journal reference.
+    const journalRef = JSON.parse(
+      readFileSync(join(REPO_ROOT, '.github/idd/config.json'), 'utf8'),
+    ).issueAuthoring?.journalIssue;
+    const journalMatch = /^([\w.-]+)\/([\w.-]+)#([1-9][0-9]*)$/.exec(
+      journalRef,
+    );
+    assert.ok(
+      journalMatch,
+      `journalIssue ${journalRef} is not an owner/repo#number reference`,
+    );
+    const [, journalOwner, journalRepo, journalNumber] = journalMatch;
     const evidence = {
       collections: [
         {
@@ -6435,9 +6452,9 @@ test('cleanup evidence CLI accepts direct and complete sweep report inputs (#374
           ],
         },
         {
-          owner: 'kurone-kito',
-          repo: 'idd-skill',
-          issue: 4748,
+          owner: journalOwner,
+          repo: journalRepo,
+          issue: Number(journalNumber),
           comments: [],
         },
       ],
