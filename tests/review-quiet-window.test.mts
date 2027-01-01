@@ -4,6 +4,7 @@ import type { ReviewQuietWindowInput } from '../src/scripts/protocol-helpers.mts
 import {
   appendReviewReplyStamp,
   evaluateReviewQuietWindow,
+  isAdvisoryNonReviewNotice,
   isCountedComment,
   isCountedReview,
   normalizeReviewerLogin,
@@ -16,6 +17,8 @@ const BASE = '2026-12-21T00:00:00Z';
 const PREFIX = 'idd-skill';
 const CODERABBIT = 'coderabbitai[bot]';
 const COPILOT = 'copilot-pull-request-reviewer[bot]';
+/** A real Copilot review starts with this marker; a plain body is a notice. */
+const OVERVIEW_MARKER = '<!-- ccr-overview-v2 -->';
 
 /** The ISO time `min` minutes after the head was observed. */
 const at = (min: number): string =>
@@ -32,7 +35,7 @@ const review = (
   commitId: HEAD,
   submittedAt: at(minute),
   state: 'COMMENTED',
-  body: 'Looks fine.',
+  body: `${OVERVIEW_MARKER}\n\nLooks fine.`,
   ...overrides,
 });
 
@@ -168,11 +171,20 @@ test('a reply stamp spelled without a space or in capitals is still not review a
     `Accepted.\n<!--${PREFIX}-review-reply-->`,
     `Accepted.\n<!--  ${PREFIX.toUpperCase()}-review-reply  -->`,
   ]) {
-    assert.equal(isCountedReview({ state: 'COMMENTED', body }, PREFIX), false);
+    assert.equal(
+      isCountedReview(
+        { authorLogin: CODERABBIT, state: 'COMMENTED', body },
+        PREFIX,
+      ),
+      false,
+    );
     assert.equal(isCountedComment({ body }, PREFIX), false);
   }
   assert.equal(
-    isCountedReview({ state: 'COMMENTED', body: 'A real finding.' }, PREFIX),
+    isCountedReview(
+      { authorLogin: CODERABBIT, state: 'COMMENTED', body: 'A real finding.' },
+      PREFIX,
+    ),
     true,
   );
   assert.equal(isCountedComment({ body: 'A real remark.' }, PREFIX), true);
@@ -195,11 +207,17 @@ test('reviewers on the head are sorted and de-duplicated', () => {
 
 test('a comment review with only whitespace in the body does not count', () => {
   assert.equal(
-    isCountedReview({ state: 'COMMENTED', body: ' \n\t ' }, PREFIX),
+    isCountedReview(
+      { authorLogin: CODERABBIT, state: 'COMMENTED', body: ' \n\t ' },
+      PREFIX,
+    ),
     false,
   );
   assert.equal(
-    isCountedReview({ state: 'APPROVED', body: ' \n ' }, PREFIX),
+    isCountedReview(
+      { authorLogin: CODERABBIT, state: 'APPROVED', body: ' \n ' },
+      PREFIX,
+    ),
     true,
   );
 });
@@ -374,12 +392,193 @@ test('normalizeReviewerLogin maps Copilot logins to copilot and drops one traili
 test('isCountedReview and isCountedComment tolerate a null body', () => {
   const nullBody = null as unknown as string;
   assert.equal(
-    isCountedReview({ state: 'APPROVED', body: nullBody }, PREFIX),
+    isCountedReview(
+      { authorLogin: CODERABBIT, state: 'APPROVED', body: nullBody },
+      PREFIX,
+    ),
     true,
   );
   assert.equal(
-    isCountedReview({ state: 'COMMENTED', body: nullBody }, PREFIX),
+    isCountedReview(
+      { authorLogin: CODERABBIT, state: 'COMMENTED', body: nullBody },
+      PREFIX,
+    ),
     false,
   );
   assert.equal(isCountedComment({ body: nullBody }, PREFIX), true);
+});
+
+// Real Copilot review bodies (#6086): the error notice is review 6228730818 on
+// PR #5571, the no-reviewable-files notice is review 6218543082 on PR #5540,
+// and the decline sentence followed by a thread list is review 5604002464 on
+// PR #4604.
+const COPILOT_ERROR_BODY =
+  'Copilot encountered an error and was unable to review this pull request. You can try again by re-requesting a review.';
+const COPILOT_NO_FILES_SENTENCE =
+  "Copilot wasn't able to review any files in this pull request. Check if the **Files changed** in this pull request are included in [default exclusions](https://docs.github.com/en/copilot/reference/review-excluded-files).";
+const COPILOT_NO_FILES_BODY = `${COPILOT_NO_FILES_SENTENCE}\n\n\n\n`;
+const COPILOT_NO_FILES_WITH_THREADS_BODY = [
+  "Copilot wasn't able to review any files in this pull request. Check if the **Files changed** in this pull request are included in [default exclusions](https://docs.github.com/en/copilot/reference/review-excluded-files).",
+  '',
+  '',
+  '<details>',
+  '<summary>Resolved since last review (4)</summary>',
+  '',
+  '* ✅ [src/scripts/suitability-triage.mts#L2860](https://github.com/kurone-kito/idd-skill/pull/4604#discussion_r4338741759) — Resolved by @&ZeroWidthSpace;kurone-kito - This line-local check does not detect that the directive is inside a raw HTML block. For example,…',
+  '* ✅ [src/scripts/suitability-triage.mts#L1105](https://github.com/kurone-kito/idd-skill/pull/4604#discussion_r4338741691) — Resolved by @&ZeroWidthSpace;kurone-kito - The fail-closed assignment scan does not recognize common ownership verbs such as `The coding agent…',
+  '* ✅ [scripts/suitability-triage.mjs#L2453](https://github.com/kurone-kito/idd-skill/pull/4604#discussion_r4338741617) — Resolved by @&ZeroWidthSpace;kurone-kito - This line-local check does not detect that the directive is inside a raw HTML block. For example,…',
+  '* ✅ [scripts/suitability-triage.mjs#L907](https://github.com/kurone-kito/idd-skill/pull/4604#discussion_r4338741536) — Resolved by @&ZeroWidthSpace;kurone-kito - The generated assignment scan omits common ownership verbs such as `The coding agent oversees this…',
+  '</details>',
+  '',
+  '',
+].join('\n');
+// The shape of reviews 5787644532 on PR #5047 and 5817449220 on PR #5120.
+const COPILOT_NOTE_BODY = [
+  '> [!NOTE]',
+  '> Copilot was unable to run its full agentic suite in this review.',
+  '',
+  OVERVIEW_MARKER,
+  '',
+  '## Copilot review overview',
+  '',
+  'One open issue.',
+].join('\n');
+const CODERABBIT_RATE_LIMIT_BODY =
+  '<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->\n\n> [!WARNING]\n> Rate limit exceeded.';
+
+const counted = (authorLogin: string, state: string, body: string): boolean =>
+  isCountedReview({ authorLogin, state, body }, PREFIX);
+
+test('a Copilot notice that a review could not run is not a counted review (#6086)', () => {
+  for (const login of [COPILOT, 'Copilot', 'copilot']) {
+    for (const body of [
+      COPILOT_ERROR_BODY,
+      COPILOT_NO_FILES_BODY,
+      COPILOT_NO_FILES_WITH_THREADS_BODY,
+    ]) {
+      assert.equal(counted(login, 'COMMENTED', body), false);
+    }
+  }
+});
+
+test('a CodeRabbit notice is not a counted review but a CodeRabbit finding is (#6086)', () => {
+  assert.equal(
+    counted(CODERABBIT, 'COMMENTED', CODERABBIT_RATE_LIMIT_BODY),
+    false,
+  );
+  assert.equal(counted(CODERABBIT, 'COMMENTED', 'An ordinary finding.'), true);
+});
+
+test('a human review that quotes a notice heading still counts (#6086)', () => {
+  const body =
+    'The bot answered like this.\n\n> ## Review limit reached\n\nThat is why I looked myself.';
+  // Without the login gate this body would be dropped.
+  assert.equal(isAdvisoryNonReviewNotice(body), true);
+  assert.equal(counted('human-reviewer', 'COMMENTED', body), true);
+});
+
+test('a real Copilot review counts, whatever precedes its marker (#6086)', () => {
+  assert.equal(
+    counted(COPILOT, 'COMMENTED', `${OVERVIEW_MARKER}\n\nLooks fine.`),
+    true,
+  );
+  assert.equal(counted(COPILOT, 'COMMENTED', COPILOT_NOTE_BODY), true);
+  // A legacy overview has no marker, and stays counted.
+  assert.equal(
+    counted(
+      COPILOT,
+      'COMMENTED',
+      '## Pull request overview\n\nCopilot reviewed 3 of 3 files.',
+    ),
+    true,
+  );
+});
+
+test('a marker inside a code fence or an inline span does not make a Copilot body a review (#6086)', () => {
+  assert.equal(
+    counted(
+      COPILOT,
+      'COMMENTED',
+      `Some prose.\n\n\`\`\`\n${OVERVIEW_MARKER}\n\`\`\`\n`,
+    ),
+    false,
+  );
+  // An inline span can wrap a line, so the raw body has a line that starts
+  // with the marker; only the code-stripped body shows it is quoted.
+  const wrapped = `Quoting \`the marker on\n${OVERVIEW_MARKER}\` inline.`;
+  assert.equal(/^<!--\s*ccr-overview-v2\s*-->/im.test(wrapped), true);
+  assert.equal(counted(COPILOT, 'COMMENTED', wrapped), false);
+});
+
+test('the notice rule covers every known review bot and every Copilot login form (#6086)', () => {
+  const codexNotice =
+    'You have reached your Codex usage limits for code reviews.';
+  assert.equal(
+    counted('chatgpt-codex-connector[bot]', 'COMMENTED', codexNotice),
+    false,
+  );
+  assert.equal(counted('human-reviewer', 'COMMENTED', codexNotice), true);
+  for (const login of [
+    'copilot-pull-request-reviewer',
+    'Copilot-Pull-Request-Reviewer[bot]',
+  ]) {
+    assert.equal(counted(login, 'COMMENTED', COPILOT_ERROR_BODY), false);
+  }
+});
+
+test('only a COMMENTED review can be a notice, and a missing login is never a bot (#6086)', () => {
+  assert.equal(counted(COPILOT, 'DISMISSED', COPILOT_ERROR_BODY), true);
+  assert.equal(counted('', 'COMMENTED', COPILOT_ERROR_BODY), true);
+  const noLogin = undefined as unknown as string;
+  assert.equal(counted(noLogin, 'COMMENTED', COPILOT_ERROR_BODY), true);
+});
+
+test('an approval or a change request counts even when its body is a notice (#6086)', () => {
+  for (const state of ['APPROVED', 'CHANGES_REQUESTED']) {
+    assert.equal(counted(COPILOT, state, COPILOT_ERROR_BODY), true);
+    assert.equal(counted(CODERABBIT, state, CODERABBIT_RATE_LIMIT_BODY), true);
+  }
+});
+
+test('a non-Copilot login keeps a review whose body is the Copilot error sentence (#6086)', () => {
+  assert.equal(
+    counted('human-reviewer', 'COMMENTED', COPILOT_ERROR_BODY),
+    true,
+  );
+  assert.equal(counted(CODERABBIT, 'COMMENTED', COPILOT_ERROR_BODY), true);
+});
+
+test('one notice on the head neither ends the wait early nor moves the anchor (#6086)', () => {
+  const notice = review(COPILOT, 5, { body: COPILOT_ERROR_BODY });
+  const waiting = evaluateReviewQuietWindow(
+    quietInput({ reviews: [notice], now: at(10) }),
+  );
+  assert.equal(waiting.outcome, 'WAIT');
+  assert.equal(waiting.anchorAt, BASE);
+  assert.deepEqual(waiting.reviewersOnHead, []);
+
+  const elapsed = evaluateReviewQuietWindow(
+    quietInput({ reviews: [notice], now: at(31) }),
+  );
+  assert.equal(elapsed.outcome, 'QUIET_ELAPSED');
+
+  const reviewed = evaluateReviewQuietWindow(
+    quietInput({ reviews: [notice, review(CODERABBIT, 6)], now: at(10) }),
+  );
+  assert.equal(reviewed.outcome, 'EARLY_EXIT');
+  assert.deepEqual(reviewed.reviewersOnHead, ['coderabbitai']);
+});
+
+test('a notice on an older commit does not make its author a missing reviewer (#6086)', () => {
+  const result = evaluateReviewQuietWindow(
+    quietInput({
+      reviews: [
+        review(CODERABBIT, 5),
+        review(COPILOT, 3, { commitId: OLDER, body: COPILOT_NO_FILES_BODY }),
+      ],
+      now: at(6),
+    }),
+  );
+  assert.equal(result.outcome, 'EARLY_EXIT');
+  assert.deepEqual(result.missingReviewers, []);
 });

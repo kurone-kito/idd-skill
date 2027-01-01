@@ -545,12 +545,18 @@ function scoreTriageRecord(input) {
   if (input.deferByUrgency === 'severity-tiered' && !flags.lite) {
     const reviews = readTriageInput(() => input.port.listReviews(input.pr));
     // Under `quiet-window` Copilot may never review, so the count covers every
-    // counted review from any login (#5667). Otherwise it stays Copilot-only.
+    // counted review from any login (#5667); a notice that a review could not
+    // run is not a counted review (#6086). Otherwise the count stays
+    // Copilot-only.
     const reviewCount = input.countAllReviews
       ? reviews.filter((review) => {
           const row = review;
           return isCountedReview(
-            { state: String(row?.state ?? ''), body: String(row?.body ?? '') },
+            {
+              authorLogin: String(reviewAuthorLogin(review) ?? ''),
+              state: String(row?.state ?? ''),
+              body: String(row?.body ?? ''),
+            },
             input.markerPrefix,
           );
         }).length
