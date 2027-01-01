@@ -115,20 +115,20 @@
     "doctor:github": "node scripts/idd-doctor.mjs --cleanup-backlog-window-days 1"
   },
   "dependencies": {
-    "markdown-it": "^15.0.3"
+    "markdown-it": "^15.2.2"
   },
   "devDependencies": {
-    "@biomejs/biome": "~2.6.10",
+    "@biomejs/biome": "~2.6.12",
     "@commitlint/cli": "^21.3.0",
     "@commitlint/config-conventional": "^21.3.0",
     "@kurone-kito/biome-config": "0.24.0-alpha.2",
     "@kurone-kito/cspell-config": "^0.23.0",
     "@kurone-kito/markdownlint-config": "^0.23.0",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "cspell": "^10.7.0",
     "husky": "^9.1.7",
-    "markdownlint-cli2": "^0.24.2",
-    "typescript": "~7.0.2"
+    "markdownlint-cli2": "^0.25.0",
+    "typescript": "~7.1.2"
   },
   "packageManager": "pnpm@12.26.0+sha512.5b4e5e08e703dcbc8bfe091e747d1cf70b3449d96da39137b050cb4904f3eaa4ce3cf9e45fb09a3290a64f03d8e8b370f95b90ef9a937fd00fb39f83348345a9",
   "engines": {
