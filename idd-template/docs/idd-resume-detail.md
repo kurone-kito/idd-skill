@@ -1085,15 +1085,12 @@ Restore the worktree from the local branch. Then route. With no upstream,
 
 ## §CSA — Content-Scope Audit for Inherited Commits
 
-Applies wherever §W7, §W8, or the Resume Step 2 row "clean, unpushed"
-with no PR resumes work from commit(s) this session itself did not just
-author on `{branch}` — including after §FH routes there via
-forced-handoff recovery — whether recovering its own crashed prior turn
-or taking over from a different, possibly-dead session.
-Neither case has a live author left to confirm what was actually
-verified, so before any of these commits get pushed or bundled into a
-PR, the resuming session must independently audit their content
-against the target issue's own declared scope (observed 2026-09-21 on
+Applies to every commit on `{branch}` this session did not just author,
+including earlier turns and takeovers. Run it on §W1–§W8 and dirty or
+clean Resume Step 2 routes, including forced-handoff recovery via §FH.
+Before any such commit is pushed or bundled into a PR, independently audit
+the full range against the target issue's declared scope. No live author
+remains to confirm its verification (observed 2026-09-21 on
 an adopter repository, reported via kurone-kito/idd-skill#3166: an
 inherited unpushed commit correctly implemented an issue's declared
 requirements but also silently bundled in a third, undeclared feature,

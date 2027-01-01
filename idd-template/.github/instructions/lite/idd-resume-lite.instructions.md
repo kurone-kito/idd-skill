@@ -103,9 +103,9 @@ With `evidence.forced_handoff`, retry `--claim-id <new_claim_id>` and
 Adopt the pair; post a missing nonce, wait for settlement, verify its winner,
 then Step 2.
 
-After any helper map or table match, claims with the three prefixes below use
-the coordination route with no worktree or Step 2. Stop on a matching occupied
-or unreadable worktree (§LWR).
+Three prefixes below use the coordination route after helper/table matches,
+without worktree or Step 2. Stop via §LWR unless matching worktree is
+confirmed absent.
 
 - `roadmap-audit/*` → A1.5 only (children unlocked).
 - `suitability-close/*` → step 2 of "High-confidence coordination-close" in
@@ -125,8 +125,8 @@ Written table (`instructions-only` only): first matching row.
 | Active claim = this session's verified `{claim-id}` | → Step 2 |
 | Forced-handoff names this session's verified `{claim-id}` as displaced | STOP — displaced; no push/comment/resolve/merge |
 | Forced-handoff recovery confirmed for this session | A5 re-claim after GitHub shows handoff → Step 2 |
-| Stale claim (other session, ≥ 24 h) with branch prefix `roadmap-audit/`, `suitability-close/`, or `draft-carrier/` | Matching worktree occupied/unreadable → STOP (§LWR); else A5 takeover on same branch → route above → STOP |
-| Stale/released + local worktree occupied or unreadable | STOP — see §LWR; verify owner |
+| Stale coordination claim (other session, ≥ 24 h) | A5 only after matching worktree confirmed absent (§LWR); route above → STOP |
+| Stale/released + matching worktree not confirmed absent | STOP — §LWR; verify owner |
 | No active claim | A5 re-claim → Step 2 |
 | Active non-stale claim (other session, < 24 h) | STOP |
 | Active stale claim (other session, ≥ 24 h) | A5 takeover `supersedes: <prior-id>` → Step 2 |
@@ -139,9 +139,9 @@ agent-id alone.
 
 `{branch}` = active claim `branch:` field **verbatim**.
 
-"Unpushed" = `git log @{u}..HEAD`; with no upstream, the commits beyond the
-base: `git fetch origin`, then `git log origin/{development-branch}..HEAD`.
-Empty = none. Fetch/log failure → STOP and report. First matching row:
+"Unpushed" = `git log @{u}..HEAD`. No upstream: use §W7's exact refspec for
+the PR's `{branch}` or, without a PR, `{development-branch}`, then log that
+origin ref against `HEAD`. Empty = none; failure → STOP. First row:
 
 <!-- biome-ignore format: compact -->
 | Situation | Action |
@@ -157,7 +157,8 @@ Empty = none. Fetch/log failure → STOP and report. First matching row:
 | Worktree clean, no unpushed | → Step 3 |
 | No PR, no remote, no local branch | → B1 fresh worktree |
 
-§CSA audits inherited commits, including those from this session's earlier turn.
+§CSA audits inherited commits, including earlier turns, before any push or PR
+bundling.
 
 Keep the primary worktree on `{default-branch}`; never `git switch` it.
 
