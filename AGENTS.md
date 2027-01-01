@@ -448,6 +448,30 @@ entry path and phase routing. See
 before running this loop on a lightweight local or compact cloud model,
 including Claude Haiku 5.5.
 
+- **Helpers.** From this repository checkout, invoke helpers with
+  `node scripts/<name>.mjs`. If a phase file gives a helper an `idd-`
+  prefix and no matching file exists, remove that prefix when locating
+  the script. For example, `idd-advisory-convergence` maps to
+  `scripts/advisory-convergence.mjs`, while `idd-worker-budget` maps to
+  `scripts/idd-worker-budget.mjs`. When a phase file or
+  `docs/idd-helper-scripts.md` lists forms by profile, use its
+  source-repository form.
+- **After a context compaction.** Before the next step, reopen
+  `idd-overview-core.instructions.md` and the current phase file from
+  the process source.
+- **No operator.** In an unattended run, follow A3 step 5 of
+  `idd-discover.instructions.md` when it defines a route for an ask.
+  Do not leave a question open. Follow the hold or stop named by the
+  phase file. If no route is named and an issue is claimed, follow the
+  shared [Hold / suspend procedure](.github/instructions/idd-overview-appendix.instructions.md#hold--suspend)
+  for claim retention, ownership revalidation, heartbeats, and release
+  decisions. Include the hold reason, question, and a checkable resume
+  condition in the issue comment. Leave live status digests untouched
+  in this repository. If no issue is claimed, include the question in
+  the final message and end the run. Do not take the unsafe step while
+  awaiting a reply. Apply the `## Decision questions` checklist to the
+  question text.
+
 ## Dogfood: token-cost events
 
 This source repository records IDD phase-boundary timestamps as a local
