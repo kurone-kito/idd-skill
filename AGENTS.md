@@ -445,7 +445,8 @@ relevant phase file before starting work. See
 [docs/idd-workflow.md](docs/idd-workflow.md) for the cross-agent
 entry path and phase routing. See
 [Model capability expectations](docs/idd-workflow.md#model-capability-expectations)
-before running this loop on a lightweight local or compact cloud model.
+before running this loop on a lightweight local or compact cloud model,
+including Claude Haiku 5.5.
 
 ## Dogfood: token-cost events
 

@@ -197,6 +197,13 @@ their own targets.
     autonomous merge phases, unless the F2.5 merge handoff resolves the
     merge policy to the enum `fully_autonomous_merge` (a raw
     `mergePolicy` value does not count).
+- **Claude Haiku 5.5 unattended runs** (decision dated 2026-12-30): use
+  the standard instruction files for every phase of the full IDD loop,
+  regardless of the model class an operator assigns. Lightweight-tier
+  restrictions do not change that file choice. Reserve Lite files for one
+  issue a person names and watches. This governs file selection only. When
+  `mergePolicy` has a per-tier object, it still resolves against the model
+  class the operator names.
 - **Large-context, non-self-directing** (named out-of-band class):
   models that clear the context-sufficiency bar but cannot reliably
   self-direct a multi-turn execution loop. They are **not** admitted
@@ -377,10 +384,10 @@ fields in
 - `"standard"` (default; equivalent to the field being absent) —
   every phase uses its standard
   `.github/instructions/idd-*.instructions.md` file, unconditionally.
-- `"lite"` — a lightweight-tier session prefers the condensed
-  `.github/instructions/lite/idd-*-lite.instructions.md` bundle for
-  any phase that has shipped one, and falls back to the standard file
-  for every phase that has not (see the mapping and fallback below).
+- `"lite"` — a lightweight-tier session uses the condensed
+  `.github/instructions/lite/idd-*-lite.instructions.md` bundle for one
+  issue a person names and watches. That person decides what follows a
+  Lite stop. Unattended runs use the standard files.
 
 A machine-readable config field is a better fit than a routing note
 folded into `CLAUDE.md` / `AGENTS.md` / `GEMINI.md` prose. It matches
@@ -462,10 +469,12 @@ this file in
 
 **Explicit fallback.** Every phase without a row above falls back to
 its standard instruction file — this is the documented default, not
-an implied gap. Discover, Suitability, and Review-triage stay on the
-standard file. The lite profile has no F3 file. A recorded value is
-one string for every tier, which does not read a tier name, or an
-object with `frontier`, `middle-tier`, and `lightweight`. A resolved
+an implied gap. A Lite session does not execute Discover, Suitability,
+or Review-triage. The person who named the issue routes those phases
+to a stronger session or handles the triage. The lite profile has no
+F3 file. A recorded value is one string for every tier, which does not
+read a tier name, or an object with `frontier`, `middle-tier`, and
+`lightweight`. A resolved
 `fully_autonomous_merge` continues at the standard handoff, which
 runs F3 after the existing gates. `mergePolicyAck` stays diagnostic.
 The older wording said F3-F5 Merge was permanently excluded; that
@@ -475,8 +484,11 @@ and phase-scoping table. A future phase without a row and without a
 listed exclusion reason would instead mean an in-scope,
 not-yet-shipped lite file — none exist as of this writing.
 
-A lite-opted-in session encountering any of these phases reads the
-standard file the same way a standard-tier session would.
+A lite-opted-in session that encounters Discover, Suitability, or
+Review-triage stops and asks the watching person to route the phase. A
+stronger session or person handles that triage. For every other phase
+without a Lite file, the session reads the standard file the same way a
+standard-tier session would.
 
 ## IDD file map
 
