@@ -242,12 +242,19 @@ discipline](idd-ci.instructions.md#wake-up-discipline).
    gh pr merge {pr-number} --merge --match-head-commit "${PR_HEAD_SHA_F3}"
    ```
 
-   After the merge succeeds and claim ownership is re-validated, upsert
-   the digest with `Phase: F3 merged`, `Open blockers: none`,
-   `Next action: F4 cleanup then F5 discover`, and `Authoritative by`
-   pointing to the merge commit and matched head SHA — not a merge
-   gate, and must not happen before the successful merge command.
+   After success and claim revalidation, upsert digest fields
+   `Phase: F3 merged`, `Open blockers: none`, `Next action: F4 cleanup
+   then F5 discover`, and `Authoritative by` full merge-commit and
+   matched-head SHAs. The digest is not a gate.
 5. If merge fails:
+   - Read state/head via `postFailureState`. If absent or `MERGED`, run
+     `gh pr view {pr-number} --json state,headRefOid,mergeCommit`; add
+     `-R {owner}/{repo}` when F3 used `--owner`/`--repo`. Unreadable or
+     mismatched → hold. `MERGED` → revalidate claim, apply step 4's full
+     digest update, then F4. `OPEN` at validated head → cause rows. Retry
+     steps 3–4 once for an unmatched transient from the initial plain
+     merge (`5xx`/"Something went wrong"/timeout/disconnect); never after
+     retry or `--admin`. Unknown retry history or other failure → hold.
    - `gh pr merge --merge` fails with "the base branch policy
      prohibits the merge" despite a passing Gate checklist and a
      configured pull-request-only bypass actor → that scoped bypass
@@ -280,24 +287,16 @@ contract](../../docs/idd-helper-scripts.md#merge-execution-f3)
        require CODEOWNER review, the `status: "clear"` trigger does not
        match and a `BLOCKED` state is not by itself a CODEOWNER
        deadlock; the remaining escalation on **this topology** is a
-       human `--admin` (or `hold-and-report`). Distributed
-       `auto-admin-retry` is unchanged when `status: "clear"` with a
-       bypass-available `reason`, `prAuthorIsSoleEligibleCodeowner:
-       true`, and `codeownerEligibilityUnreadable: false` hold. See
-       `docs/permissions.md` (kurone-kito/idd-skill#1663) for this
-       repository's own dated observation.
-       `idd-merge-execute.mjs --apply` applies it.
+       human `--admin` (or `hold-and-report`).
+       `idd-merge-execute.mjs --apply` applies this retry.
 
        ```sh
        gh pr merge {pr-number} --merge --match-head-commit "${PR_HEAD_SHA_F3}" --admin
        ```
 
-       On success, continue the normal post-merge digest update
-       as after a successful plain merge (step 4). If any
-       condition above does not hold, or the `--admin` retry also
-       fails, post a hold comment with the GitHub error text(s) and
-       stop for a maintainer decision (kurone-kito/idd-skill#1493,
-       #1494) — the same hold-and-report outcome as the opt-in tier.
+       On success, continue step 4. On condition/admin failure, use step
+       5's read-back: `MERGED` → F4; otherwise hold with the error text(s)
+       (kurone-kito/idd-skill #1493, #1494).
    - Base branch updated or conflict → return to
      `idd-pre-merge.instructions.md` F1
    - CI condition no longer met → return to
