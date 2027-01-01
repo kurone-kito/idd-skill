@@ -103,6 +103,8 @@ defaultBranchRef --jq .defaultBranchRef.name`. Stop unless the name matches
 5. Keep the primary worktree on `{default-branch}` throughout B1. Never use
    `git switch -c <branch-name>`, `git checkout -b <branch-name>`, or a
    standalone `git branch <branch-name>` followed by in-place commits there.
+   Never use `EnterWorktree`, subagent `isolation: worktree`, or any harness
+   tool unable to pin this sibling path and claimed branch (#1930).
 6. Keep the claimed branch name verbatim.
 7. Run `git worktree list --porcelain`. Before reusing or removing a sibling,
    acquire its worktree-local lock except for an absent prunable entry in step
@@ -162,7 +164,7 @@ defaultBranchRef --jq .defaultBranchRef.name`. Stop unless the name matches
 28. Verify the primary worktree's HEAD is still on `{default-branch}`.
 29. Verify `git worktree list` shows the new path.
 30. Verify the current directory is the new sibling worktree. Launch-bound file
-    tools (Grok Build observed) use its absolute path, not `cd`/`pwd`.
+    tools use its absolute path, not `cd`/`pwd`.
 31. If any of steps 28-30 fails, the worktree-creation contract is violated:
     stop, post a hold note naming the failed check, and do not continue to
     B2 from the primary worktree.
@@ -230,8 +232,8 @@ the citation if it does not exist; stop and hold if unclear (`#2806`).
 8. Keep commits atomic.
 9. If `fix-validate` changes files, stage and commit them before continuing.
 10. Verify a commit landed before any push: a `commit-msg` hook can silently
-    reject a long one-line body, and the push then reports "Everything
-    up-to-date". Prefer `git commit -F <file>` with a pre-wrapped body, and
+    reject a long one-line body. Prefer `git commit -F <file>` with a
+    pre-wrapped body, and
     compare `git rev-parse HEAD` before and after (or check the reported commit
     hash) before treating a push as confirmation.
 11. If validation fails in files this diff did not touch, suspect baseline
@@ -247,6 +249,11 @@ the citation if it does not exist; stop and hold if unclear (`#2806`).
     options or behavior the shared function does not replicate.
 14. If B3 or C must stop for a hold, post the hold reason, update the digest,
     and stop.
+
+Before editing docs or instructions, check the sync manifest target (e.g.
+`audit/sync-manifest.json`). For `exact`/`concreted`, edit only
+`source` and resync. Follow other modes' contracts. Without a manifest, an
+`idd-generated-from` banner marks a mirror.
 
 **Unplanned follow-up work**: If B–C reveals a separate follow-up, never call
 `gh issue create` or the REST issues API ([B–C design rationale](../../../docs/idd-design-rationale.md#work-and-self-review)).
