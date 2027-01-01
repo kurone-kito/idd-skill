@@ -953,6 +953,7 @@ test('policy normalization provides default-safe values and supports aliases', (
       trustEmptyProtectionReads: false,
       trustSourcePinnedRequiredChecks: false,
       allowNoRequiredChecksInGlobalOnly: false,
+      cancelTolerantChecks: [],
       substituteRequiredChecks: [],
     },
     discover: {
@@ -1098,6 +1099,7 @@ test('policy normalization provides default-safe values and supports aliases', (
         trustEmptyProtectionReads: true,
         trustSourcePinnedRequiredChecks: true,
         allowNoRequiredChecksInGlobalOnly: false,
+        cancelTolerantChecks: [],
         substituteRequiredChecks: [' local/ci ', 'local/idd-doctor'],
       },
       discover: {
@@ -1209,6 +1211,7 @@ test('policy normalization provides default-safe values and supports aliases', (
         trustEmptyProtectionReads: true,
         trustSourcePinnedRequiredChecks: true,
         allowNoRequiredChecksInGlobalOnly: false,
+        cancelTolerantChecks: [],
         substituteRequiredChecks: ['local/ci', 'local/idd-doctor'],
       },
       discover: {
@@ -1385,6 +1388,7 @@ test('policy normalization provides default-safe values and supports aliases', (
       trustEmptyProtectionReads: false,
       trustSourcePinnedRequiredChecks: false,
       allowNoRequiredChecksInGlobalOnly: false,
+      cancelTolerantChecks: [],
       substituteRequiredChecks: [],
     },
   );
@@ -1482,6 +1486,33 @@ test('normalizePolicyConfig keeps a valid ciGate.substituteRequiredChecks list a
     normalizePolicyConfig({}).ciGate.substituteRequiredChecks,
     [],
   );
+});
+
+test('normalizePolicyConfig keeps valid ciGate.cancelTolerantChecks names and treats invalid shapes as empty', () => {
+  const normalizeCancelTolerantChecks = (value: unknown) =>
+    normalizePolicyConfig({
+      ciGate: { cancelTolerantChecks: value },
+    }).ciGate.cancelTolerantChecks;
+
+  assert.deepEqual(normalizePolicyConfig({}).ciGate.cancelTolerantChecks, []);
+  assert.deepEqual(normalizeCancelTolerantChecks([]), []);
+  assert.deepEqual(normalizeCancelTolerantChecks([' node-22 / test ']), [
+    'node-22 / test',
+  ]);
+
+  for (const value of [
+    'node-22 / test',
+    ['node-22 / test', ''],
+    ['node-22 / test', ' '],
+    ['node-22 / test', 3],
+    null,
+  ]) {
+    assert.deepEqual(
+      normalizeCancelTolerantChecks(value),
+      [],
+      `unset for ${JSON.stringify(value)}`,
+    );
+  }
 });
 
 test('collaborator trust resolution honors aliases and env fallback', () => {
