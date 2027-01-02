@@ -71,14 +71,16 @@ Run AW1 (`advisory-wait-state`) with `--pr`, `--claim-id`, `--agent-id`,
 `docs/idd-helper-scripts.md`). `requiredChecks.status: success`;
 `no-required-checks` only with non-empty all-success `checks[]`, or with
 exact `allowedByPolicySetting: ciGate.allowNoRequiredChecksInGlobalOnly`
-and empty `checks[]`; `pending`/`failing`/`missing` defer
-Step 2. Require `outcome: SATISFIED`, or `CAP_EXHAUSTED` with
-`capExhaustedRoute: phase-specific`. `DISPOSITION_NEEDED` (#4070) goes to
-E14; otherwise stop/ask. Require
+and empty `checks[]`; `pending`/`failing`/`missing` defer Step 2,
+as do `outcome` `WAIT`, `REQUEST_NEEDED`, `RECOVERY_NEEDED`, and
+`DISPOSITION_NEEDED`
+(#4070). Require `outcome: SATISFIED`, or `CAP_EXHAUSTED` with
+`capExhaustedRoute: phase-specific`. Any other `requiredChecks.status`
+or `outcome`: stop/ask. Require
 `copilotRecovery.activeClaimProvided: true`; same-head:
 `lastCopilotCommit == prHeadSha`, off-head needs
 `staleRequestRecovery.action` `not-applicable` or completed AW3-S/cap;
-`attempt`: stop and hand off to full; never E15; `hold` defers. Take
+`attempt`: stop and hand off to full; never E15; `hold`: stop/ask. Take
 Steps 1 and 3;
 use E15 for CI, E14 for advisory (E14 first when both pending).
 If incomplete, skip Step 2, wait before branch-sync/F2, then post from

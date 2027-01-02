@@ -62,9 +62,8 @@ severity or decides Accept/Reject.
   probe, or merge.
 - A CI failure is neither clearly code-caused nor recognized
   infra-flaky/pre-existing, **except** the sole-failing
-  `idd-advisory-convergence` check with `pending: false` and outstanding
-  review reasons — that case routes to E1 per E15 step 9, not
-  stop-and-ask.
+  `idd-advisory-convergence` check in a case E15 step 9 routes — follow
+  that route instead of stop-and-ask.
 - Advisory-wait reaches `HOLD`, `CAP_EXHAUSTED` with a `hold` route, or a
   pending-refresh-failed state.
 - The claim-lock helper reports a collision (a different claim id
@@ -536,11 +535,27 @@ E15.
    rerun, or the policy is `hold`, post a hold comment and stop. On
    success after the rerun, return to E1.
 9. If `idd-advisory-convergence` is the sole failing required check and
-   its own verdict reports `pending: false` with outstanding review
-   reasons, return to E1, not E11 — this is neither code-caused nor
-   infra. Unless a maintainer has posted a valid external-check waiver
-   for this HEAD, in which case apply `ciWait.rerunPolicy` instead so
-   the rerun reflects the waiver.
+   its run log holds its JSON verdict (with the `pending` field), it is
+   neither code-caused nor infra. Take the first case that fits; if none
+   does, stop. With no verdict (such as a gated `action_required` or a
+   `startup_failure`), follow `idd-ci-lite.instructions.md`.
+   - **Waiver**, whatever `pending` says: a valid maintainer
+     external-check waiver for this HEAD is effective (`deadline.passed`
+     is true or `terminal.state` is `COPILOT_UNAVAILABLE`). Rerun the
+     check once under `ciWait.rerunPolicy`, so that it reflects the
+     waiver, and resume polling.
+   - **`pending: true`**: run `advisory-wait-state` as in E14 step 3.
+     - `SATISFIED` with `lastCopilotCommit` equal to the head: rerun the
+       check with `rerun-advisory-convergence` ("Rerun mechanics" in
+       `idd-ci-lite.instructions.md`) and resume polling.
+     - `WAIT`, `REQUEST_NEEDED`, `RECOVERY_NEEDED`, or
+       `DISPOSITION_NEEDED`: return to E1.
+     - `CAP_EXHAUSTED`, any other `SATISFIED`, or a rerun that the helper
+       withholds: E14 has nothing left to do, so E1 would loop. Post a
+       hold comment that names the check and the `outcome`, do step 10,
+       and stop.
+   - **`pending: false`** with outstanding review reasons: return to E1,
+     not E11.
 10. When this step stops on a CI hold, update the digest: `Phase` to
     `E15 hold`, the failing or missing checks in `Open blockers`, and
     the maintainer or rerun expectation in `Next action`. On success, do
