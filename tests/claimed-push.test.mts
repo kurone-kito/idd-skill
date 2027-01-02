@@ -4563,6 +4563,25 @@ test('each plan comment refusal is repairable and never reaches the gate', () =>
       ]),
     ],
     [
+      'a body that is only a cleanup-evidence marker',
+      offOriginScenario([
+        claim,
+        commentLine(
+          900,
+          OWNER,
+          PLAN_AT,
+          '<!-- idd-cleanup-evidence: {"issue":6112} -->',
+        ),
+      ]),
+    ],
+    [
+      'a marker-led body too long for the cut to read whole',
+      offOriginScenario([
+        claim,
+        commentLine(900, OWNER, PLAN_AT, `<!-- note ${'a'.repeat(4096)}`),
+      ]),
+    ],
+    [
       'a blank body',
       offOriginScenario([claim, commentLine(900, OWNER, PLAN_AT, '  \n ')]),
     ],

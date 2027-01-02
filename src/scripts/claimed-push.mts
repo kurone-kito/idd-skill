@@ -68,6 +68,7 @@ import {
   resolveEffectiveDevelopmentBranch,
 } from './policy-helpers.mts';
 import {
+  IDD_CLEANUP_EVIDENCE_PREFIX,
   LIVE_STATUS_DIGEST_HISTORICAL_MARKER,
   LIVE_STATUS_DIGEST_MARKER,
   LIVE_STATUS_DIGEST_REPAIR_MARKER,
@@ -2363,7 +2364,11 @@ function planVerdictOf(input: {
   if (target.body.trim() === '') {
     return repair('the plan comment has no text');
   }
-  if (operationalMarkerPrefixByStart(target.body) !== null) {
+  const leading = target.body.trimStart();
+  if (
+    operationalMarkerPrefixByStart(target.body) !== null ||
+    leading.startsWith(IDD_CLEANUP_EVIDENCE_PREFIX)
+  ) {
     return repair('the plan comment is only an IDD marker');
   }
   const digestMarkers = [
@@ -2371,8 +2376,18 @@ function planVerdictOf(input: {
     LIVE_STATUS_DIGEST_HISTORICAL_MARKER,
     LIVE_STATUS_DIGEST_REPAIR_MARKER,
   ];
-  if (digestMarkers.some((marker) => target.body.trim().startsWith(marker))) {
+  if (digestMarkers.some((marker) => leading.startsWith(marker))) {
     return repair('the plan comment is a live-status digest');
+  }
+  // The body is cut at PLAN_BODY_PREFIX_LENGTH, so a marker that starts in
+  // a longer body may have lost its end: refuse it rather than read a cut.
+  if (
+    target.body.length >= PLAN_BODY_PREFIX_LENGTH &&
+    leading.startsWith('<!--')
+  ) {
+    return repair(
+      'the plan comment starts with a marker and is too long to check; post the plan as prose without a leading marker',
+    );
   }
   const at = Date.parse(target.createdAt);
   if (Number.isNaN(at) || at <= firstClaimAt) {
