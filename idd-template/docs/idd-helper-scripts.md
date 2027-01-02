@@ -466,7 +466,7 @@ outcome path.
 | `idd-doctor.mjs`                     | an unknown flag (exit `1`)                                                                                                                                                                                                                                                                                                                                                                         | a `gh` failure reached during a live check                                                                                                                                              | the report contains at least one error (exit `1`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | an unexpected exception                                                                                                                                                                                                     |
 | `idd-delete-remote-branch.mjs`       | missing/empty `--branch`, missing/invalid `--expected-sha`, or an unknown flag (exit `1`)                                                                                                                                                                                                                                                                                                          | —                                                                                                                                                                                       | invalid ref, unreadable remote/default-branch state, expected-SHA mismatch, refused default branch, failed delete, or unconfirmed deletion (exit `1`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | an unexpected exception                                                                                                                                                                                                     |
 | `idd-f4-worktree-branch-cleanup.mjs` | missing `--issue`, `--claim-id`, or `--agent-id`, a missing `--nonce` in the merged-PR mode, `--attest-no-live-session` without `--released-claim`, `--apply` with `--released-claim` and no `--attest-no-live-session`, a relative `--worktree`, a run outside the primary worktree, or an unknown flag (exit `1`)                                                                                | a failed `gh` read, reported as a hold (exit `1`)                                                                                                                                       | a hold or failed verdict (exit `1`), such as `claim-lost`, `proof-missing`, or `dirty-worktree`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | an exception from a dependency, reported as a failed step (exit `1`)                                                                                                                                                        |
-| `idd-claimed-push.mjs`               | missing or invalid `--issue`, missing `--claim-id` or `--agent-id`, an empty `--nonce`, an invalid `--expected-scope-sha256`, or an unknown flag (exit `1`)                                                                                                                                                                                                                                        | —                                                                                                                                                                                       | a refused or failed step: the claim assert, the location check, the scope check, a dirty tree, the gate, the second assert, or the push (exit `1`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | an unexpected exception                                                                                                                                                                                                     |
+| `idd-claimed-push.mjs`               | missing or invalid `--issue`, missing `--claim-id` or `--agent-id`, an empty `--nonce`, an invalid `--expected-scope-sha256`, an empty `--plan-comment`, or an unknown flag (exit `1`)                                                                                                                                                                                                             | —                                                                                                                                                                                       | a refused or failed step: the claim assert, the location check, the scope check, the plan check, a dirty tree, the gate, the second assert, or the push (exit `1`)                                                                                                                                                                                                                                                                                                                                                                                                                                                               | an unexpected exception                                                                                                                                                                                                     |
 | `idd-onboard.mjs`                    | missing/conflicting mode flags, a stage-foreign flag, `--distribution` without a non-empty `--session-id` or without `--source` for prepare, `--import`/`--verify` missing `--source`, `--record-policy` missing `--transcript`, `--install-user-global`/`--uninstall` with a flag outside their whitelist or an invalid `--harness` list, an unknown argument, or a missing flag value (exit `2`) | a `gh` failure reached during any stage (exit `2`)                                                                                                                                      | `--substitute`/`--import`/`--verify` report a blocking verdict, `--hear`/`--record-policy` report a schema-invalid transcript, or `--install-user-global`/`--uninstall` refuse or fail, or `--distribution` refuses, partially completes, or fails (exit `1`)                                                                                                                                                                                                                                                                                                                                                                    | an environment/config issue (e.g. `--substitute`'s own core file set resolution, path confinement) or any other unexpected exception (exit `2`)                                                                             |
 | `helper-runtime-manifest.mjs`        | an unknown flag (exit `1`)                                                                                                                                                                                                                                                                                                                                                                         | —                                                                                                                                                                                       | —                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | an unexpected exception                                                                                                                                                                                                     |
 | `idd-critique-delegate.mjs`          | an unknown flag (exit `1`)                                                                                                                                                                                                                                                                                                                                                                         | —                                                                                                                                                                                       | —                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | an unexpected exception (deterministic, network-free)                                                                                                                                                                       |
@@ -12404,8 +12404,8 @@ The report's `refusal.name` uses one of these names:
 
 `scripts/claimed-push.mjs` (bin `idd-claimed-push`) pushes the claimed
 branch only after the claim, the worktree location, the B3 scope check,
-and the configured gate have passed (see step 4 of the gate below), in that
-order. The
+the plan check, and the configured gate have passed (see step 5 below), in
+that order. The
 overview's [claim revalidation gate](../.github/instructions/idd-overview-core.instructions.md#claim-revalidation-gate)
 and its rule to judge a command set by its own exit status say the same
 thing in prose; nothing enforced the order. Observed in the 2026-10-14 to
@@ -12427,7 +12427,8 @@ estimate as advisory drift.
 
 ```sh
 node scripts/claimed-push.mjs --issue <n> --claim-id <id> --agent-id <id> \
-  [--nonce <nonce>] [--expected-scope-sha256 <sha256>] [--apply]
+  [--nonce <nonce>] [--expected-scope-sha256 <sha256>] \
+  [--plan-comment <url>] [--apply]
 ```
 
 - **Arguments**: `--issue`, `--claim-id`, and `--agent-id` are required.
@@ -12435,6 +12436,10 @@ node scripts/claimed-push.mjs --issue <n> --claim-id <id> --agent-id <id> \
   claim assertions. For a claim whose marker predates session-qualified IDs,
   `--assert` accepts a bare ID only when it exactly matches that legacy
   marker (issue `#5000`). `--nonce` goes to the claim assert only when given.
+  `--plan-comment <url>` is the URL of the B2 plan comment on the issue. The
+  `plan` step reads it only while the branch is not on origin; an empty value
+  is a usage error (exit `1`), and a value that is not a comment URL of this
+  issue is a `plan` refusal (issue `#6112`).
   `--expected-scope-sha256` is an optional 64-character SHA-256 from a
   previously verified read-only assessment. It never skips an audit: each
   invocation recomputes scope and refuses when the fingerprint differs.
@@ -12454,9 +12459,11 @@ node scripts/claimed-push.mjs --issue <n> --claim-id <id> --agent-id <id> \
   repository's `gh` layer, and any other `gh` argument list is refused
   without starting a process.
 - **Dry run**: without `--apply`, the claim assert, the location check,
-  and the scope check run and the other three steps are reported
-  `skipped`; the report says `mode: "dry-run"` and `pushed: false`, and the
-  exit is `0` when the three steps pass. With `--apply`, all six steps run.
+  and the scope check run, and the other four steps (`plan`, `gate`,
+  `reassert`, and `push`) are reported `skipped`, so a dry run needs no
+  `--plan-comment`; the report says `mode: "dry-run"` and `pushed: false`,
+  and the exit is `0` when the three steps pass. With `--apply`, all seven
+  steps run.
 - **Steps**, in order, each stopping the run at its first failure (the
   steps after it are reported `skipped`). The helper runs the existing
   helpers as child processes through an injectable runner and never
@@ -12612,7 +12619,27 @@ node scripts/claimed-push.mjs --issue <n> --claim-id <id> --agent-id <id> \
    node scripts/clone-lock.mjs --exec --agent-id <your agent id> -- git fetch origin +refs/heads/<base>:refs/remotes/origin/<base>
    ```
 
-4. `gate`: requires a clean tree by `git status --porcelain
+4. `plan` (issue `#6112`): runs only with `--apply`, and writes nothing. It
+   first runs `git ls-remote --heads origin <branch>`; a branch on origin
+   passes with the reason that the plan comment was not needed, and its
+   comments are not read. Otherwise `--plan-comment` must name a comment on
+   this issue (a pull request comment or another issue's comment is
+   refused). The step then reads the issue comments once, with
+   `gh api --paginate` (the only `gh` read it adds, so the `gh` kind accepts
+   three lists), and accepts the comment only when its author is one of the
+   claim assert's trusted marker logins, its body has text and is not only
+   an IDD marker or a live-status digest, and it was posted after the
+   branch's first `claimed-by` comment. It reads the comment's presence,
+   author, and position, never its content, and it is not an approval. A
+   refusal for a missing or unmatched comment, an untrusted author, a marker
+   or blank body, or a comment that is too early has the next action to
+   rerun with the URL of the B2 plan comment, or, when none exists, to go
+   back to B2 in `idd-work.instructions.md` and post the plan first; after
+   B3 has started, the next action also says to disclose the late plan and
+   run C1 on the completed diff. No parseable trusted `claimed-by` for the
+   branch, a failed comments read, or no trusted marker logins in the claim
+   assert stops and reports, because a new plan comment cannot repair them.
+5. `gate`: requires a clean tree by `git status --porcelain
    --untracked-files=all --ignore-submodules=none`, so a user-level
    `status.showUntrackedFiles` setting cannot hide files and a
    `diff.ignoreSubmodules` or `submodule.<name>.ignore` setting cannot hide
@@ -12654,7 +12681,7 @@ node scripts/claimed-push.mjs --issue <n> --claim-id <id> --agent-id <id> \
    `scripts/idd-local-admission.mjs`) refuses with the next action to
    check the helper installation, then rerun, because a gate run by hand
    would run outside admission.
-5. `reassert`: runs the `assert` step again immediately before the push,
+6. `reassert`: runs the `assert` step again immediately before the push,
    because the gate can run for minutes (next action: stop and re-read the
    claim, or, when the second assert cannot start, check the helper
    installation, then rerun; the assert must also still name the same
@@ -12662,7 +12689,7 @@ node scripts/claimed-push.mjs --issue <n> --claim-id <id> --agent-id <id> \
    the recorded value (next action: rerun the helper so the gate sees the
    new HEAD). For a corrected assessment only, it also reruns scope after
    the gate and compares the expected SHA before push.
-6. `push`: runs `git push -u origin <branch>` when the branch has no
+7. `push`: runs `git push -u origin <branch>` when the branch has no
    upstream yet, else `git push origin <branch>`, once. A push that git
    rejects (non-fast-forward, hook, missing remote) fails with git's
    message (next action: read git's message, fetch and inspect
@@ -12858,7 +12885,7 @@ neither F2/F3 nor D2 rechecks against an owner act.
 | Exact head | The pull request head SHA from the provider; a scope record and an owner decision each name one 40-character SHA | Verified evidence | Why the bytes changed. A new head needs its own record and decision; the evidence of an earlier head returns `current-head-mismatch` or `decision-head-mismatch` |
 | Numerical audit | The `effort-candidate-file-limit` finding of `audit-authored-issue`, run on the body and on the body led by the canonical paths | Verified evidence | Intent, complexity, safety, or the ability to finish. It measures breadth only, and anyone can rerun the arithmetic |
 | Canonical change set | The pull request's changed files plus rename sources, minus sync targets and generated mirrors read at the merge base, in UTF-8 byte order | Verified evidence | That the paths serve the accepted intent. A different deliverable can reuse the same names and the same count |
-| B2 plan comment | A free-form comment the worker posts on the issue | Worker assertion | Anything the audit reads: neither F2/F3 nor D2 reads it, and the trusted-login filter cannot tell a worker's comment from an owner's when both post as one login |
+| B2 plan comment | A free-form comment the worker posts on the issue | Worker assertion | Anything the audit reads: F2/F3 never read it. The `plan` step of `claimed-push` (issue `#6112`) reads only that it exists, its author, and that it follows the first `claimed-by` comment, never its content or approval. The trusted-login filter cannot tell a worker's comment from an owner's when both post as one login |
 
 A checksum, a self-authored plan, and matching file names do not by themselves
 show the same intent. Anyone can recompute a checksum from the public inputs,
