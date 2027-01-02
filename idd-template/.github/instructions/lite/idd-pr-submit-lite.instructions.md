@@ -52,8 +52,9 @@ claimed, implemented issue.
 - The required-check set for D4 cannot be determined: `ci-wait-state`'s
   `requiredChecks.status` reports `unreadable` (protection or ruleset
   reads are unreadable), `source-pinned`, `plan-limited`, or
-  `no-required-checks` with an empty or failing `checks[]` fallback — see
-  D4 step 3/4.
+  `no-required-checks` with empty or failing `checks[]`, unless
+  `allowedByPolicySetting` is exactly
+  `ciGate.allowNoRequiredChecksInGlobalOnly` — see D4 step 3/4.
 - A failed required check on which `idd-ci-lite.instructions.md` stops
   (D4 step 5), or `idd-advisory-convergence` is failing and no case of
   D4 step 8 routes it.
@@ -350,7 +351,9 @@ than the run it supersedes. Once both have completed, the later
    required-check snapshot (poll it again on each wait iteration):
    `node scripts/ci-wait-state.mjs --pr <pr-number>`, or the
    package-manager-profile `idd:ci-wait-state` command (same
-   `docs/idd-helper-scripts.md` resolution as above). Read its
+   `docs/idd-helper-scripts.md` resolution as above). Pass
+   `--global-only` only when both conditions in
+   `docs/global-only-profile.md` hold. Read its
    `requiredChecks.status` field: `success`, `pending`, `failing`,
    `missing`, `no-required-checks`, `source-pinned`, `unreadable`, or
    `plan-limited`.
@@ -364,10 +367,17 @@ than the run it supersedes. Once both have completed, the later
    required ones) and its per-check `status`: every entry `success` →
    proceed to step 7; any entry `pending` or `unknown` → continue at
    step 6, which applies its timeout math to every entry this route
-   names, not only `required` ones (poll again — `unknown` isn't a
-   settled result yet, so treat it like `pending`); any entry `failure`
-   → stop per the condition above; `checks[]` itself empty (no CI ran
-   at all for this HEAD) → stop per the condition above.
+   names, not only `required` ones. First, if the same helper reports
+   `allowedByPolicySetting` exactly as
+   `ciGate.allowNoRequiredChecksInGlobalOnly`, proceed to step 7. That
+   exact allowance means the active global-only opt-in found no present
+   check run; `action_required` runs count as absent, even if they appear
+   in `checks[]` with status `failure`. Otherwise, every entry `success`
+   → proceed to step 7; any entry `pending` or `unknown` → continue at
+   step 6 (poll again — `unknown` is not settled); any entry `failure`
+   → stop per the condition above; and empty `checks[]` → stop per the
+   condition above. The opt-in is available only when the helper was
+   called with `--global-only` and the global-only profile is active.
 4. **`unreadable`** (a branch-protection or ruleset read could not be
    determined), **`source-pinned`** (a ruleset or integration-pinned
    required check exists but cannot be enumerated by name), or

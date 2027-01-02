@@ -415,7 +415,7 @@
       "files": [
         ".github/instructions/lite/idd-pr-submit-lite.instructions.md"
       ],
-      "limitBytes": 28500
+      "limitBytes": 29100
     },
     {
       "id": "bundle-review-fix-lite",
@@ -627,9 +627,9 @@
         "bundle": "bundle-pr-submit-lite",
         "standingClass": "budgetRaise",
         "ceilingPct": 10,
-        "limitBytes": 28500,
+        "limitBytes": 29100,
         "issue": 5818,
-        "reason": "Measured after issue #5818's D4 routing change: bundle-pr-submit-lite is 27,453 bytes against the prior 27,600-byte limit, 405 bytes over its 98% threshold (27,048). The 28,500-byte limit is the smallest 100-byte increment that leaves at least 400 bytes under 98%: threshold 27,930, reserve 477 bytes. It stays within the standing 10% ceiling and preserves the follow-on reserve requested by #5818. This standing approval supersedes the manual limit record for issue #5092."
+        "reason": "Re-measured after issue #5818's global-only D4 route: bundle-pr-submit-lite is 28,082 bytes against the prior 29,100-byte limit, leaving 436 bytes under its 98% threshold (28,518). The 29,100-byte limit is the smallest 100-byte increment that leaves at least 400 bytes under 98%: 29,000 would leave only 338 bytes. It stays within the standing 10% ceiling and preserves the follow-on reserve requested by #5818. This standing approval supersedes the manual limit record for issue #5092."
       },
       {
         "bundle": "bundle-review-fix-lite",
