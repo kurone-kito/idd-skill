@@ -16,11 +16,12 @@ apply only while a digest is in use (`docs/idd-comment-minimization.md`).
 - Resolve active-profile `idd-local-admission` via manifest/docs; pass
   each configured string once as `-- <shell> -c <string>` (one argument).
 - If set in repo policy, admit `localExec.admission.testCommand` likewise.
-- These exit/stderr pairs mean no start: `75` with
-  `local-admission: expired`, or `69` with
-  `local-admission: pueue daemon is not accepting commands`. Report; do not
-  rerun, push manually, or mark as pass/flaky (not a test rerun or Discover
-  incomplete-result retry). Bare `69`/`75`: command statuses.
+- Read the exit status with its `local-admission:` stderr line.
+  "command not started" (`2`/`75`) or "not accepting commands" (`69`): no
+  start. "lock stays held" (`2`): started, result unknown. "outcome unknown"
+  or "pueue error" (`3`): may still run; check the task. Report. Do not
+  rerun, push, or mark as pass/flaky. If none match, use the
+  command's own status.
 
 ## Stop-and-ask conditions
 
@@ -570,15 +571,16 @@ telemetry record.
 
 ### C5 — Fix accepted issues
 
-1. Run `fix-validate`, judged by its own exit status (in Bash, check
-   `${PIPESTATUS[0]}` or use `set -o pipefail`) — a `tail`/`head`
-   filter cannot prove success (#3139).
-2. If the floor still has not passed and there are no accepted issues, stop
-   and ask.
-3. Fix the accepted issues.
-4. Rerun `fix-validate`, judged the same way. If it fails, fix what it
-   reports and rerun it; if it cannot pass, stop and ask.
-5. If anything changed, commit atomically.
+1. Apply Helper runtime contract before judging each `fix-validate` run,
+   including reruns. For a special `local-admission:` result, follow the
+   contract and stop before edits, commits, or reruns. Otherwise use its
+   status.
+2. Run `fix-validate` (Bash: `${PIPESTATUS[0]}` or `set -o pipefail`, not
+   `tail`/`head`, #3139). On failure, fix reports and rerun under step 1. If it
+   cannot pass, stop and ask.
+3. Fix accepted issues and rerun `fix-validate` under step 1. Apply step 2's
+   failure handling.
+4. Commit changes atomically.
 
 ### C6 — Return to C1
 
