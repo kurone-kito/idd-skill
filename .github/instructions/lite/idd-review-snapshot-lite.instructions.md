@@ -80,7 +80,7 @@ or `outcome`: stop/ask. Require
 `copilotRecovery.activeClaimProvided: true`; same-head:
 `lastCopilotCommit == prHeadSha`, off-head needs
 `staleRequestRecovery.action` `not-applicable` or completed AW3-S/cap;
-`attempt`: stop and hand off to full; never E15; `hold` defers. Take
+`attempt`: stop and hand off to full; never E15; `hold`: stop/ask. Take
 Steps 1 and 3;
 use E15 for CI, E14 for advisory (E14 first when both pending).
 If incomplete, skip Step 2, wait before branch-sync/F2, then post from
