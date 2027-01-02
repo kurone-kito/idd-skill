@@ -24,9 +24,9 @@ apply only while a digest is in use (`docs/idd-comment-minimization.md`).
 - Read the exit status with its `local-admission:` stderr line.
   "command not started" (`2`/`75`) or "not accepting commands" (`69`): no
   start. "lock stays held" (`2`): started, result unknown. "outcome unknown"
-  or "pueue error" (`3`): may still run; check the task. Report; do not
-  rerun, push manually, or mark as pass/flaky. No matching diagnostic: the
-  own status.
+  or "pueue error" (`3`): may still run; check the task. Report. Do not
+  rerun, push, or mark as pass/flaky. If none match, use the
+  command's own status.
 
 ## Stop-and-ask conditions
 

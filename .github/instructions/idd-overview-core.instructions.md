@@ -332,11 +332,11 @@ With helper runtime, use only it. Otherwise `enabled: false` runs directly;
 use the [helper-free fallback](../../docs/idd-helper-scripts.md#helper-free-fallback)
 with `flock` on `PATH`, or run directly with one notice.
 
-**No-start pairs.** Read stderr for `local-admission:`.
+**No-start pairs.** Find `local-admission:` in stderr.
 "command not started" (`2`/`75`), "not accepting commands" (`69`): no start.
 "lock stays held" (`2`): started, result unknown. "outcome unknown",
-"pueue error" (`3`): may still run; check. Report; never rerun, push
-manually, or mark pass/flaky. No message match: command status. Skip `#1391`
+"pueue error" (`3`): may still run; check. Report. Do not rerun, push,
+or mark pass/flaky. No match? Use the command's own status. Skip `#1391`
 flakiness reruns and Discover incomplete-result retries.
 
 If the D2 gate's lint fails, run `fix-validate`, then rerun that gate.
