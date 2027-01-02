@@ -8,8 +8,7 @@ judging live-fetched evidence directly) is out of scope for this file —
 a broken helper is a stop-and-ask condition here, never a prompt to
 reason about raw GitHub state yourself. If the repository is
 `instructions-only`, use `idd-pre-merge.instructions.md` instead; this
-lite file depends entirely on helper runtime and has no written,
-non-helper alternative of its own for that case.
+lite file depends entirely on helper runtime.
 
 ## Helper runtime contract
 
@@ -31,13 +30,8 @@ non-helper alternative of its own for that case.
   or is unavailable, fails, or disagrees with live state.
 - The pre-merge-readiness helper is missing, fails, returns invalid or
   incomplete JSON (missing any of the required top-level fields listed
-  in `schemas/pre-merge-readiness.schema.json` — this file directly
-  consumes `prHeadSha`, `ready`, and `blockers`, but any other missing
-  required field equally signals a broken or contract-violating
-  report), or disagrees with live GitHub state.
-- The repository is `instructions-only` — this is not a stop-and-wait
-  case: switch to `idd-pre-merge.instructions.md` instead, per the
-  introduction above.
+  in `schemas/pre-merge-readiness.schema.json`), or disagrees with live
+  GitHub state.
 
 ## F1 — Branch-state check (read-only)
 
@@ -93,25 +87,33 @@ is standard-profile evidence and is not run here.
    add
    `--closing-issues <n>,<m>` with the full deliberate set — otherwise
    the helper's `closing-set` gate reports the extra issue as a mismatch.
-2. If the helper fails, returns invalid or incomplete JSON (missing any
-   of the required top-level fields listed in
-   `schemas/pre-merge-readiness.schema.json`), or its evidence disagrees
-   with directly-observable live GitHub state: stop per the condition above.
-   Do not fall back to prose judgment on the helper output.
+2. If the helper fails or its report is unusable, stop per the condition
+   above.
 3. Stop per the condition above if the current full 40-character head
    (`gh pr view <pr-number> --json headRefOid --jq .headRefOid`) differs from
-   the helper's `prHeadSha`, or if `claim.scopeOverrun` has a `status` of
+   the helper's `prHeadSha` or from the first report's `prHeadSha` (step 4
+   repeats this read), or if `claim.scopeOverrun` has a `status` of
    `missing` or `invalid`, or a `scope-overrun` blocker is reported. Keep the
    claim and report one next action; the scope-overrun route is prose in the
    standard file.
-4. Otherwise, record the verdict exactly as the helper reports it:
+4. If `ready` is `false` and **every** `blockers[]` entry is one of these,
+   wait `advisoryWait.pollIntervalMinutes` in this turn or on a wake you
+   armed (never end the turn on a promise), then repeat steps 1-4:
+   - `secondary-quiet-window`
+   - `review-quiet-window` with `outcome=WAIT` in its `detail`
+   - `advisory-wait` while `advisoryWait.outcome` is `WAIT`
+   - `ci` while `ci.status` is `pending` or `missing`
+
+   Go to step 5 with the newest report once its `now` is
+   `advisoryWait.pendingWindowMinutes` or more after the first report's.
+5. Otherwise, record the verdict exactly as the helper reports it:
    `prHeadSha` (F2.5 needs this exact value for its merge command
    candidate — never re-derive it locally), `ready`, and, if `ready` is
    `false`, every entry in `blockers[]` — each a `gate` name plus a
    `detail` string. Do not interpret, re-route, or remedy individual blockers
    yourself, even for a `review-currency` blocker; the standard file holds
    that prose.
-5. Proceed to `idd-merge-handoff-lite.instructions.md` (F2.5) with this
+6. Proceed to `idd-merge-handoff-lite.instructions.md` (F2.5) with this
    recorded verdict, regardless of whether `ready` is `true` or
    `false`. Both outcomes hand off there — this file never runs
    `gh pr merge` or any other mutating merge action itself.
