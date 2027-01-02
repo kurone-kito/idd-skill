@@ -379,6 +379,11 @@ function assertStoppedAt(
   assert.equal(report.eligible, false);
   assert.equal(report.reason, reason);
   assert.equal(report.projectStatusChecked, false);
+  assert.equal(
+    'nextPhase' in report,
+    false,
+    'a dry-run stop names no next phase',
+  );
   assert.deepEqual(
     report.steps.map((step) => step.id),
     CHECK_IDS,
@@ -410,6 +415,7 @@ function assertEligible(report: ClaimIssueReport): void {
   assert.equal(report.reason, null);
   assert.equal(report.branch, BRANCH);
   assert.equal(report.projectStatusChecked, false);
+  assert.equal('nextPhase' in report, false, 'a dry run names no next phase');
   assert.deepEqual(
     report.steps.map((step) => step.status),
     ['passed', 'passed', 'passed', 'passed', 'passed'],
@@ -2399,6 +2405,7 @@ function assertStopped(
   assert.equal(report.holdCheck, 'label');
   assert.equal(typeof report.lostClaimCleanupRequired, 'boolean');
   assert.ok(report.nextAction !== null && report.nextAction !== '');
+  assert.equal('nextPhase' in report, false, 'a stop names no next phase');
   assert.equal(run.stderr.startsWith('claim-issue: '), true);
   for (const entry of run.log) {
     assert.doesNotMatch(entry, DESTRUCTIVE, entry);
@@ -2423,6 +2430,17 @@ test('--apply runs the fresh-claim order, with the clone lock held over the work
     assert.equal(report.holdCheck, 'label');
     assert.equal(report.projectStatus, 'not-started');
     assert.equal(report.projectStatusChecked, false);
+    assert.equal(
+      report.nextPhase,
+      'Finish B1 (see nextAction), then read B2 (Create and refine plan) in idd-work.instructions.md before editing any file, and post the plan first; a Lite session reads idd-work-lite.instructions.md.',
+    );
+    assert.equal(
+      report.nextAction,
+      `Continue B1 from Step 3 (install dependencies) in ${fixture.worktree} (idd-claim.instructions.md, fresh-claim order step 6).`,
+    );
+    const keys = Object.keys(report);
+    assert.equal(keys[keys.indexOf('branch') + 1], 'nextPhase', keys.join(','));
+    assert.ok(keys.indexOf('nextPhase') < keys.indexOf('steps'));
     assert.deepEqual(report.claim, {
       agentId: AGENT,
       claimId: CLAIM_ID,
@@ -4144,6 +4162,7 @@ test('the help text documents the flags and no longer says the helper deletes no
   assert.equal(code, 0);
   for (const needle of [
     '--preserve-b1-leftovers',
+    'nextPhase',
     '--confirmation <owner>/<repo>#<number>',
     '--decision <id>',
     'b1-preserve-failed',

@@ -215,6 +215,9 @@ const APPROVED_REASON_CHECKS = {
   'ready-comment-fresh': 'ready_comment_fresh',
   'gate-disabled': null,
 };
+/** Issue #6113: the phase a session reads after a successful claim and B1. */
+const NEXT_PHASE_TEXT =
+  'Finish B1 (see nextAction), then read B2 (Create and refine plan) in idd-work.instructions.md before editing any file, and post the plan first; a Lite session reads idd-work-lite.instructions.md.';
 if (import.meta.main) {
   if (isHelperErrorEnvelopeEnabled()) {
     runHelperCli('claim-issue', runCli);
@@ -3024,6 +3027,7 @@ function buildApplyReport(state, failure) {
     eligible: failure === null,
     reason: failure === null ? null : failure.reason,
     branch: state.branch,
+    ...(failure === null ? { nextPhase: NEXT_PHASE_TEXT } : {}),
     projectStatusChecked: false,
     steps:
       summary === null
@@ -3377,7 +3381,8 @@ b1-preserve-failed and names what it saved.
 Output: one JSON report on stdout with issue, eligible, reason, branch,
 projectStatusChecked (always false) and steps. With --apply it also has mode,
 projectStatus, holdCheck, claimPosted (true, false, or "unknown"),
-lostClaimCleanupRequired, nextAction, and claim (agentId, claimId, nonce,
+lostClaimCleanupRequired, nextAction, nextPhase (on success only: the phase
+to read after B1), and claim (agentId, claimId, nonce,
 branch, worktree) once the worktree exists. Exit 0 means eligible, or with
 --apply that the claim is verified. An ineligible or stopped result exits 1
 (gate). A failure to resolve the repository or to read the issue's title,
