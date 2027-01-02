@@ -53,6 +53,34 @@
       "format": "date-time",
       "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?Z$"
     },
+    "reviewBaseline": {
+      "type": "object",
+      "description": "E2's review-baseline status for the PR head, present only for a claim-bound run. current: a trusted, unedited baseline with this claim id names prHeadSha. stale: such baselines name only other heads, and recordedHeadSha is the latest of them. missing: none. Only current passes the review-baseline gate.",
+      "required": [
+        "status",
+        "recordedHeadSha"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "type": "string",
+          "description": "Baseline status for the PR head.",
+          "enum": [
+            "current",
+            "stale",
+            "missing"
+          ]
+        },
+        "recordedHeadSha": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The head SHA the status refers to: prHeadSha when current, the latest other head when stale, null when missing.",
+          "pattern": "^[0-9a-f]{40}$"
+        }
+      }
+    },
     "reviewCurrency": {
       "type": "object",
       "description": "Comparison between the last posted review-watermark snapshot and current live PR activity, deciding whether cached review findings are still safe to rely on or the gate must return to E1 for a fresh review pass.",
@@ -2309,7 +2337,7 @@
           },
           "hint": {
             "type": "string",
-            "description": "Optional next-step text, present only when the gate can name one (currently review-currency with comparisonReason missing-watermark, same-timestamp-count-growth, or newer-activity, disposition-evidence while no review watermark exists (#4098), and ci when ci.status is missing on a head whose branchCurrency.mergeStateStatus is DIRTY). Diagnostic only; detail is unchanged and no routing decision reads it."
+            "description": "Optional next-step text, present only when the gate can name one (currently review-currency with comparisonReason missing-watermark, same-timestamp-count-growth, or newer-activity, review-baseline (#6111), disposition-evidence while no review watermark exists (#4098), and ci when ci.status is missing on a head whose branchCurrency.mergeStateStatus is DIRTY). Diagnostic only; detail is unchanged and no routing decision reads it."
           }
         }
       }

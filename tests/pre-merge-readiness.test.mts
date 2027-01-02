@@ -93,6 +93,7 @@ import {
   readClaimStaleAgeMs,
   resolveActiveClaimForWriteGate as resolveActiveClaimForWriteGateImpl,
   resolveCodeownersForFiles,
+  resolveReviewBaselineStatus,
   resolveRulesetDetailPath,
   STALE_THREAD_DISPOSITION_HINT,
   selectAdvisoryThreadCommentIdsEditedAfterDisposition,
@@ -3609,6 +3610,35 @@ function hintCollectorPort(comments: ProviderComment[]): ProviderPort {
         mergeable: 'MERGEABLE',
         mergeStateStatus: 'CLEAN',
         closingIssuesReferences: [{ number: 7 }],
+      },
+    },
+    comments: { 1: comments },
+    branchRules: { 'o/r/main': [] },
+    branchProtection: { 'o/r/main': {} },
+    reviewThreadsWithComments: { 1: [] },
+    reviewsWithHeadCommitDate: {
+      1: { reviews: [], headCommittedAt: '2026-10-13T10:00:00Z' },
+    },
+    repositoryDefaultBranch: 'main',
+  });
+}
+
+// #6111: the same fake PR as hintCollectorPort, but with no closing reference,
+// the only shape --claimless accepts without a valid out-of-loop marker.
+function hintClaimlessCollectorPort(comments: ProviderComment[]): ProviderPort {
+  return createFakeProviderAdapter({
+    viewerLogin: HINT_VIEWER,
+    changeRequestReadinessSnapshots: {
+      1: {
+        headSha: HINT_HEAD,
+        baseRefName: 'main',
+        url: 'https://github.com/o/r/pull/1',
+        authorLogin: 'author-user',
+        reviewDecision: null,
+        statusCheckRollup: [],
+        mergeable: 'MERGEABLE',
+        mergeStateStatus: 'CLEAN',
+        closingIssuesReferences: [],
       },
     },
     comments: { 1: comments },
@@ -26420,4 +26450,327 @@ test('#5527 report: the new reads happen only where the flag gate and the GraphQ
     reviewed.reviewsWithHeadCommitDate,
     gateFails.reviewsWithHeadCommitDate,
   );
+});
+
+// #6111: E2's review-baseline for the PR head gates F2 and F3 through the shared
+// reducer. The baseline is opt-in at the builder, is read with the same trust
+// and claim rules as the watermark, and has its own blocker after review-currency.
+const BASELINE_HEAD = 'c'.repeat(40);
+const BASELINE_OLD_HEAD = 'd'.repeat(40);
+const BASELINE_CLAIM = 'claim-6111';
+const BASELINE_OPTIONS = {
+  now: '2026-08-02T00:05:00Z',
+  trustedMarkerLogins: ['kurone-kito'],
+  expectedClaimId: BASELINE_CLAIM,
+  requireReviewBaseline: true,
+};
+
+function baselineComment(
+  sha: string,
+  options: {
+    claim?: string;
+    author?: string;
+    createdAt?: string;
+    lastEditedAt?: string | null;
+  } = {},
+) {
+  return {
+    author: { login: options.author ?? 'kurone-kito' },
+    body: `<!-- review-baseline: claude-e2 ${options.claim ?? BASELINE_CLAIM} ${sha} -->`,
+    createdAt: options.createdAt ?? '2026-08-02T00:00:00Z',
+    lastEditedAt:
+      options.lastEditedAt === undefined ? null : options.lastEditedAt,
+  };
+}
+
+function baselineOf(summary: Record<string, unknown>) {
+  return summary.reviewBaseline as Record<string, unknown> | undefined;
+}
+
+function blockerGates(summary: Record<string, unknown>): string[] {
+  return (summary.blockers as Array<{ gate: string }>).map((b) => b.gate);
+}
+
+test('review-baseline: current, stale, and missing follow the head SHA, not the comment order (#6111)', () => {
+  const run = (comments: ReturnType<typeof baselineComment>[]) =>
+    baselineOf(
+      buildPreMergeReadinessSummary(
+        { prHeadSha: BASELINE_HEAD, comments },
+        BASELINE_OPTIONS,
+      ),
+    );
+  assert.deepEqual(run([baselineComment(BASELINE_HEAD)]), {
+    status: 'current',
+    recordedHeadSha: BASELINE_HEAD,
+  });
+  assert.deepEqual(run([baselineComment(BASELINE_OLD_HEAD)]), {
+    status: 'stale',
+    recordedHeadSha: BASELINE_OLD_HEAD,
+  });
+  assert.deepEqual(run([]), { status: 'missing', recordedHeadSha: null });
+  // An older baseline for the head still counts when a newer one names another head.
+  assert.deepEqual(
+    run([
+      baselineComment(BASELINE_HEAD, { createdAt: '2026-08-02T00:01:00Z' }),
+      baselineComment(BASELINE_OLD_HEAD, { createdAt: '2026-08-02T00:03:00Z' }),
+    ]),
+    { status: 'current', recordedHeadSha: BASELINE_HEAD },
+  );
+  // The resolver reads the same comments directly and fails closed with no claim id.
+  assert.deepEqual(
+    resolveReviewBaselineStatus(
+      [baselineComment(BASELINE_HEAD)],
+      BASELINE_HEAD,
+      {
+        expectedClaimId: '',
+        isTrustedAuthor: () => true,
+      },
+    ),
+    { status: 'missing', recordedHeadSha: null },
+  );
+});
+
+test('review-baseline: an untrusted, edited, or other-claim baseline is ignored, and removing only its defect makes it current (#6111)', () => {
+  const run = (comment: ReturnType<typeof baselineComment>) =>
+    baselineOf(
+      buildPreMergeReadinessSummary(
+        { prHeadSha: BASELINE_HEAD, comments: [comment] },
+        BASELINE_OPTIONS,
+      ),
+    );
+  const missing = { status: 'missing', recordedHeadSha: null };
+  assert.deepEqual(
+    run(baselineComment(BASELINE_HEAD, { author: 'stranger' })),
+    missing,
+  );
+  assert.deepEqual(
+    run(
+      baselineComment(BASELINE_HEAD, {
+        lastEditedAt: '2026-08-02T00:02:00Z',
+      }),
+    ),
+    missing,
+  );
+  assert.deepEqual(
+    run(baselineComment(BASELINE_HEAD, { claim: 'claim-other' })),
+    missing,
+  );
+  // Control: each negative above differs from this comment in its one defect only.
+  assert.deepEqual(run(baselineComment(BASELINE_HEAD)), {
+    status: 'current',
+    recordedHeadSha: BASELINE_HEAD,
+  });
+});
+
+test('review-baseline: no field and no blocker without the option or for an empty or none claim id (#6111)', () => {
+  for (const options of [
+    { ...BASELINE_OPTIONS, requireReviewBaseline: undefined },
+    { ...BASELINE_OPTIONS, expectedClaimId: 'none' },
+    { ...BASELINE_OPTIONS, expectedClaimId: '' },
+  ]) {
+    const summary = buildPreMergeReadinessSummary(
+      { prHeadSha: BASELINE_HEAD, comments: [] },
+      options,
+    );
+    assert.equal('reviewBaseline' in summary, false);
+    assert.equal(blockerGates(summary).includes('review-baseline'), false);
+  }
+});
+
+test('review-baseline: the blocker sits between review-currency and unresolved-threads, names the E2 route, and null or malformed reads as not current (#6111)', () => {
+  const report = (reviewBaseline: unknown): Record<string, unknown> => ({
+    reviewCurrency: {
+      comparisonRoute: 'return-to-e1',
+      comparisonReason: 'missing-watermark',
+    },
+    threads: { actionableCount: 1 },
+    reviewBaseline,
+  });
+  const blockers = computePreMergeReadinessBlockers(
+    report({ status: 'missing', recordedHeadSha: null }),
+  );
+  const gates = blockers.map((blocker) => blocker.gate);
+  const at = gates.indexOf('review-baseline');
+  assert.ok(at >= 0);
+  assert.ok(gates.indexOf('review-currency') >= 0);
+  assert.equal(at, gates.indexOf('review-currency') + 1);
+  assert.equal(gates[at + 1], 'unresolved-threads');
+  const blocker = blockers[at];
+  for (const text of [blocker.detail, String(blocker.hint ?? '')]) {
+    assert.match(text, /E2/);
+    assert.match(text, /--type baseline/);
+    assert.match(text, /rerun/);
+  }
+  const hasGate = (value: unknown) =>
+    computePreMergeReadinessBlockers(report(value)).some(
+      (entry) => entry.gate === 'review-baseline',
+    );
+  assert.equal(
+    hasGate({ status: 'current', recordedHeadSha: BASELINE_HEAD }),
+    false,
+  );
+  assert.equal(hasGate(null), true);
+  assert.equal(hasGate('malformed'), true);
+  assert.equal(hasGate({ status: 'current-ish' }), true);
+});
+
+test('review-baseline: a watermark refreshed at the same head keeps the baseline current, and a later trusted baseline leaves reviewCurrency unchanged (#6111)', () => {
+  const fixture = readJson('fixtures/pre-merge-readiness/clean.json');
+  const head = String(fixture.input.prHeadSha);
+  const options = { ...fixture.options, requireReviewBaseline: true };
+  const watermark = fixture.input.comments[0];
+  const refreshed = {
+    ...watermark,
+    createdAt: '2026-05-12T00:01:00Z',
+  };
+  // The baseline at the head is minimized. The pre-merge path does not read
+  // isMinimized, so the minimized baseline still counts.
+  const withBaseline = {
+    ...fixture.input,
+    comments: [
+      ...fixture.input.comments,
+      {
+        ...baselineComment(head, {
+          claim: fixture.options.expectedClaimId,
+          createdAt: '2026-05-12T00:00:30Z',
+        }),
+        isMinimized: true,
+      },
+      refreshed,
+    ],
+  };
+  const summary = buildPreMergeReadinessSummary(withBaseline, options);
+  assert.deepEqual(baselineOf(summary), {
+    status: 'current',
+    recordedHeadSha: head,
+  });
+
+  // A trusted baseline posted after the watermark does not change reviewCurrency.
+  const without = buildPreMergeReadinessSummary(fixture.input, fixture.options);
+  const after = buildPreMergeReadinessSummary(
+    {
+      ...fixture.input,
+      comments: [
+        ...fixture.input.comments,
+        baselineComment(head, {
+          claim: fixture.options.expectedClaimId,
+          createdAt: '2026-05-12T00:02:00Z',
+        }),
+      ],
+    },
+    options,
+  );
+  assert.deepEqual(after.reviewCurrency, without.reviewCurrency);
+});
+
+test('review-baseline: a claim-bound collector run reports the blocker, and a claimless run has neither field nor blocker (#6111)', () => {
+  const collect = (comments: ProviderComment[], claimArgs: string[]) =>
+    withHintEnvCleared(() =>
+      collectPreMergeReadiness(
+        [
+          '--pr',
+          '1',
+          ...claimArgs,
+          '--owner',
+          'o',
+          '--repo',
+          'r',
+          '--now',
+          '2026-10-13T11:00:00Z',
+        ],
+        () => hintCollectorPort(comments),
+        () => ({}),
+      ),
+    );
+  const claimBound = ['--claim-issue', '7', '--claim-id', HINT_CLAIM_ID];
+
+  // A trusted watermark for the same claim and head, with no baseline.
+  const watermark = hintCollectorComment(
+    200,
+    HINT_VIEWER,
+    `<!-- review-watermark: claude-e2 ${HINT_CLAIM_ID} ${HINT_HEAD} none 0 none -->`,
+    '2026-10-13T10:20:00Z',
+  );
+  const missing = collect([watermark], claimBound);
+  assert.notEqual(
+    (missing.reviewCurrency as Record<string, unknown>).comparisonReason,
+    'missing-watermark',
+  );
+  assert.deepEqual(missing.reviewBaseline, {
+    status: 'missing',
+    recordedHeadSha: null,
+  });
+  assert.ok(blockerGates(missing).includes('review-baseline'));
+  assert.deepEqual(validate(missing, readinessSchema), []);
+
+  const current = collect(
+    [
+      watermark,
+      hintCollectorComment(
+        201,
+        HINT_VIEWER,
+        `<!-- review-baseline: claude-e2 ${HINT_CLAIM_ID} ${HINT_HEAD} -->`,
+        '2026-10-13T10:30:00Z',
+      ),
+    ],
+    claimBound,
+  );
+  assert.deepEqual(current.reviewBaseline, {
+    status: 'current',
+    recordedHeadSha: HINT_HEAD,
+  });
+  assert.equal(blockerGates(current).includes('review-baseline'), false);
+
+  // --claimless accepts only a PR with no closing reference.
+  const claimless = withHintEnvCleared(() =>
+    collectPreMergeReadiness(
+      [
+        '--pr',
+        '1',
+        '--claimless',
+        '--owner',
+        'o',
+        '--repo',
+        'r',
+        '--now',
+        '2026-10-13T11:00:00Z',
+      ],
+      () => hintClaimlessCollectorPort([watermark]),
+      () => ({}),
+    ),
+  );
+  assert.equal('reviewBaseline' in claimless, false);
+  assert.equal(blockerGates(claimless).includes('review-baseline'), false);
+});
+
+test('review-baseline: F3 refuses a missing baseline and merges the same run once the baseline is current (#6111)', () => {
+  const wrapped = (status: Record<string, unknown>) => {
+    const { deps, merged } = f3Deps(() =>
+      collectProvisional(PROVISIONAL_BOUND_COMMENTS(), PROVISIONAL_HELPER_ON),
+    );
+    const collectReal = deps.collect;
+    deps.collect = (passthrough) => ({
+      ...collectReal(passthrough),
+      reviewBaseline: status,
+    });
+    return { deps, merged };
+  };
+
+  const missing = wrapped({ status: 'missing', recordedHeadSha: null });
+  const refused = runMergeExecute(F3_ARGS, missing.deps);
+  assert.equal(refused.verdict.merged, false);
+  assert.deepEqual(missing.merged, []);
+  assert.ok(
+    refused.verdict.blockers.some(
+      (blocker) => blocker.gate === 'review-baseline',
+    ),
+  );
+
+  const current = wrapped({
+    status: 'current',
+    recordedHeadSha: 'a'.repeat(40),
+  });
+  const run = runMergeExecute(F3_ARGS, current.deps);
+  assert.deepEqual(run.verdict.blockers, []);
+  assert.equal(run.verdict.merged, true);
 });
