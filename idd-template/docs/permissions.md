@@ -701,6 +701,174 @@ rest of this workflow enforces. A merge-capable allow entry only
 changes whether Claude Code prompts before running `gh pr merge`; it
 does not by itself satisfy F2/F3's merge gates.
 
+### Starting an unattended session
+
+With nobody at the keyboard, an unanswered permission request blocks the
+action. In `claude -p`, calls that need approval are denied in Manual mode
+unless an allow rule or approval mechanism handles them
+([headless runs](https://code.claude.com/docs/en/headless#auto-approve-tools),
+[permission modes](https://code.claude.com/docs/en/permission-modes)).
+This subsection describes settings you choose on your own machine before
+starting an unattended session. It grants a session no new workflow
+authority. Preventive; no observed incident yet. The Claude Code
+statements were checked against the linked pages on 2027-01-02. Check
+them again when your version differs.
+
+**The mode decides what happens to an action that needs approval**
+([permission modes](https://code.claude.com/docs/en/permission-modes),
+[headless runs](https://code.claude.com/docs/en/headless#auto-approve-tools)).
+In Manual and `dontAsk` modes, Claude Code's built-in read-only Bash
+commands can run without a prompt when used inside the working directories.
+Some forms of those commands can still prompt, and matching `ask` or `deny`
+rules take precedence over `allow` rules. An applicable `allow` rule can also
+pre-approve other calls ([permissions](https://code.claude.com/docs/en/permissions)).
+
+| Mode                | Effect on an action that needs approval                                                                                                                                                                                                                                                                        |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Manual (`default`)  | Prompts. A `claude -p` run uses Manual mode when no mode is set in Claude Code v2.1.302 or later. In that run, calls needing approval are denied unless an allow rule, hook, or prompt tool handles them.                                                                                                      |
+| `acceptEdits`       | Auto-approves file edits and common filesystem commands such as `mkdir`, `touch`, `rm`, `rmdir`, `mv`, `cp`, and `sed` for in-scope paths. Recognized critical-path `rm` and `rmdir` removals still prompt. Other shell commands outside the built-in read-only set need an applicable allow rule or approval. |
+| `plan`              | Reads and proposes changes. File-tool edits usually wait for approval of the edit or plan, while shell-command behavior depends on the session configuration.                                                                                                                                                  |
+| `auto`              | A classifier reviews most actions. Matching allow rules can run before the classifier.                                                                                                                                                                                                                         |
+| `dontAsk`           | Denies calls that would otherwise prompt. An installed mod can still approve some calls.                                                                                                                                                                                                                       |
+| `bypassPermissions` | Runs actions without permission prompts, with a few exceptions. Deny rules still block.                                                                                                                                                                                                                        |
+
+- **Where a mode can be set.** `auto` and `bypassPermissions` values in
+  project `.claude/settings.json` and `.claude/settings.local.json` do not
+  set the default mode. Use `--permission-mode` for one session, or set
+  `permissions.defaultMode` in user or managed settings
+  ([permission modes](https://code.claude.com/docs/en/permission-modes)).
+- **`auto` and merging.** The classifier blocks merging a pull request
+  without human approval by default. By default, a matching allow rule runs
+  before the classifier, so an allow rule for `gh pr merge` can approve that
+  action. This matters for a repository with `fully_autonomous_merge`. Auto
+  mode drops broad allow rules such as `Bash(*)` and wildcarded
+  package-manager run commands. Narrow rules, such as one exact command, stay
+  in effect by default. The user setting `autoMode.classifyAllShell` can
+  suspend Bash and PowerShell allow rules while auto mode is active, and while
+  plan mode uses the classifier. In that case, `gh pr merge` goes through the
+  classifier instead of the allow rule ([permission modes](https://code.claude.com/docs/en/permission-modes),
+  [auto mode configuration](https://code.claude.com/docs/en/auto-mode-config)).
+- **`bypassPermissions`.** Claude Code documents this mode for isolated
+  containers and virtual machines. On Linux and macOS, the documented
+  setup runs as a non-root user
+  ([permission modes](https://code.claude.com/docs/en/permission-modes)).
+- **Trust the folder first.** Permission allow rules and
+  `additionalDirectories` from a tracked `.claude/settings.json` apply
+  after workspace trust. `claude -p` does not show the trust dialog, and
+  project allow rules are skipped when the folder has not been trusted.
+  Start Claude Code interactively in the repository and accept the trust
+  dialog before relying on those rules
+  ([permissions](https://code.claude.com/docs/en/permissions)).
+
+**Commands of B1 to D3 that the baseline does not match.** Add only the
+rules that your loop needs. Leftover, recovery, and signing-fallback
+commands, such as `git worktree remove`, `git branch -d`, or
+`git -c commit.gpgsign=false rebase`, are left out on purpose. Rules for
+`git commit` and `git rebase` match the command text Claude writes, so a
+`git -c ... commit` or `git -c ... rebase` invocation can still require
+approval ([permissions](https://code.claude.com/docs/en/permissions)).
+
+| Command family                                                                                                                                              | Phase                           | Personal rule                                                                                                                                       |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Update of the primary checkout: `git -c merge.autoStash=false merge --ff-only`                                                                              | B1                              | `Bash(git -c merge.autoStash=false merge --ff-only origin/main)`, with your default branch                                                          |
+| `git worktree add`, which creates or attaches a worktree to the branch                                                                                      | B1                              | `Bash(git worktree add *)`; B1 does not use `git branch <name>` or `git switch -c`                                                                  |
+| B1 WorkTrunk path for eligible takeovers: `wt switch --create`; on Windows use `git-wt switch --create`, or `wt switch --create` if `git-wt` is unavailable | B1                              | Do not add a wildcard rule; see the WorkTrunk shell note below                                                                                      |
+| WorkTrunk pre-start hook approval: `wt config approvals add --yes` (once from the primary worktree)                                                         | B1                              | `Bash(wt config approvals add --yes)`; see the PowerShell note below                                                                                |
+| `git add`, `git commit`                                                                                                                                     | B3, C5, D1                      | `Bash(git add *)`, `Bash(git commit *)`                                                                                                             |
+| `git merge-base`, `git rebase`                                                                                                                              | D1                              | `Bash(git merge-base *)`, `Bash(git rebase *)`                                                                                                      |
+| Project commands that call `pnpm`, `npx`, or another runner directly                                                                                        | B1 (`install-deps`), B3, C5, D2 | Add the exact command, for example `Bash(pnpm install --frozen-lockfile)`. A broad `Bash(pnpm *)` or `Bash(npx *)` rule permits other commands too. |
+| The same commands through `node scripts/idd-local-admission.mjs`                                                                                            | B3, C5, D2                      | The baseline's `Bash(node scripts/*)` rule already matches                                                                                          |
+| Helpers installed as `idd-*` bins or run through `npx`                                                                                                      | B1 to D3                        | Add a rule for each helper in the form your profile writes, for example `Bash(idd-claimed-push *)`                                                  |
+| Push                                                                                                                                                        | D2                              | With helper runtime, `claimed-push` (`node scripts/claimed-push.mjs` or the installed bin) pushes the branch                                        |
+| Direct `gh api` calls                                                                                                                                       | B1 to D3                        | Keep these calls out of the allow list, as described in [the `gh api` trap section](#the-gh-api-delete-verb-and-flag-position-trap)                 |
+
+**WorkTrunk shell rules.** Git for Windows is optional on native
+Windows. Without it, Claude Code uses the PowerShell tool, whose
+permission rules use the same form as Bash rules
+([Windows setup](https://code.claude.com/docs/en/setup),
+[PowerShell rules](https://code.claude.com/docs/en/permissions)). Avoid
+`Bash(wt switch --create *)`, `Bash(git-wt switch --create *)`, and the
+corresponding `PowerShell` rules. The trailing `*` can match `-x` and
+its program arguments, allowing arbitrary programs to run after the
+switch. B1 appends `-x true`, which does not make the wildcard safe.
+Review identified this overbroad match on 2027-01-02
+([PR `#6110`](https://github.com/kurone-kito/idd-skill/pull/6110)).
+Leave the WorkTrunk switch command out of the allow list. Manual mode
+waits for approval, while headless Manual and `dontAsk` deny it without
+another approval mechanism. For the pre-start hook approval, a
+PowerShell session may add the exact rule
+`PowerShell(wt config approvals add --yes)`.
+
+For a fresh claim, B1 creates the worktree with `git worktree add`
+before posting the claim, then acquires the lock before installing
+dependencies. WorkTrunk's pre-start hook installs dependencies before
+the claim POST, so do not use WorkTrunk to create a fresh-claim
+worktree. WorkTrunk is available for eligible takeovers, where the
+active claim already exists. See [B1 worktree setup](idd-worktree-setup.md#create-or-attach-the-issue-worktree)
+and [the lock sequence](idd-worktree-setup.md#lock-the-worktree-before-installing-dependencies).
+
+**D2 without helper runtime.** The `instructions-only` profile uses
+`git push -u origin {branch-name}`. Keep that command out of the allow
+list. Without another approval mechanism, Manual mode waits for approval,
+while headless Manual mode and `dontAsk` deny the call.
+
+**Example for personal `.claude/settings.local.json`.** Replace the
+directory and the `pnpm` command with your own values. Replace `main` in
+`origin/main` with your repository's default branch, and remove each rule
+you do not want.
+
+```json
+{
+  "permissions": {
+    "allow": [
+      "Bash(git add *)",
+      "Bash(git commit *)",
+      "Bash(git merge-base *)",
+      "Bash(git rebase *)",
+      "Bash(git worktree add *)",
+      "Bash(git -c merge.autoStash=false merge --ff-only origin/main)",
+      "Bash(pnpm install --frozen-lockfile)"
+    ],
+    "additionalDirectories": ["/absolute/path/of/the/worktree/parent"]
+  },
+  "env": {
+    "BASH_MAX_TIMEOUT_MS": "3600000"
+  }
+}
+```
+
+- `Bash(git commit *)` matches `git commit --no-verify` and
+  `git commit --no-gpg-sign`. The first bypasses the `pre-commit` and
+  `commit-msg` hooks, and the second overrides configured signing. Leave
+  the rule out if either protection must not be bypassed
+  ([git commit](https://git-scm.com/docs/git-commit)).
+- `Bash(git rebase *)` permits rebases that rewrite branch history and
+  matches `git rebase --exec`, which runs a command for each commit.
+  Leave the rule out when either behavior is too broad
+  ([git rebase](https://git-scm.com/docs/git-rebase.html)).
+- `additionalDirectories` adds file-access locations under the same
+  permission rules as the working directory. It does not grant Bash
+  permission to run Git commands in another repository
+  ([permissions](https://code.claude.com/docs/en/permissions)).
+- `BASH_MAX_TIMEOUT_MS` sets the maximum foreground Bash or PowerShell
+  timeout the model can choose. The effective ceiling is the larger of
+  this value and `BASH_DEFAULT_TIMEOUT_MS`; `BASH_MAX_TIMEOUT_MS` defaults
+  to ten minutes. A longer value can cover a validation gate that needs
+  more time ([environment variables](https://code.claude.com/docs/en/env-vars)).
+
+**The sibling worktree.** A compound command that changes directory and
+runs Git in that different directory can still require approval, because
+Git may run hooks there. The text of a rule such as `Bash(git commit *)`
+does not match `git -C <path> commit`. `additionalDirectories` grants file
+access under the active permission mode and does not change these Bash
+rules. Manual mode can wait for approval, while `dontAsk` denies a command
+that would prompt
+([permissions](https://code.claude.com/docs/en/permissions)).
+
+**The choice stays with you.** This page recommends no mode. Whichever
+you choose, permission settings do not replace the claim, review,
+advisory, CI, or merge gates.
+
 ## References
 
 - [GitHub REST API permissions for fine-grained personal access tokens](https://docs.github.com/en/rest/overview/permissions-required-for-fine-grained-personal-access-tokens)
