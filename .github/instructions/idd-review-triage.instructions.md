@@ -257,8 +257,8 @@ not append; `idd-review-defer-bundle` renders and lints it). Each keeps
 an AC bullet, exactly one
 `Refs #<originating-issue>` line, and the
 `<!-- idd-skill-authoring-defer-source: review-fix-loop-cutoff -->`
-marker, then issue-authoring's Stage 2 narrow auto-release, not the Stage 1
-hold. See
+marker; apply issue-authoring's Stage 1 hold, then Stage 2 narrow
+auto-release. See
 [rationale](../../docs/idd-design-rationale.md#e4e5-adopt-now-urgency-defer).
 
 ## E6 — Post disposition replies

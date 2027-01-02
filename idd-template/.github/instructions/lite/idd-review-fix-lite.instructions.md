@@ -196,8 +196,9 @@ self-critique and record risk.
    append) with one AC bullet per residual Low finding, exactly one
    `Refs #<originating-issue>` line, and the defer-source marker that E6 uses
    for `review-fix-loop-cutoff` (`idd-review-triage.instructions.md`). That
-   follow-up takes issue-authoring's Stage 2 narrow auto-release, not the Stage
-   1 hold. Re-run this file's Pre-mutation guard immediately before filing. Each
+   follow-up uses issue-authoring's Stage 1 hold, then Stage 2 narrow
+   auto-release. Re-run this file's Pre-mutation guard immediately before
+   filing. Each
    residual Low finding takes the defer disposition in
    `idd-review-triage.instructions.md` (a `**Rejected**` reply that names the
    follow-up issue, with `e10MaxPasses` as its clause), not an `Accepted —
