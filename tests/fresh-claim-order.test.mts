@@ -145,7 +145,7 @@ test('only standard Worktree creation Step 2 uses the development branch', () =>
     const creation = creationStep[1].replace(/\s+/g, ' ');
     assert.ok(
       creation.includes(
-        '`<base-branch>` below is `{development-branch}` — resolve it first: read `developmentBranch` from the effective policy, else use `{default-branch}` from B1 Step 1',
+        '`{development-branch}` is needed for the fresh-claim command. Resolve it first: read `developmentBranch` from the effective policy, else use `{default-branch}` from B1 Step 1',
       ),
       relativePath,
     );
@@ -156,12 +156,15 @@ test('only standard Worktree creation Step 2 uses the development branch', () =>
       relativePath,
     );
     for (const command of [
-      'macOS/Linux: `wt switch --create -b origin/<base-branch> <branch-name>`',
-      'Windows: `git-wt switch --create -b origin/<base-branch> <branch-name>`',
-      'same `wt switch --create -b origin/<base-branch> <branch-name>` if `git-wt` is unavailable',
+      'macOS/Linux: `wt switch <branch-name>`',
+      'Windows: `git-wt switch <branch-name>`',
+      'same `wt switch <branch-name>` if `git-wt` is unavailable',
+      'Takeover — local branch exists | `git worktree add <path> <branch-name>`',
+      'Takeover — remote branch only | `git fetch origin && git worktree add <path> -b <branch-name> origin/<branch-name>`',
     ]) {
       assert.ok(creation.includes(command), `${relativePath}: ${command}`);
     }
+    assert.match(creation, /B1 does not use the `--create` option\./);
     const otherSteps = b1
       .replace(creationStep[0], '')
       .replace(/Never use\s+`developmentBranch`\./, '');
@@ -169,6 +172,30 @@ test('only standard Worktree creation Step 2 uses the development branch', () =>
       otherSteps,
       /developmentBranch|\{development-branch\}/,
       `${relativePath}: development branch stays in creation Step 2`,
+    );
+  }
+});
+
+test('B1 WorkTrunk commands do not create a branch', () => {
+  const paths = [
+    ...STANDARD_WORK_PATHS,
+    'idd-template/.github/instructions/lite/idd-work-lite.instructions.md',
+    '.github/instructions/lite/idd-work-lite.instructions.md',
+  ];
+  for (const relativePath of paths) {
+    const b1 = relativePath.includes('/lite/')
+      ? /^## B1 —[\s\S]*?(?=^## B2 —)/m.exec(readTemplate(relativePath))?.[0]
+      : standardB1(relativePath);
+    assert.ok(b1, `${relativePath}: B1 section`);
+    assert.match(
+      b1,
+      /wt switch <branch-name>/,
+      `${relativePath}: WorkTrunk command`,
+    );
+    assert.doesNotMatch(
+      b1,
+      /(?:git-wt|wt) switch\b[^`]*--create/,
+      `${relativePath}: B1 WorkTrunk switch does not create a branch`,
     );
   }
 });
@@ -203,7 +230,7 @@ test('the lite B1 resolves and validates the development branch first', () => {
     'Use `config.developmentBranch` when set; only when it is absent, use `gh repo view --json defaultBranchRef --jq .defaultBranchRef.name`.',
     'Stop unless the name matches `^(?!refs/heads/)[A-Za-z0-9._/][A-Za-z0-9._/-]*$`',
     '`git ls-remote --exit-code --heads origin <name>` lists it.',
-    'Steps 15, 16, 21, and 25 use only this value.',
+    'Only steps 21 and 25 use this value.',
   ]) {
     assert.ok(lite.includes(phrase), phrase);
   }
@@ -249,9 +276,18 @@ test('each lite fresh-worktree creation step uses the resolved branch', () => {
     assert.ok(match, `lite step ${number}`);
     return match[1];
   };
-  assert.match(stepBody(15), /\{development-branch\}/);
-  assert.match(stepBody(16), /\{development-branch\}/);
+  assert.match(stepBody(15), /wt switch <branch-name> -x true/);
+  assert.match(stepBody(16), /git-wt switch <branch-name> -x true/);
+  assert.match(stepBody(16), /wt switch <branch-name> -x true/);
+  assert.doesNotMatch(stepBody(15), /\{development-branch\}|--create/);
+  assert.doesNotMatch(stepBody(16), /\{development-branch\}|--create/);
   assert.match(stepBody(21), /origin\/\{development-branch\}/);
+  assert.match(stepBody(22), /git worktree add <path>\s*<branch-name>/);
+  assert.match(stepBody(23), /git fetch origin <branch-name>/);
+  assert.match(
+    stepBody(24),
+    /git worktree add <path> -b\s*<branch-name>\s*origin\/<branch-name>/,
+  );
   assert.match(stepBody(25), /fresh claim per step 21/);
 });
 

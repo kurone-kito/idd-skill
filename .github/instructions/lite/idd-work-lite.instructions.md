@@ -87,7 +87,7 @@ when set; only when it is absent, use `gh repo view --json
 defaultBranchRef --jq .defaultBranchRef.name`. Stop unless the name matches
 `^(?!refs/heads/)[A-Za-z0-9._/][A-Za-z0-9._/-]*$` (see
 `docs/policy-constants.md`) and `git ls-remote --exit-code --heads origin
-<name>` lists it. Steps 15, 16, 21, and 25 use only this value.
+<name>` lists it. Only steps 21 and 25 use this value.
 
 1. On the primary worktree, run `git fetch origin`.
 2. Run `git log origin/{default-branch}..{default-branch} --oneline`.
@@ -126,13 +126,11 @@ defaultBranchRef --jq .defaultBranchRef.name`. Stop unless the name matches
     and report for manual cleanup.
 12. Create the sibling worktree at `../<repo-name>.<normalized-branch>`.
 13. `normalized-branch` is the branch name with each `/` replaced by `-`.
-14. Use WorkTrunk if available.
-15. In automation, use `wt switch --create -b {development-branch} <branch-name>
-    -x true`.
-16. On Windows, use `git-wt switch --create -b {development-branch}
-    <branch-name> -x true`, or the same `wt switch` form if `git-wt` is
-    unavailable.
-17. If the `[pre-start]` hook's install is unapproved, `wt switch --create`
+14. Use WorkTrunk if available. Do not use `--create` in B1.
+15. In automation, use `wt switch <branch-name> -x true`.
+16. On Windows, use `git-wt switch <branch-name> -x true`, or the same
+    `wt switch <branch-name> -x true` form if `git-wt` is unavailable.
+17. If the `[pre-start]` hook's install is unapproved, `wt switch`
     hangs non-interactively, even with `-x <noop>`. Before the first one, run
     `wt config approvals add --yes` once from the primary worktree (issue
     `#2797`; project-scoped). Never use the global `-y`/`--yes`.
