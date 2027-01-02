@@ -772,8 +772,8 @@ approval ([permissions](https://code.claude.com/docs/en/permissions)).
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Update of the primary checkout: `git -c merge.autoStash=false merge --ff-only`                                                                              | B1                              | `Bash(git -c merge.autoStash=false merge --ff-only origin/main)`, with your default branch                                                          |
 | `git worktree add`, which creates or attaches a worktree to the branch                                                                                      | B1                              | `Bash(git worktree add *)`; B1 does not use `git branch <name>` or `git switch -c`                                                                  |
-| B1 WorkTrunk path for eligible takeovers: `wt switch --create`; on Windows use `git-wt switch --create`, or `wt switch --create` if `git-wt` is unavailable | B1                              | `Bash(wt switch --create *)`, `Bash(git-wt switch --create *)`                                                                                      |
-| WorkTrunk pre-start hook approval: `wt config approvals add --yes` (once from the primary worktree)                                                         | B1                              | `Bash(wt config approvals add --yes)`                                                                                                               |
+| B1 WorkTrunk path for eligible takeovers: `wt switch --create`; on Windows use `git-wt switch --create`, or `wt switch --create` if `git-wt` is unavailable | B1                              | `Bash(wt switch --create *)`, `Bash(git-wt switch --create *)`; see the PowerShell note below                                                       |
+| WorkTrunk pre-start hook approval: `wt config approvals add --yes` (once from the primary worktree)                                                         | B1                              | `Bash(wt config approvals add --yes)`; see the PowerShell note below                                                                                |
 | `git add`, `git commit`                                                                                                                                     | B3, C5, D1                      | `Bash(git add *)`, `Bash(git commit *)`                                                                                                             |
 | `git merge-base`, `git rebase`                                                                                                                              | D1                              | `Bash(git merge-base *)`, `Bash(git rebase *)`                                                                                                      |
 | Project commands that call `pnpm`, `npx`, or another runner directly                                                                                        | B1 (`install-deps`), B3, C5, D2 | Add the exact command, for example `Bash(pnpm install --frozen-lockfile)`. A broad `Bash(pnpm *)` or `Bash(npx *)` rule permits other commands too. |
@@ -781,6 +781,21 @@ approval ([permissions](https://code.claude.com/docs/en/permissions)).
 | Helpers installed as `idd-*` bins or run through `npx`                                                                                                      | B1 to D3                        | Add a rule for each helper in the form your profile writes, for example `Bash(idd-claimed-push *)`                                                  |
 | Push                                                                                                                                                        | D2                              | With helper runtime, `claimed-push` (`node scripts/claimed-push.mjs` or the installed bin) pushes the branch                                        |
 | Direct `gh api` calls                                                                                                                                       | B1 to D3                        | Keep these calls out of the allow list, as described in [the `gh api` trap section](#the-gh-api-delete-verb-and-flag-position-trap)                 |
+
+**WorkTrunk in PowerShell.** Git for Windows is optional on native
+Windows. Without it, Claude Code uses the PowerShell tool, whose
+permission rules use the same form as Bash rules
+([Windows setup](https://code.claude.com/docs/en/setup),
+[PowerShell rules](https://code.claude.com/docs/en/permissions)). Add
+`PowerShell(wt switch --create *)` and
+`PowerShell(git-wt switch --create *)` for the first WorkTrunk row, and
+`PowerShell(wt config approvals add --yes)` for the second when your
+session uses that tool.
+
+**D2 without helper runtime.** The `instructions-only` profile uses
+`git push -u origin {branch-name}`. Keep that command out of the allow
+list. Without another approval mechanism, Manual mode waits for approval,
+while headless Manual mode and `dontAsk` deny the call.
 
 **Example for personal `.claude/settings.local.json`.** Replace the
 directory and the `pnpm` command with your own values. Replace `main` in
