@@ -158,10 +158,11 @@ resolved thread's claim.
   information the prior thread didn't address.
 
 **Defer (`critiqueLoop.deferAfterRounds` / `critiqueLoop.deferByUrgency`).**
-Two triggers dispose any human or automated reviewer's PATH A item
-**Reject (defer)** instead of normal judgment — never PATH B, a
-scope-fenced item, an Accepted item mid-fix (except E10's cap and
-recurrence defers), or a CODEOWNER/required-reviewer item (E6 AMD).
+`deferAfterRounds` only makes an undispositioned Low item eligible for
+`Reject (defer)` instead of normal judgment; `deferByUrgency` acts under
+its configured conditions — never PATH B, a scope-fenced item, an
+Accepted item mid-fix (except E10's cap and recurrence defers), or a
+CODEOWNER/required-reviewer item (E6 AMD).
 Reply
 `**Rejected** — deferred to follow-up issue #<n> ({clause}): {reason}`.
 
@@ -174,25 +175,7 @@ from any login.
   `copilot-pull-request-reviewer[bot]` review count (PR-wide, not
   per-claim; never one page's `length`) hits the threshold, an
   undispositioned Low-severity (E4) item is eligible. Clause:
-  `round <round>/<threshold>`. At or above
-  `critiqueLoop.deferAfterRounds` (the PR's Copilot review count), a
-  confirmed PATH A Low finding whose change is wording or formatting
-  only, changing no behavior (the `very-low` class), is not accepted
-  when neither adopt-now clause (a) nor (b) holds: it is disposed
-  `Reject (defer)` in the Defer reply form, with clause
-  `round <round>/<threshold>`, and bundled into the pass's one follow-up.
-  Where clause (a) or (b) holds, the finding stays adopt-now. This
-  overrides adopt-now clause (d) in `idd-review-triage.instructions.md`.
-  The round-count step runs after the helper verdict and defers an item
-  even when the verdict is `keep` with `blocked adopt-now`. Factual and
-  correctness findings are not covered by this rule and keep
-  their existing handling; adopt-now clause (c) already covers a defect in
-  instruction text that changes what an agent does. PATH B, scope-fenced,
-  mid-fix, CODEOWNER, and required-reviewer items stay outside this rule.
-  A false finding is Rejected on its merits. Observed 2026-10-15 on PR
-  `#4331` (issue `#3826`): 14 Copilot review rounds and 24 inline
-  comments, most of them factual corrections rather than wording, so the
-  rule above does not cover them.
+  `round <round>/<threshold>`.
 - **Adopt-now urgency** (`deferByUrgency`, default `severity-tiered`;
   `off` leaves E4/E5 unchanged; `low`/`low-and-medium` are available
   alternatives from round 1).
