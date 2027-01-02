@@ -7213,6 +7213,71 @@ export function resolveLatestReviewWatermark(comments, options = {}) {
   return latest;
 }
 /**
+ * #6111: the `review-baseline` marker E2 posts for one PR head. Its claim id
+ * is the second token, and its head SHA is the third (40 hex).
+ */
+const REVIEW_BASELINE_COMMENT_RE =
+  /^<!--\s*review-baseline:\s+(\S+)\s+(\S+)\s+([0-9a-f]{40})\s*-->/i;
+const REVIEW_BASELINE_MARKER_LABEL = '<!-- review-baseline:';
+/**
+ * #6111: reads E2's `review-baseline` for one PR head from the same comments
+ * `resolveLatestReviewWatermark` reads. A comment matches only when its author
+ * passes `isTrustEvidenceComment` (trusted and unedited), its body starts with
+ * the marker, and its claim id equals `expectedClaimId` exactly. Without an
+ * expected claim id nothing matches, so the result fails closed.
+ *
+ * `current` when any matching baseline names `prHeadSha`, whatever the order of
+ * the comments. Otherwise `stale` when matching baselines exist, with
+ * `recordedHeadSha` set to the latest of them by `createdAt` (an unparseable
+ * timestamp is skipped). Otherwise `missing`.
+ */
+export function resolveReviewBaselineStatus(comments, prHeadSha, options = {}) {
+  const expectedClaimId = String(options.expectedClaimId ?? '').trim();
+  const isTrustedAuthor = options.isTrustedAuthor ?? (() => false);
+  const headSha = String(prHeadSha ?? '')
+    .trim()
+    .toLowerCase();
+  let headMatched = false;
+  let latest = null;
+  for (const comment of comments) {
+    if (!isTrustEvidenceComment(comment, isTrustedAuthor)) {
+      continue;
+    }
+    // The whole body must be the canonical baseline (the token plus its one
+    // note), as the marker grammar and E2 require. A prefix match alone would
+    // accept a baseline with appended prose.
+    const body = String(comment.body ?? '');
+    if (operationalMarkerPrefix(body) !== REVIEW_BASELINE_MARKER_LABEL) {
+      continue;
+    }
+    const match = REVIEW_BASELINE_COMMENT_RE.exec(body);
+    if (!match || !expectedClaimId || match[2] !== expectedClaimId) {
+      continue;
+    }
+    const sha = match[3].toLowerCase();
+    if (sha === headSha) {
+      headMatched = true;
+      continue;
+    }
+    const createdAt = normalizeComparableTimestamp(
+      comment.createdAt ?? comment.created_at ?? '',
+    );
+    if (typeof createdAt !== 'number') {
+      continue;
+    }
+    if (latest === null || createdAt > latest.createdAt) {
+      latest = { sha, createdAt };
+    }
+  }
+  if (headMatched) {
+    return { status: 'current', recordedHeadSha: headSha };
+  }
+  if (latest !== null) {
+    return { status: 'stale', recordedHeadSha: latest.sha };
+  }
+  return { status: 'missing', recordedHeadSha: null };
+}
+/**
  * Scans the same trusted-author comment stream `resolveLatestReviewWatermark`
  * consumes for a `review-watermark`/`review-baseline`-shaped comment that is
  * malformed in either of two ways: (1) the body fails the strict canonical
@@ -10829,6 +10894,13 @@ function isWellFormedDeferFollowUpItem(entry) {
   );
 }
 /**
+ * #6111: the next step for a `review-baseline` blocker. Both the `detail` and
+ * the `hint` of that blocker carry it, because Lite F2 records only the gate
+ * and its detail.
+ */
+export const REVIEW_BASELINE_HINT =
+  "Run E2 on this head (take E1 Step 1's snapshot first if it is not taken), post the baseline with post-idd-marker --type baseline --target pr <pr-number> --agent-id <id> --claim-id <id> --sha <head> --apply, then rerun this helper.";
+/**
  * Roll up the F2/F3 merge gates from a pre-merge-readiness report into the
  * ordered blocker list. This is the single source of the merge-gate AND:
  * `buildPreMergeReadinessSummary` embeds `{ ready, blockers }` computed from it,
@@ -10919,6 +10991,30 @@ export function computePreMergeReadinessBlockers(report) {
       reviewCurrencyBlocker.hint = NEWER_ACTIVITY_HINT;
     }
     blockers.push(reviewCurrencyBlocker);
+  }
+  // #6111: a PR that E2 never reviewed for this head must not pass F2 or F3.
+  // A watermark alone does not clear this gate. The field is present only when
+  // the builder ran with `requireReviewBaseline`, so other reports are
+  // unchanged. A null or malformed value reads as not current (fail closed).
+  // `current` counts only when the recorded SHA is the head this report binds
+  // to (`prHeadSha`, validated as 40-hex above), so a hand-built report cannot
+  // pass on the status alone.
+  if (report.reviewBaseline !== undefined) {
+    const reviewBaseline = preMergeAsRecord(report.reviewBaseline);
+    const baselineCurrent =
+      reviewBaseline.status === 'current' &&
+      reviewBaseline.recordedHeadSha === prHeadSha;
+    if (!baselineCurrent) {
+      const shown =
+        reviewBaseline.status === 'current'
+          ? 'recorded head missing or differs'
+          : String(reviewBaseline.status ?? 'malformed');
+      blockers.push({
+        gate: 'review-baseline',
+        detail: `no current review-baseline for this head (status: ${shown}). ${REVIEW_BASELINE_HINT}`,
+        hint: REVIEW_BASELINE_HINT,
+      });
+    }
   }
   const threads = preMergeAsRecord(report.threads);
   const actionableCount = Number(threads.actionableCount ?? -1);
@@ -12771,6 +12867,20 @@ export function buildPreMergeReadinessSummary(
         String(advisoryWait.lastCopilotCommit ?? '').toLowerCase() ===
         prHeadSha,
       lowRiskTierSettled: options.lowRiskTierSettled === true,
+    });
+  }
+  // #6111: E2's baseline for this head, read with the same trusted-author rule
+  // and claim as the watermark. Set only for a real expected claim id (not
+  // empty or `none`), so a claimless report keeps no field and no blocker.
+  const reviewBaselineClaimId = String(options.expectedClaimId ?? '').trim();
+  if (
+    options.requireReviewBaseline === true &&
+    reviewBaselineClaimId !== '' &&
+    reviewBaselineClaimId !== 'none'
+  ) {
+    summary.reviewBaseline = resolveReviewBaselineStatus(comments, prHeadSha, {
+      expectedClaimId: reviewBaselineClaimId,
+      isTrustedAuthor: isTrustedWatermarkAuthor,
     });
   }
   // Top-level rollup so a consumer reads one `ready` boolean + `blockers[]`

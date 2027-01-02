@@ -945,6 +945,7 @@ export const preMergeReadinessKeys = [
   'decisionAuthority',
   'prHeadSha',
   'now',
+  'reviewBaseline',
   'reviewCurrency',
   'secondaryQuietWindow',
   'threads',
