@@ -416,8 +416,8 @@ is safe and does not bypass the next E1 snapshot.
 ## E14 — Re-review request
 
 Under `reviewPolicy: quiet-window`, keep only the **Human reviewers**
-and `deferAfterRounds` paragraphs and skip the rest of this section (the
-advisory-bot paragraphs, steps 1-5, the polling loop). Request reviews per
+paragraph and skip the rest of this section (the advisory-bot
+paragraphs, steps 1-5, and the polling loop). Request reviews per
 [requesting reviews](../../docs/idd-review-policy-profiles.md#requesting-reviews),
 then go to E15; F2 does the wait.
 
@@ -456,23 +456,6 @@ REST fallback needs `{primary-advisory-bot-rest-login}`:
 `copilot-pull-request-reviewer[bot]` for the default, or
 `{primary-advisory-bot}` itself for a non-default bot (already a real
 login).
-
-At or above `critiqueLoop.deferAfterRounds` (the PR's Copilot review
-count; under `quiet-window`, its counted reviews), a confirmed PATH A Low
-finding whose change is wording or
-formatting only, changing no behavior (the `very-low` class), is not
-accepted when neither adopt-now clause (a) nor (b) holds: it is
-disposed `Reject (defer)` in the Defer reply form, with clause
-`round <round>/<threshold>`, and bundled into the pass's one follow-up.
-Where clause (a) or (b) holds, the finding stays adopt-now. This
-overrides adopt-now clause (d) in `idd-review-triage.instructions.md`.
-The round-count step runs after the helper verdict and defers an item
-even when the verdict is `keep` with `blocked adopt-now`.
-Factual and correctness findings are not covered by this rule and keep
-their existing handling; adopt-now clause (c) already covers a defect in
-instruction text that changes what an agent does. PATH B, scope-fenced,
-mid-fix, CODEOWNER, and required-reviewer items stay outside this rule.
-A false finding is Rejected on its merits.
 
 1. Fetch `PR_HEAD_SHA`:
 
