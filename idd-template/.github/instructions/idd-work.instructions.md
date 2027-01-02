@@ -136,31 +136,31 @@ both (issue `#1930`).
 but is not listed in `git worktree list`, stop and report for manual
 cleanup before continuing.
 
-**Step 2 — Create**: `<base-branch>` below is `{development-branch}` —
-resolve it first: read `developmentBranch` from the effective policy, else
-use `{default-branch}` from B1 Step 1; validate the result
+**Step 2 — Create**: `{development-branch}` is needed for the
+fresh-claim command. Resolve it first: read `developmentBranch` from the
+effective policy, else use `{default-branch}` from B1 Step 1; validate the result
 ([defaults](../../docs/policy-constants.md#branch-synchronization-defaults)),
 fail closed if invalid/absent on `origin`, never fall back. Then
 `git fetch origin` (may be missing/stale otherwise). Use **WorkTrunk**
-if available, except on a fresh claim (see the note under the table; create verb:
-`wt switch --create`; `wt new` was removed):
+if available, except on a fresh claim (see the note under the table).
+The removed `wt new` command is not used.
 
-- macOS/Linux: `wt switch --create -b origin/<base-branch> <branch-name>`
-- Windows: `git-wt switch --create -b origin/<base-branch> <branch-name>`, or the
-  same `wt switch --create -b origin/<base-branch> <branch-name>` if `git-wt` is
-  unavailable
+- macOS/Linux: `wt switch <branch-name>`
+- Windows: `git-wt switch <branch-name>`, or the same `wt switch <branch-name>`
+  if `git-wt` is unavailable
 
 Non-interactive/automation: append `-x <noop>` (e.g. `-x true`) so
-WorkTrunk creates, runs the pre-start hook, and exits without
-changing the caller's directory.
+WorkTrunk creates the worktree, runs the pre-start hook, and exits without
+changing the caller's directory. B1 does not use the `--create` option.
 
 **Pre-start hook approval hang** (issue `#2797`): with `-x <noop>`,
-`wt switch --create` hangs if the `[pre-start]` hook is unapproved. Before the
-first switch, run `wt config approvals add --yes` once from the primary
-worktree. The approval is project-scoped, so sibling worktrees share it.
-Avoid the global `-y`/`--yes` flag; it skips all approvals.
+`wt switch` hangs if the `[pre-start]` hook is unapproved. Before the first
+switch, run `wt config approvals add --yes` once from the primary worktree.
+The approval is project-scoped, so sibling worktrees share it. Avoid the
+global `-y`/`--yes` flag; it skips all approvals.
 
-If WorkTrunk is unavailable, choose the correct case:
+If WorkTrunk is unavailable, or neither a local nor `origin` branch exists,
+choose the correct Git case:
 
 <!-- biome-ignore format: compact -->
 | Case | Command |
@@ -170,10 +170,9 @@ If WorkTrunk is unavailable, choose the correct case:
 | Takeover — remote branch only | `git fetch origin && git worktree add <path> -b <branch-name> origin/<branch-name>` |
 | Takeover — neither local nor remote (rare) | treat as fresh claim; preserve the inherited branch name |
 
-On a fresh claim, do not use WorkTrunk create: its pre-start hook installs
-before the claim POST and before any lock. Create the worktree with the
-fresh-claim row above, then follow the fresh-claim order in
-`idd-claim.instructions.md`.
+On a fresh claim, do not use WorkTrunk. Use the fresh-claim row above;
+WorkTrunk's pre-start hook would run before the claim POST and any lock.
+Then follow the fresh-claim order in `idd-claim.instructions.md`.
 
 **Step 3 — Install deps**: after worktree creation:
 

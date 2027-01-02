@@ -2977,6 +2977,9 @@ export function collectPreMergeReadiness(
       advisoryBotLoginsSource,
       prAuthorLogin,
       expectedClaimId: args.expectedClaimId,
+      // #6111: a claim-bound run requires E2's review-baseline for this head;
+      // a --claimless run has no claim to bind it to.
+      requireReviewBaseline: !args.claimless,
       expectedAgentId: args.expectedAgentId,
       expectedNonce: args.nonce,
       claimless: args.claimless,
