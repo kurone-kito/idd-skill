@@ -56,11 +56,12 @@ claimed, implemented issue.
   match (a pending registration excepted), still fails after one edit.
 - The required-check set for D4 cannot be determined: `ci-wait-state`'s
   `requiredChecks.status` reports `unreadable` (protection or ruleset
-  reads are unreadable), `source-pinned`, or `no-required-checks` with
-  an empty or failing `checks[]` fallback — see D4 step 3/4.
-- Any required check other than `idd-advisory-convergence` reaches a
-  failing terminal state, or `idd-advisory-convergence` is failing
-  without satisfying D4 step 8's exception.
+  reads are unreadable), `source-pinned`, `plan-limited`, or
+  `no-required-checks` with an empty or failing `checks[]` fallback — see
+  D4 step 3/4.
+- A failed required check on which `idd-ci-lite.instructions.md` stops
+  (D4 step 5), or `idd-advisory-convergence` is failing and no case of
+  D4 step 8 routes it.
 - D2's push needs `--force-with-lease` outside the one named exception
   below.
 - D4's polling detects the PR head SHA changed mid-wait (someone else
@@ -356,7 +357,8 @@ than the run it supersedes. Once both have completed, the later
    package-manager-profile `idd:ci-wait-state` command (same
    `docs/idd-helper-scripts.md` resolution as above). Read its
    `requiredChecks.status` field: `success`, `pending`, `failing`,
-   `missing`, `no-required-checks`, `source-pinned`, or `unreadable`.
+   `missing`, `no-required-checks`, `source-pinned`, `unreadable`, or
+   `plan-limited`.
    If either helper is unavailable, fails, or disagrees with live
    GitHub state, stop and ask — do not re-derive branch-protection or
    ruleset rules by hand.
@@ -372,10 +374,13 @@ than the run it supersedes. Once both have completed, the later
    → stop per the condition above; `checks[]` itself empty (no CI ran
    at all for this HEAD) → stop per the condition above.
 4. **`unreadable`** (a branch-protection or ruleset read could not be
-   determined) or **`source-pinned`** (a ruleset or integration-pinned
-   required check exists but cannot be enumerated by name): always
-   stop per the condition above — never treat either like
-   `no-required-checks`.
+   determined), **`source-pinned`** (a ruleset or integration-pinned
+   required check exists but cannot be enumerated by name), or
+   **`plan-limited`** (the plan has no server-side required checks and no
+   substitute list is declared): always stop per the condition above —
+   never fall back to `checks[]` as `no-required-checks` does. For
+   `plan-limited`, post the hold comment that
+   `idd-ci-lite.instructions.md` words in its stop list.
 5. **`failing`**: check every `checks[]` entry where `required` is
    true and its `checkName` is not `idd-advisory-convergence`
    (`requiredChecks.missingNames` is always empty for this status —
@@ -415,7 +420,8 @@ than the run it supersedes. Once both have completed, the later
    "status-context"` (a Commit-Status), whose `url` points at an
    external target rather than an Actions run; or its entry has `type:
    "check-run"` but an empty `url` (the upstream `detailsUrl` was
-   itself absent). Otherwise resolve the rerun
+   itself absent); or its `startedAt` is still empty (the run never
+   started, so do not rerun). Otherwise resolve the rerun
    decision directly from the run's own live state:
    `node scripts/ci-wait-policy.mjs --run-id <run-id-from-url>`
    (`--owner`/`--repo` when targeting a different repository) — this
@@ -429,38 +435,41 @@ than the run it supersedes. Once both have completed, the later
    note.
 7. **`success`**: proceed to `idd-review-snapshot-lite.instructions.md`
    (E1).
-8. **Exception**: if `idd-advisory-convergence` is the only
-   non-passing required check, and that check's own run-log JSON verdict
-   reports `pending: false` with outstanding review reasons (thread
-   disposition or actionable item count on the latest review), this is
-   not a CI-wait state — it turns green only after E-phase disposition,
-   downstream of D4.
-   - **Bot-gated `action_required`**: if instead `idd-advisory-convergence`
-     is stuck at `action_required` from a gated bot-triggered run (for
-     example Copilot's review event) pending approval, this is a
-     stalled run, not a downstream-of-D4 state. A rerun of the gated
-     run itself keeps the original actor's privileges and re-enters
+8. **Exception**: `idd-advisory-convergence` is the only
+   non-passing required check. Take the first case that fits; if none
+   does, stop per the condition above. `pending` is a field of the JSON
+   verdict in that check's own run log.
+   - **Bot-gated `action_required`**: if the check is stuck at
+     `action_required` from a gated bot-triggered run (for example
+     Copilot's review event) pending approval, a rerun of that gated run
+     itself keeps the original actor's privileges and re-enters
      `action_required`, and `checks[]` carries no actor/event field to
-     tell which instance is safe to rerun instead — use the
+     tell which instance is safe to rerun instead. Use the
      profile-selected **rerun-advisory-convergence** helper
      (`node scripts/rerun-advisory-convergence.mjs --pr <pr-number>`,
      read-only) to classify every instance and print the exact `gh run
      rerun` command for the rerun-eligible one, run that command
      verbatim, then resume step 6's polling for this one check.
-   - If a maintainer has posted a valid **and effective** external-check
-     waiver for this exact HEAD (effective per
-     `idd-pr-submit.instructions.md` D4: `deadline.passed` is true or
-     `terminal.state` is `COPILOT_UNAVAILABLE`): rerun the
-     `idd-advisory-convergence` check once (`gh run rerun --failed
-     <run-id>`, using the run id from `checks[]`'s entry for it) so it
-     re-evaluates and reflects the waiver, then resume step 6's normal
-     polling for this one check instead of reading
-     `requiredChecks.status` a single time immediately — a fresh rerun
-     is asynchronous and commonly still `pending` right after it
-     starts. If it settles to `success`, go to step 7. If step 6's own
-     timeout elapses while it is still non-passing, stop per the
-     condition above — do not rerun a second time.
-   - Absent an effective waiver for this HEAD: exit CI-wait now and
-     proceed directly to E1. This never relaxes the merge gate: the
-     check stays required, and F2 re-verifies it independently before
-     merge.
+   - **Waiver**, whatever `pending` says: a maintainer has posted a valid
+     **and effective** external-check waiver for this exact HEAD
+     (effective per `idd-pr-submit.instructions.md` D4:
+     `deadline.passed` is true or `terminal.state` is
+     `COPILOT_UNAVAILABLE`). Rerun the check once (`gh run rerun
+     --failed <run-id>`, using the run id from `checks[]`'s entry for
+     it) so it reflects the waiver, then resume step 6's normal polling
+     for this check. If it settles to `success`, go to step 7. If
+     step 6's timeout elapses while it is non-passing, stop; do not
+     rerun a second time.
+   - **`pending: true`** (the check ran before Copilot's review, an
+     expected race): run `advisory-wait-state` as
+     `idd-advisory-wait-lite.instructions.md` says. `outcome: SATISFIED`
+     with `lastCopilotCommit` equal to the head: only the check is old,
+     so rerun it with the helper of the first case (if it prints no
+     command, stop/ask), then resume step 6's polling. Any other result:
+     exit CI-wait and go to E1, which hands the request or wait to E14.
+   - **`pending: false`** with outstanding review reasons (thread
+     disposition or actionable item count on the latest review): exit
+     CI-wait and go to E1; only E-phase disposition turns it green.
+
+   The check stays required in every case, and F2 re-verifies it before
+   merge.
