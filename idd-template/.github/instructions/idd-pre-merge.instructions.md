@@ -119,6 +119,12 @@ head (E1 Steps 1 and 2), re-run readiness, and post a hold only if the
 blocker still stands. A `disposition-evidence` or `review-currency` blocker
 with a `hint` names this step; the hint never changes the verdict.
 
+**Review baseline** (observed 2027-01-01 on pull request kurone-kito/idd-skill#6100):
+a `review-baseline` blocker means no trusted, unedited baseline with this
+claim id names this head (usually E2 did not run). Run E2 on the head, post
+its baseline, then rerun; a watermark alone does not clear it. On a manual
+path, find that comment yourself under the same rule.
+
 - **Review currency** (live re-fetch required, freshness gate): read the
   most recent `<!-- review-watermark: {agent-id} {claim-id} … -->`
   comment whose embedded `{claim-id}` matches the current active claim
