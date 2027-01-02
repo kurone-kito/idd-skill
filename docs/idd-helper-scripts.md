@@ -6684,7 +6684,11 @@ path](../.github/instructions/idd-suitability.instructions.md#mutation-policy-an
   `issue-closed` stop. `gateReason` and
   `winningClaimId` appear only for `already-claimed`. With `--apply` the
   report also has `mode`, `projectStatus`, `holdCheck` (always `label`),
-  `claimPosted`, `lostClaimCleanupRequired`, `nextAction`, and `claim`
+  `claimPosted`, `lostClaimCleanupRequired`, `nextAction`, and `claim`. On
+  a successful `--apply` only, `nextPhase` follows `branch`: it names B2
+  (Create and refine plan), the phase to read after B1, so a session
+  plans before any edit (kurone-kito/idd-skill#6113). A stop and a dry run
+  have no `nextPhase`.
 - Exit `0` means eligible. An ineligible result, including every
   failure inside a check, exits `1` with the envelope kind `gate`. The
   kind `transport` (exit `1`, nothing on stdout) covers only a failure
