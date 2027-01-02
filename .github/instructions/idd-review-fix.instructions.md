@@ -151,8 +151,8 @@ fixing the remaining Low Accepted findings, which take the defer disposition
 below. File one follow-up issue (do not append) with one AC bullet per residual
 Low, exactly one `Refs #<originating-issue>` line, and the defer-source marker
 that E6 uses for `review-fix-loop-cutoff` (`idd-review-triage.instructions.md`);
-the follow-up then takes issue-authoring's Stage 2 narrow auto-release, not the
-Stage 1 hold. Re-run the claim revalidation gate
+the follow-up uses issue-authoring's Stage 1 hold, then Stage 2 narrow
+auto-release. Re-run the claim revalidation gate
 (`idd-overview-core.instructions.md`) immediately before filing. Each residual
 Low finding then takes the defer disposition in
 `idd-review-triage.instructions.md` (a `**Rejected**` reply that names the
