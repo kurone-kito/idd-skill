@@ -571,15 +571,16 @@ telemetry record.
 
 ### C5 — Fix accepted issues
 
-1. Run `fix-validate`, judged by its own exit status (in Bash, check
-   `${PIPESTATUS[0]}` or use `set -o pipefail`) — a `tail`/`head`
-   filter cannot prove success (#3139).
-2. If the floor still has not passed, fix what `fix-validate` reports and
-   rerun it, with or without accepted issues. If it cannot pass, stop and ask.
-3. Fix the accepted issues.
-4. Rerun `fix-validate`, judged the same way. If it fails, fix what it
-   reports and rerun it; if it cannot pass, stop and ask.
-5. If anything changed, commit atomically.
+1. Apply Helper runtime contract before judging each `fix-validate` run,
+   including reruns. For a special `local-admission:` result, follow the
+   contract and stop before edits, commits, or reruns. Otherwise use its
+   status.
+2. Run `fix-validate` (Bash: `${PIPESTATUS[0]}` or `set -o pipefail`, not
+   `tail`/`head`, #3139). On failure, fix reports and rerun under step 1. If it
+   cannot pass, stop and ask.
+3. Fix accepted issues and rerun `fix-validate` under step 1. Apply step 2's
+   failure handling.
+4. Commit changes atomically.
 
 ### C6 — Return to C1
 
