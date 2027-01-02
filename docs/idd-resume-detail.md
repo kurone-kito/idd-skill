@@ -336,6 +336,10 @@ no-PR rows that route to B2 draft their own plan anyway. The routes that
 skip both B2 and B3 (a clean worktree with unpushed commits and §W8 with
 unpushed commits go to D1, and §W7 resumes from C1) have no B3 self-check
 to satisfy, so the successor does not rely on the inherited plan there.
+For the first push of a branch that is not on origin, `claimed-push`'s
+`plan` step (issue `#6112`) accepts an inherited plan comment as presence
+only: a trusted login posted it after the branch's first `claimed-by`, and
+the step never judges its content or treats it as approval.
 Reported 2026-09-30 in `kurone-kito/dotfiles`
 (the round for issue `dotfiles#530`): the successor did this as a judgment
 call. Its two failure modes are building on an unreviewed draft and redoing

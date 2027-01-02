@@ -123,19 +123,19 @@ the profile-selected `claimed-push` helper
 ([Claimed push](../../docs/idd-helper-scripts.md#claimed-push-kurone-kitoidd-skill4375)),
 started from the claimed worktree with
 `--issue {issue-number} --claim-id {claim-id} --agent-id {agent-id}
-[--nonce {nonce}] [--expected-scope-sha256 {assessment-sha256}] --apply`. When B3
+[--nonce {nonce}] [--expected-scope-sha256 {assessment-sha256}]
+[--plan-comment {plan-comment-url}] --apply`. When B3
 recorded an S-to-M correction, pass its verified assessment SHA so the helper
 refuses a changed scope. Pass this session's persisted `{agent-id}`;
 omitting it makes the assertion fail closed for a session-qualified claim
 (issue `#5000`).
-`--apply` runs the claim assert, the location check, the `scope` check,
-the configured gate (**pre-push-validate**, or on win32
-**pre-push-validate-windows**; see step 2), a second claim assert, and
-the push, in that order, so do not run the gate or push a second time.
+`--apply` runs the steps the report lists, in order, so do not run the
+gate or push a second time. While the branch is not on origin, pass
+`--plan-comment` with the URL of your B2 plan comment (issue `#6112`).
 The helper runs the gate through `idd-local-admission` itself (directly
 on Windows, where admission is off), so do not wrap the call in
 admission or admit the gate again.
-Require `pushed: true` with all six steps `passed`. On a refusal, follow
+Require `pushed: true` with all seven steps `passed`. On a refusal, follow
 the report's `nextAction`; when `pushed` is `null` (the push outcome is
 unknown), inspect the remote branch and do not retry. Under
 `instructions-only`, use steps 1-3 below.

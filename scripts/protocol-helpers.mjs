@@ -183,7 +183,7 @@ export const PR_OPERATIONAL_COMMENT_PREFIXES = Object.freeze([
  * single OPERATIONAL_MARKERS-keyed check the trusted-union branch already
  * runs for every other prefix.
  */
-const IDD_CLEANUP_EVIDENCE_PREFIX = '<!-- idd-cleanup-evidence:';
+export const IDD_CLEANUP_EVIDENCE_PREFIX = '<!-- idd-cleanup-evidence:';
 /**
  * The exact PR-comment marker prefix a same-repository GitHub Actions
  * workflow posts under the `github-actions[bot]` identity via `GITHUB_TOKEN`

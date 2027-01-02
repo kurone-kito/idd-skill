@@ -7,9 +7,14 @@
 //
 // Pushes a claimed branch only after the claim, the worktree location, the
 // B3 scope check, and the configured pre-push gate have
-// all passed in order (issues #4375 and #4480). The six steps are `assert`,
-// `location`, `scope`, `gate`, `reassert`, and `push`. The `scope` step only
-// reads: it runs `audit-authored-issue` on the issue body and on a copy whose
+// all passed in order (issues #4375 and #4480). The seven steps are `assert`,
+// `location`, `scope`, `plan`, `gate`, `reassert`, and `push`. The `plan` step
+// (issue #6112) runs only with `--apply`. When the branch is not on origin, it
+// requires a plan comment on the issue by a trusted login, posted after the
+// branch's first `claimed-by` comment; it reads only that the comment exists,
+// who posted it, when, and that it is not only a marker. It reads a bounded prefix of the body only,
+// and never judges the plan's substance.
+// The `scope` step only reads: it runs `audit-authored-issue` on the issue body and on a copy whose
 // leading `## Candidate files` section lists the paths the branch changed
 // since its branch point. A count over a coherent S or M estimate is advisory
 // drift (issue #5093), reported with structured evidence and never a stop;
@@ -35,7 +40,12 @@ import {
 import { isGeneratedMirrorOf } from './consistency-helpers.mts';
 import { parseCandidateFiles } from './discover-shared-file-overlap.mts';
 import { type EffortHint, parseEffortMarker } from './effort.mts';
-import { GH_TEXT_LOOP_TIMEOUT_OPTIONS, ghText } from './gh-exec.mts';
+import {
+  DEFAULT_GH_PAGINATED_TIMEOUT_MS,
+  GH_TEXT_LOOP_OPTIONS,
+  GH_TEXT_LOOP_TIMEOUT_OPTIONS,
+  ghText,
+} from './gh-exec.mts';
 import { isNotDispatchedRefusal } from './github-api-refusal.mts';
 import type { HelperCliResult } from './helper-cli-runner.mts';
 import {
@@ -50,12 +60,20 @@ import { maskMarkdownForScan } from './markdown-code.mts';
 import {
   countMarkerOccurrences,
   normalizeMarkerPrefix,
+  operationalMarkerPrefixByStart,
+  parseClaimComment,
 } from './marker-helpers.mts';
 import { escapeRegex } from './marker-regex.mts';
 import {
   inspectDevelopmentBranch,
   resolveEffectiveDevelopmentBranch,
 } from './policy-helpers.mts';
+import {
+  IDD_CLEANUP_EVIDENCE_PREFIX,
+  LIVE_STATUS_DIGEST_HISTORICAL_MARKER,
+  LIVE_STATUS_DIGEST_MARKER,
+  LIVE_STATUS_DIGEST_REPAIR_MARKER,
+} from './protocol-helpers.mts';
 
 const CLAIMED_PUSH_FLAG_SPEC = {
   '--issue': { type: 'string' },
@@ -63,6 +81,7 @@ const CLAIMED_PUSH_FLAG_SPEC = {
   '--agent-id': { type: 'string' },
   '--nonce': { type: 'string' },
   '--expected-scope-sha256': { type: 'string' },
+  '--plan-comment': { type: 'string' },
   '--apply': { type: 'boolean' },
   '--help': { type: 'boolean', short: 'h' },
 } as const;
@@ -193,6 +212,8 @@ const NEXT_ACTION = {
     'if the stderr above has a line that contains "local-admission: pueue task outcome unknown" or "local-admission: pueue error:", the gate may already have run: report it, check the state of the pueue task that line names by id or label (if it names either), and do not rerun the helper or push by hand; otherwise the gate itself exited 3: fix the failure, commit, and rerun',
   commitOrDiscard: 'commit or discard what the gate changed, then rerun',
   rerunForHead: 'rerun the helper so the gate sees the new HEAD',
+  planRepair:
+    'if your B2 plan comment already exists on the issue, rerun with --plan-comment set to its URL; otherwise go back to B2 (Create and refine plan) in idd-work.instructions.md (Lite: lite/idd-work-lite.instructions.md), post the plan as an issue comment, then rerun with its URL; if B3 had already started, disclose the late plan on the issue, name the skipped checkpoint, post the plan with a note that it is late, and run C1 on the completed diff before rerunning',
   readGitError: 'read the git error in the worktree and fix it, then rerun',
   pushRejected: (branch: string): string =>
     `read git's message, fetch and inspect ${REMOTE_NAME}/${branch}, never force`,
@@ -241,7 +262,10 @@ export type CommandRequest =
       stdin?: string;
     }
   | {
-      /** Only the issue read and the default-branch read; see `isAllowedGhRead`. */
+      /**
+       * Only the issue read, the default-branch read, and the plan step's
+       * paged issue-comments read; see `isAllowedGhRead`.
+       */
       kind: 'gh';
       args: readonly string[];
       cwd: string;
@@ -326,6 +350,11 @@ export interface ClaimedPushInput {
    * apply. It never bypasses a fresh scope audit.
    */
   expectedScopeSha256?: string | null;
+  /**
+   * URL of the B2 plan comment on the issue. Read only by the `plan` step,
+   * and only while the branch is not on origin (issue #6112).
+   */
+  planComment?: string | null;
   apply: boolean;
   /** Directory the worktree is resolved from (`git rev-parse --show-toplevel`). */
   cwd: string;
@@ -335,6 +364,7 @@ export type ClaimedPushStepId =
   | 'assert'
   | 'location'
   | 'scope'
+  | 'plan'
   | 'gate'
   | 'reassert'
   | 'push';
@@ -415,6 +445,8 @@ interface Context {
   /** The primary checkout, as the `location` step read it. */
   primary: string | null;
   branch: string | null;
+  /** The lower-cased trusted marker logins the claim assert printed; null when none. */
+  trustedLogins: string[] | null;
   recordedHead: string | null;
   pushed: boolean | null;
   pushedSha: string | null;
@@ -592,6 +624,7 @@ function runAssert(ctx: Context): {
       branch: null,
     };
   }
+  ctx.trustedLogins = trustedLoginsOf(result.stdout);
   return {
     outcome: {
       status: 'passed',
@@ -600,6 +633,29 @@ function runAssert(ctx: Context): {
     },
     branch,
   };
+}
+
+/**
+ * The lower-cased logins that the claim assert trusts, from its
+ * `policy.trusted_marker_logins`. Null when the field is missing, not an
+ * array, or empty: the `plan` step then stops and reports (issue #6112).
+ */
+function trustedLoginsOf(stdout: string): string[] | null {
+  try {
+    const parsed: unknown = JSON.parse(stdout);
+    const policy = isRecord(parsed) ? parsed.policy : undefined;
+    const logins = isRecord(policy) ? policy.trusted_marker_logins : undefined;
+    if (!Array.isArray(logins)) {
+      return null;
+    }
+    const names = logins
+      .filter((value): value is string => typeof value === 'string')
+      .map((value) => value.trim().toLowerCase())
+      .filter((value) => value !== '');
+    return names.length === 0 ? null : names;
+  } catch {
+    return null;
+  }
 }
 
 function claimedBranchOf(stdout: string): string | null {
@@ -2172,6 +2228,263 @@ function stepPush(ctx: Context): StepOutcome {
   };
 }
 
+/**
+ * The `gh api` read of the issue comments for the `plan` step: one compact
+ * JSON object per line. A body is cut to its first 4096 characters. That
+ * holds the blank-body, marker-prefix, and `claimed-by` checks, and it keeps
+ * one long issue from exceeding the read's output cap (issue #6112).
+ */
+const PLAN_BODY_PREFIX_LENGTH = 4096;
+export const PLAN_COMMENTS_FILTER = `.[] | {id, html_url, login: .user.login, created_at, body: .body[0:${PLAN_BODY_PREFIX_LENGTH}]} | tojson`;
+
+/** The only endpoint the `plan` read may name: this issue's comments, paged by 100. */
+const PLAN_COMMENTS_ENDPOINT =
+  /^repos\/\{owner\}\/\{repo\}\/issues\/[1-9][0-9]*\/comments\?per_page=100$/u;
+
+/** A comment the `plan` read returned; `login` is lower-cased. */
+interface PlanComment {
+  id: number;
+  url: string;
+  login: string;
+  createdAt: string;
+  body: string;
+}
+
+/** The comment id of a URL that names a comment on `issue`; null otherwise. */
+function planCommentIdOf(value: string, issue: number): number | null {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  const fragment = /^#issuecomment-([1-9][0-9]*)$/u.exec(url.hash);
+  if (fragment?.[1] === undefined) {
+    return null;
+  }
+  // A pull request comment has `/pull/<n>` here, so it is refused as well.
+  if (!url.pathname.endsWith(`/issues/${issue}`)) {
+    return null;
+  }
+  const id = Number(fragment[1]);
+  return Number.isSafeInteger(id) ? id : null;
+}
+
+/** The comments of one `plan` read, or null when a line is not one object. */
+function planCommentsOf(stdout: string): PlanComment[] | null {
+  const comments: PlanComment[] = [];
+  for (const line of stdout.split(/\r?\n/u)) {
+    if (line.trim() === '') {
+      continue;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      return null;
+    }
+    if (
+      !isRecord(parsed) ||
+      typeof parsed.id !== 'number' ||
+      !Number.isSafeInteger(parsed.id) ||
+      typeof parsed.created_at !== 'string'
+    ) {
+      return null;
+    }
+    comments.push({
+      id: parsed.id,
+      url: typeof parsed.html_url === 'string' ? parsed.html_url : '',
+      // A comment with no author name is by no trusted login.
+      login: typeof parsed.login === 'string' ? parsed.login.toLowerCase() : '',
+      createdAt: parsed.created_at,
+      body: typeof parsed.body === 'string' ? parsed.body : '',
+    });
+  }
+  return comments;
+}
+
+type PlanVerdict =
+  | { ok: true; url: string }
+  | { ok: false; stop: boolean; reason: string };
+
+/**
+ * The `plan` rules of issue #6112, over the comments of one read. A `stop`
+ * refusal is one that a new plan comment cannot repair. The rules read the
+ * comment's presence, author, position, and kind, and it reads the body only
+ * as a bounded prefix, never judging the plan's substance.
+ */
+function planVerdictOf(input: {
+  comments: readonly PlanComment[];
+  branch: string;
+  trustedLogins: readonly string[];
+  commentId: number;
+}): PlanVerdict {
+  const repair = (reason: string): PlanVerdict => ({
+    ok: false,
+    stop: false,
+    reason,
+  });
+  // The earliest trusted claimed-by comment that names this branch.
+  let firstClaim: PlanComment | null = null;
+  let firstClaimAt = Number.POSITIVE_INFINITY;
+  for (const comment of input.comments) {
+    if (
+      !input.trustedLogins.includes(comment.login) ||
+      parseClaimComment(comment.body, comment.createdAt)?.branch !==
+        input.branch
+    ) {
+      continue;
+    }
+    const at = Date.parse(comment.createdAt);
+    if (Number.isNaN(at)) {
+      return {
+        ok: false,
+        stop: true,
+        reason: `the created time of claimed-by comment ${comment.id} is unreadable`,
+      };
+    }
+    if (at < firstClaimAt) {
+      firstClaim = comment;
+      firstClaimAt = at;
+    }
+  }
+  if (firstClaim === null) {
+    return {
+      ok: false,
+      stop: true,
+      reason: `no trusted claimed-by comment names branch ${input.branch}`,
+    };
+  }
+  const target = input.comments.find(
+    (comment) => comment.id === input.commentId,
+  );
+  if (target === undefined) {
+    return repair(
+      'the --plan-comment URL does not name a comment on this issue',
+    );
+  }
+  if (!input.trustedLogins.includes(target.login)) {
+    return repair('the plan comment is not by a trusted login');
+  }
+  if (target.body.trim() === '') {
+    return repair('the plan comment has no text');
+  }
+  const leading = target.body.trimStart();
+  if (
+    operationalMarkerPrefixByStart(target.body) !== null ||
+    leading.startsWith(IDD_CLEANUP_EVIDENCE_PREFIX)
+  ) {
+    return repair('the plan comment is only an IDD marker');
+  }
+  const digestMarkers = [
+    LIVE_STATUS_DIGEST_MARKER,
+    LIVE_STATUS_DIGEST_HISTORICAL_MARKER,
+    LIVE_STATUS_DIGEST_REPAIR_MARKER,
+  ];
+  if (digestMarkers.some((marker) => leading.startsWith(marker))) {
+    return repair('the plan comment is a live-status digest');
+  }
+  // The body is cut at PLAN_BODY_PREFIX_LENGTH, so a marker that starts in
+  // a longer body may have lost its end: refuse it rather than read a cut.
+  if (
+    target.body.length >= PLAN_BODY_PREFIX_LENGTH &&
+    leading.startsWith('<!--')
+  ) {
+    return repair(
+      'the plan comment starts with a marker and is too long to check; post the plan as prose without a leading marker',
+    );
+  }
+  const at = Date.parse(target.createdAt);
+  if (Number.isNaN(at) || at <= firstClaimAt) {
+    return repair(
+      "the plan comment is not later than the branch's first claimed-by comment",
+    );
+  }
+  return { ok: true, url: target.url };
+}
+
+/**
+ * Issue #6112: a branch that is not on origin needs a B2 plan comment before
+ * its first push. Only `--apply` runs this step. It reads no content, makes
+ * no marker, label, claim, or worktree change, and never approves anything.
+ */
+function stepPlan(ctx: Context): StepOutcome {
+  const branch = ctx.branch;
+  if (branch === null) {
+    return failed('the claimed branch is unknown', NEXT_ACTION.staleClaim);
+  }
+  const remote = readGit(ctx, ['ls-remote', '--heads', REMOTE_NAME, branch]);
+  if (!remote.ok) {
+    return failed(remote.reason, NEXT_ACTION.readGitError, remote.exitStatus);
+  }
+  if (
+    remote.stdout
+      .split(/\r?\n/u)
+      .some((line) => line.trimEnd().endsWith(`\trefs/heads/${branch}`))
+  ) {
+    return {
+      status: 'passed',
+      exitStatus: 0,
+      reason: `branch ${branch} is on ${REMOTE_NAME}, so the plan comment was not needed`,
+    };
+  }
+  const flag = ctx.input.planComment ?? null;
+  if (flag === null) {
+    return failed(
+      `branch ${branch} is not on ${REMOTE_NAME}, and no --plan-comment was given`,
+      NEXT_ACTION.planRepair,
+    );
+  }
+  const commentId = planCommentIdOf(flag, ctx.input.issue);
+  if (commentId === null) {
+    return failed(
+      '--plan-comment is not the URL of a comment on this issue',
+      NEXT_ACTION.planRepair,
+    );
+  }
+  if (ctx.trustedLogins === null) {
+    return failed(
+      'the claim assert printed no trusted marker logins, so the plan comment cannot be checked',
+      NEXT_ACTION.stopAndReport,
+    );
+  }
+  const read = readGh(ctx, [
+    'api',
+    '--paginate',
+    '--jq',
+    PLAN_COMMENTS_FILTER,
+    `repos/{owner}/{repo}/issues/${ctx.input.issue}/comments?per_page=100`,
+  ]);
+  if (!read.ok) {
+    return read.failure;
+  }
+  const comments = planCommentsOf(read.value);
+  if (comments === null) {
+    return failed(
+      `gh api did not print one comment object per line for issue ${ctx.input.issue}`,
+      NEXT_ACTION.stopAndReport,
+      0,
+    );
+  }
+  const verdict = planVerdictOf({
+    comments,
+    branch,
+    trustedLogins: ctx.trustedLogins,
+    commentId,
+  });
+  if (!verdict.ok) {
+    return failed(
+      verdict.reason,
+      verdict.stop ? NEXT_ACTION.stopAndReport : NEXT_ACTION.planRepair,
+    );
+  }
+  return {
+    status: 'passed',
+    exitStatus: 0,
+    reason: `the plan comment ${verdict.url} is by a trusted login and follows the first claimed-by comment`,
+  };
+}
+
 const STEPS: ReadonlyArray<{
   id: ClaimedPushStepId;
   run: (ctx: Context) => StepOutcome;
@@ -2181,15 +2494,16 @@ const STEPS: ReadonlyArray<{
   { id: 'assert', run: stepAssert, applyOnly: false },
   { id: 'location', run: stepLocation, applyOnly: false },
   { id: 'scope', run: stepScope, applyOnly: false },
+  { id: 'plan', run: stepPlan, applyOnly: true },
   { id: 'gate', run: stepGate, applyOnly: true },
   { id: 'reassert', run: stepReassert, applyOnly: true },
   { id: 'push', run: stepPush, applyOnly: true },
 ];
 
 /**
- * Run the six steps in order, stopping at the first failure. Without
+ * Run the seven steps in order, stopping at the first failure. Without
  * `input.apply`, only the claim assert, the location check, and the scope
- * check run. The report always lists all six steps; the ones not run are
+ * check run. The report always lists all seven steps; the ones not run are
  * `skipped`.
  */
 export function runClaimedPush(
@@ -2202,6 +2516,7 @@ export function runClaimedPush(
     worktree: null,
     primary: null,
     branch: null,
+    trustedLogins: null,
     recordedHead: null,
     pushed: false,
     pushedSha: null,
@@ -2255,8 +2570,9 @@ function fromSpawn(result: ReturnType<typeof spawnSync>): CommandResult {
 }
 
 /**
- * The two argument lists the `gh` kind runs: the issue read and the
- * default-branch read. Every other list is refused before any process starts.
+ * The three argument lists the `gh` kind runs: the issue read, the
+ * default-branch read, and the paged issue-comments read of the `plan` step
+ * (issue #6112). Every other list is refused before any process starts.
  */
 function isAllowedGhRead(args: readonly string[]): boolean {
   if (
@@ -2266,6 +2582,16 @@ function isAllowedGhRead(args: readonly string[]): boolean {
     /^[1-9][0-9]*$/u.test(args[2] ?? '') &&
     args[3] === '--json' &&
     args[4] === 'title,body'
+  ) {
+    return true;
+  }
+  if (
+    args.length === 5 &&
+    args[0] === 'api' &&
+    args[1] === '--paginate' &&
+    args[2] === '--jq' &&
+    args[3] === PLAN_COMMENTS_FILTER &&
+    PLAN_COMMENTS_ENDPOINT.test(args[4] ?? '')
   ) {
     return true;
   }
@@ -2293,11 +2619,21 @@ function runGhRead(args: readonly string[]): CommandResult {
       error: `the gh kind refuses this argument list: gh ${args.join(' ')}`,
     };
   }
+  // The paged comments read gets the paginated timeout and the file's buffer
+  // cap (issue #6112); the other reads keep the loop timeout.
+  const options =
+    args[0] === 'api'
+      ? {
+          ...GH_TEXT_LOOP_OPTIONS,
+          timeout: DEFAULT_GH_PAGINATED_TIMEOUT_MS,
+          maxBuffer: MAX_BUFFER_BYTES,
+        }
+      : GH_TEXT_LOOP_TIMEOUT_OPTIONS;
   try {
     return {
       status: 0,
       signal: null,
-      stdout: ghText([...args], GH_TEXT_LOOP_TIMEOUT_OPTIONS),
+      stdout: ghText([...args], options),
       stderr: '',
     };
   } catch (error) {
@@ -2775,6 +3111,7 @@ export function parseArgs(argv: string[]): {
   agentId: string | null;
   nonce: string | null;
   expectedScopeSha256: string | null;
+  planComment: string | null;
   apply: boolean;
 } {
   const { values, help } = parseCliArgs(argv, CLAIMED_PUSH_FLAG_SPEC);
@@ -2787,6 +3124,7 @@ export function parseArgs(argv: string[]): {
       agentId: null,
       nonce: null,
       expectedScopeSha256: null,
+      planComment: null,
       apply,
     };
   }
@@ -2813,6 +3151,10 @@ export function parseArgs(argv: string[]): {
       ),
     );
   }
+  const planCommentValue = values['plan-comment'] as string | undefined;
+  if (planCommentValue !== undefined && planCommentValue.trim() === '') {
+    throw markCliUsageError(new Error('--plan-comment must not be empty'));
+  }
   return {
     help,
     issue,
@@ -2820,18 +3162,25 @@ export function parseArgs(argv: string[]): {
     agentId,
     nonce: nonceValue?.trim() ?? null,
     expectedScopeSha256: expectedScopeSha256Value?.trim().toLowerCase() ?? null,
+    planComment: planCommentValue?.trim() ?? null,
     apply,
   };
 }
 
 function printUsage(stdout: { write: (text: string) => unknown }): void {
   stdout.write(
-    `Usage:\n  node scripts/claimed-push.mjs --issue <n> --claim-id <id> --agent-id <id> [--nonce <nonce>] [--expected-scope-sha256 <sha256>] [--apply]\n\n` +
+    `Usage:\n  node scripts/claimed-push.mjs --issue <n> --claim-id <id> --agent-id <id> [--nonce <nonce>] [--expected-scope-sha256 <sha256>] [--plan-comment <url>] [--apply]\n\n` +
       'Pushes the claimed branch to origin only after the claim, the worktree\n' +
-      'location, the scope check, and the configured pre-push gate have passed\n' +
-      'in order, then re-checks the claim and the gated commit just before the\n' +
-      'push. The six steps are assert, location, scope, gate, reassert, and\n' +
-      'push. The scope step runs audit-authored-issue on the issue body and on\n' +
+      'location, the scope check, the plan check, and the configured pre-push\n' +
+      'gate have passed in order, then re-checks the claim and the gated commit\n' +
+      'just before the push. The seven steps are assert, location, scope, plan,\n' +
+      'gate, reassert, and push. The plan step runs only with --apply, and only\n' +
+      'when the branch is not on origin: it then needs --plan-comment set to the\n' +
+      'URL of a comment on the issue by a trusted login, posted after the\n' +
+      "branch's first claimed-by comment. It reads that the comment exists, who\n" +
+      'posted it, and when. It reads the body only as a bounded prefix, and\n' +
+      'never judges the plan. The scope step runs\n' +
+      'audit-authored-issue on the issue body and on\n' +
       'a copy whose leading ## Candidate files section lists the paths the\n' +
       'branch changed since its branch point. A count over a coherent S or M\n' +
       'estimate passes as advisory drift with structured evidence, never a stop;\n' +
@@ -2839,8 +3188,9 @@ function printUsage(stdout: { write: (text: string) => unknown }): void {
       'SHA passed is rechecked before the push. Failed findings that no count\n' +
       'explains, and unchecked effort evidence, stop before the gate.\n' +
       'Dry-run is the default: it runs the claim assert, the location check,\n' +
-      'and the scope check, skips the gate, the second assert, and the push,\n' +
-      'and exits 0 when all three pass. --apply runs all six steps and pushes\n' +
+      'and the scope check, skips the plan check, the gate, the second assert,\n' +
+      'and the push, and exits 0 when all three pass. --apply runs all seven\n' +
+      'steps and pushes\n' +
       'once. The gate runs as idd-local-admission -- /bin/sh -c <gate>\n' +
       '(directly in a shell on Windows). The helper never forces, never\n' +
       'retries, and never creates a commit. --nonce is passed to the claim\n' +
@@ -2878,6 +3228,7 @@ export function runCli(
       agentId: args.agentId,
       nonce: args.nonce,
       expectedScopeSha256: args.expectedScopeSha256,
+      planComment: args.planComment,
       apply: args.apply,
       cwd: options.cwd ?? process.cwd(),
     },
