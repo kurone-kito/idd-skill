@@ -26579,6 +26579,7 @@ test('review-baseline: no field and no blocker without the option or for an empt
 
 test('review-baseline: the blocker sits between review-currency and unresolved-threads, names the E2 route, and null or malformed reads as not current (#6111)', () => {
   const report = (reviewBaseline: unknown): Record<string, unknown> => ({
+    prHeadSha: BASELINE_HEAD,
     reviewCurrency: {
       comparisonRoute: 'return-to-e1',
       comparisonReason: 'missing-watermark',
@@ -26773,4 +26774,89 @@ test('review-baseline: F3 refuses a missing baseline and merges the same run onc
   const run = runMergeExecute(F3_ARGS, current.deps);
   assert.deepEqual(run.verdict.blockers, []);
   assert.equal(run.verdict.merged, true);
+});
+
+test('review-baseline: a baseline with appended prose or leading whitespace is not current, and the reducer needs the recorded SHA to match the head (#6111)', () => {
+  const trusted = {
+    expectedClaimId: BASELINE_CLAIM,
+    isTrustedAuthor: () => true,
+  };
+  const token = baselineComment(BASELINE_HEAD).body;
+  const resolve = (body: string) =>
+    resolveReviewBaselineStatus(
+      [{ ...baselineComment(BASELINE_HEAD), body }],
+      BASELINE_HEAD,
+      trusted,
+    );
+  // Control: the canonical body, with and without its one italic note.
+  assert.deepEqual(resolve(token), {
+    status: 'current',
+    recordedHeadSha: BASELINE_HEAD,
+  });
+  assert.deepEqual(
+    resolve(
+      `${token}\n\n_claude-e2: critique baseline — IDD automation marker. Do not edit._`,
+    ),
+    { status: 'current', recordedHeadSha: BASELINE_HEAD },
+  );
+  // Appended prose, and leading whitespace, are not the canonical body.
+  assert.deepEqual(resolve(`${token}\n\nappended prose`), {
+    status: 'missing',
+    recordedHeadSha: null,
+  });
+  assert.deepEqual(resolve(` ${token}`), {
+    status: 'missing',
+    recordedHeadSha: null,
+  });
+  // The reducer reads `current` only when the recorded SHA is the bound head.
+  const gatesFor = (reviewBaseline: unknown) =>
+    computePreMergeReadinessBlockers({
+      prHeadSha: BASELINE_HEAD,
+      reviewBaseline,
+    }).map((blocker) => blocker.gate);
+  assert.ok(
+    gatesFor({ status: 'current', recordedHeadSha: BASELINE_HEAD }).indexOf(
+      'review-baseline',
+    ) < 0,
+  );
+  assert.ok(
+    gatesFor({ status: 'current', recordedHeadSha: null }).indexOf(
+      'review-baseline',
+    ) >= 0,
+  );
+  assert.ok(
+    gatesFor({ status: 'current', recordedHeadSha: BASELINE_OLD_HEAD }).indexOf(
+      'review-baseline',
+    ) >= 0,
+  );
+});
+
+test('review-baseline: stale reports the newest other-head baseline by createdAt, whatever the comment order (#6111)', () => {
+  const older = baselineComment(BASELINE_OLD_HEAD, {
+    createdAt: '2026-08-02T00:01:00Z',
+  });
+  const newer = baselineComment('e'.repeat(40), {
+    createdAt: '2026-08-02T00:04:00Z',
+  });
+  const unparseable = baselineComment('f'.repeat(40), {
+    createdAt: 'not-a-time',
+  });
+  const trusted = {
+    expectedClaimId: BASELINE_CLAIM,
+    isTrustedAuthor: () => true,
+  };
+  // A lone baseline with an unparseable createdAt is skipped, so it reads as missing.
+  assert.deepEqual(
+    resolveReviewBaselineStatus([unparseable], BASELINE_HEAD, trusted),
+    { status: 'missing', recordedHeadSha: null },
+  );
+  for (const comments of [
+    [older, newer, unparseable],
+    [newer, unparseable, older],
+  ]) {
+    assert.deepEqual(
+      resolveReviewBaselineStatus(comments, BASELINE_HEAD, trusted),
+      { status: 'stale', recordedHeadSha: 'e'.repeat(40) },
+    );
+  }
 });

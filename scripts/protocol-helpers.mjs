@@ -7218,6 +7218,7 @@ export function resolveLatestReviewWatermark(comments, options = {}) {
  */
 const REVIEW_BASELINE_COMMENT_RE =
   /^<!--\s*review-baseline:\s+(\S+)\s+(\S+)\s+([0-9a-f]{40})\s*-->/i;
+const REVIEW_BASELINE_MARKER_LABEL = '<!-- review-baseline:';
 /**
  * #6111: reads E2's `review-baseline` for one PR head from the same comments
  * `resolveLatestReviewWatermark` reads. A comment matches only when its author
@@ -7242,7 +7243,14 @@ export function resolveReviewBaselineStatus(comments, prHeadSha, options = {}) {
     if (!isTrustEvidenceComment(comment, isTrustedAuthor)) {
       continue;
     }
-    const match = REVIEW_BASELINE_COMMENT_RE.exec((comment.body ?? '').trim());
+    // The whole body must be the canonical baseline (the token plus its one
+    // note), as the marker grammar and E2 require. A prefix match alone would
+    // accept a baseline with appended prose.
+    const body = String(comment.body ?? '');
+    if (operationalMarkerPrefix(body) !== REVIEW_BASELINE_MARKER_LABEL) {
+      continue;
+    }
+    const match = REVIEW_BASELINE_COMMENT_RE.exec(body);
     if (!match || !expectedClaimId || match[2] !== expectedClaimId) {
       continue;
     }
@@ -10988,12 +10996,22 @@ export function computePreMergeReadinessBlockers(report) {
   // A watermark alone does not clear this gate. The field is present only when
   // the builder ran with `requireReviewBaseline`, so other reports are
   // unchanged. A null or malformed value reads as not current (fail closed).
+  // `current` counts only when the recorded SHA is the head this report binds
+  // to (`prHeadSha`, validated as 40-hex above), so a hand-built report cannot
+  // pass on the status alone.
   if (report.reviewBaseline !== undefined) {
     const reviewBaseline = preMergeAsRecord(report.reviewBaseline);
-    if (reviewBaseline.status !== 'current') {
+    const baselineCurrent =
+      reviewBaseline.status === 'current' &&
+      reviewBaseline.recordedHeadSha === prHeadSha;
+    if (!baselineCurrent) {
+      const shown =
+        reviewBaseline.status === 'current'
+          ? 'recorded head missing or differs'
+          : String(reviewBaseline.status ?? 'malformed');
       blockers.push({
         gate: 'review-baseline',
-        detail: `no current review-baseline for this head (status: ${String(reviewBaseline.status ?? 'malformed')}). ${REVIEW_BASELINE_HINT}`,
+        detail: `no current review-baseline for this head (status: ${shown}). ${REVIEW_BASELINE_HINT}`,
         hint: REVIEW_BASELINE_HINT,
       });
     }
