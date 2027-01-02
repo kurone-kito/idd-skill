@@ -1197,11 +1197,13 @@ fallback for an `instructions-only` profile, and the reference for any step
 the helper's dry-run output doesn't make self-explanatory.
 
 **An unrelated worktree record.** Resume Step 1 routes only a forced-handoff
-successor to §FH, so any other session stops on `owner_evidence_required`
-and reports the failed proof; an operator may then apply this paragraph, and
-for either trigger below an operator confirms every action. It is the only
-part of §LWR that applies to an `owner_evidence_required`
-verdict, and it also covers a `local_worktree_occupied` result whose
+successor to §FH. A gone, unlocked detached record alone no longer leads to
+`owner_evidence_required` when the session's own branch and worktree are
+proven: the helper returns
+`already_owned` with a warning and `evidence.ignored_worktree_records`, so
+the session goes on, names the ignored paths in its report, and removes or
+prunes nothing. For either trigger below, an operator confirms every action.
+This paragraph also covers a `local_worktree_occupied` result whose
 top-level `reason` ends `-local-worktree-unreadable` when `paths` names a
 record that is not the claimed branch's own. Steps 1-5 below recover the
 claimed branch's own record. The triggers differ by verdict:
@@ -1231,15 +1233,22 @@ minutes until a peer's scratch worktree record disappeared, on a pin that
 predates the fix for issue `kurone-kito/idd-skill#3205` (PR
 `kurone-kito/idd-skill#3206`), so that record may have been the plain
 detached case that fix covers rather than one of the shapes below. Every
-shape below, except an unmounted volume, was replayed on git 2.53.0
+other shape below, except an unmounted volume, was replayed on git 2.53.0
 against an unrelated branch, and none has an observed incident of its own
 (preventive; no observed incident yet):
 
 - A detached record whose directory was removed with `rm -rf` reads
   `unreadable`, and `git worktree list --porcelain` flags it `prunable`.
   git prints that same line for a deleted directory, an unmounted volume,
-  a directory moved by hand and a directory whose `.git` file is gone. Act
-  only when the operator confirms the directory was deleted and `test ! -e
+  a directory moved by hand and a directory whose `.git` file is gone. This
+  record still blocks a released claim, a stale claim of another session, a
+  new claim, or a session whose own worktree is not proven; the operator
+  steps below remain for those cases. The deleted-directory case stopped
+  the push of issue `#4927` until the operator removed its record
+  ([incident](https://github.com/kurone-kito/idd-skill/issues/4927#issuecomment-6562956597)).
+  Avoid leaving this record by removing a scratch worktree with
+  `git worktree remove <path>`, not by deleting its directory. Act only
+  when the operator confirms the directory was deleted and `test ! -e
   <path>` holds; repair a moved worktree with `git worktree repair
   <new-path>`, never remove it. Otherwise stop and report. If both hold, point a
   backup ref at the listing's `HEAD <sha>` (`git update-ref
