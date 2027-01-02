@@ -12,7 +12,8 @@
 // (issue #6112) runs only with `--apply`. When the branch is not on origin, it
 // requires a plan comment on the issue by a trusted login, posted after the
 // branch's first `claimed-by` comment; it reads only that the comment exists,
-// who posted it, when, and that it is not only a marker, never its content.
+// who posted it, when, and that it is not only a marker. It reads a bounded prefix of the body only,
+// and never judges the plan's substance.
 // The `scope` step only reads: it runs `audit-authored-issue` on the issue body and on a copy whose
 // leading `## Candidate files` section lists the paths the branch changed
 // since its branch point. A count over a coherent S or M estimate is advisory
@@ -1873,7 +1874,8 @@ function planCommentsOf(stdout) {
 /**
  * The `plan` rules of issue #6112, over the comments of one read. A `stop`
  * refusal is one that a new plan comment cannot repair. The rules read the
- * comment's presence, author, position, and kind only, never its content.
+ * comment's presence, author, position, and kind, and it reads the body only
+ * as a bounded prefix, never judging the plan's substance.
  */
 function planVerdictOf(input) {
   const repair = (reason) => ({
@@ -2654,7 +2656,8 @@ function printUsage(stdout) {
       'when the branch is not on origin: it then needs --plan-comment set to the\n' +
       'URL of a comment on the issue by a trusted login, posted after the\n' +
       "branch's first claimed-by comment. It reads that the comment exists, who\n" +
-      'posted it, and when, never its content. The scope step runs\n' +
+      'posted it, and when. It reads the body only as a bounded prefix, and\n' +
+      'never judges the plan. The scope step runs\n' +
       'audit-authored-issue on the issue body and on\n' +
       'a copy whose leading ## Candidate files section lists the paths the\n' +
       'branch changed since its branch point. A count over a coherent S or M\n' +
