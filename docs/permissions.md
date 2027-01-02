@@ -772,7 +772,7 @@ approval ([permissions](https://code.claude.com/docs/en/permissions)).
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Update of the primary checkout: `git -c merge.autoStash=false merge --ff-only`                                                                              | B1                              | `Bash(git -c merge.autoStash=false merge --ff-only origin/main)`, with your default branch                                                          |
 | `git worktree add`, which creates or attaches a worktree to the branch                                                                                      | B1                              | `Bash(git worktree add *)`; B1 does not use `git branch <name>` or `git switch -c`                                                                  |
-| B1 WorkTrunk path for eligible takeovers: `wt switch --create`; on Windows use `git-wt switch --create`, or `wt switch --create` if `git-wt` is unavailable | B1                              | `Bash(wt switch --create *)`, `Bash(git-wt switch --create *)`; see the PowerShell note below                                                       |
+| B1 WorkTrunk path for eligible takeovers: `wt switch --create`; on Windows use `git-wt switch --create`, or `wt switch --create` if `git-wt` is unavailable | B1                              | Do not add a wildcard rule; see the WorkTrunk shell note below                                                                                      |
 | WorkTrunk pre-start hook approval: `wt config approvals add --yes` (once from the primary worktree)                                                         | B1                              | `Bash(wt config approvals add --yes)`; see the PowerShell note below                                                                                |
 | `git add`, `git commit`                                                                                                                                     | B3, C5, D1                      | `Bash(git add *)`, `Bash(git commit *)`                                                                                                             |
 | `git merge-base`, `git rebase`                                                                                                                              | D1                              | `Bash(git merge-base *)`, `Bash(git rebase *)`                                                                                                      |
@@ -782,15 +782,22 @@ approval ([permissions](https://code.claude.com/docs/en/permissions)).
 | Push                                                                                                                                                        | D2                              | With helper runtime, `claimed-push` (`node scripts/claimed-push.mjs` or the installed bin) pushes the branch                                        |
 | Direct `gh api` calls                                                                                                                                       | B1 to D3                        | Keep these calls out of the allow list, as described in [the `gh api` trap section](#the-gh-api-delete-verb-and-flag-position-trap)                 |
 
-**WorkTrunk in PowerShell.** Git for Windows is optional on native
+**WorkTrunk shell rules.** Git for Windows is optional on native
 Windows. Without it, Claude Code uses the PowerShell tool, whose
 permission rules use the same form as Bash rules
 ([Windows setup](https://code.claude.com/docs/en/setup),
-[PowerShell rules](https://code.claude.com/docs/en/permissions)). Add
-`PowerShell(wt switch --create *)` and
-`PowerShell(git-wt switch --create *)` for the first WorkTrunk row, and
-`PowerShell(wt config approvals add --yes)` for the second when your
-session uses that tool.
+[PowerShell rules](https://code.claude.com/docs/en/permissions)). Avoid
+`Bash(wt switch --create *)`, `Bash(git-wt switch --create *)`, and the
+corresponding `PowerShell` rules. The trailing `*` can match `-x` and
+its program arguments, allowing arbitrary programs to run after the
+switch. B1 appends `-x true`, which does not make the wildcard safe.
+Review identified this overbroad match on 2027-01-02
+([PR `#6110`](https://github.com/kurone-kito/idd-skill/pull/6110)).
+Leave the WorkTrunk switch command out of the allow list. Manual mode
+waits for approval, while headless Manual and `dontAsk` deny it without
+another approval mechanism. For the pre-start hook approval, a
+PowerShell session may add the exact rule
+`PowerShell(wt config approvals add --yes)`.
 
 **D2 without helper runtime.** The `instructions-only` profile uses
 `git push -u origin {branch-name}`. Keep that command out of the allow
