@@ -799,6 +799,14 @@ another approval mechanism. For the pre-start hook approval, a
 PowerShell session may add the exact rule
 `PowerShell(wt config approvals add --yes)`.
 
+For a fresh claim, B1 creates the worktree with `git worktree add`
+before posting the claim, then acquires the lock before installing
+dependencies. WorkTrunk's pre-start hook installs dependencies before
+the claim POST, so do not use WorkTrunk to create a fresh-claim
+worktree. WorkTrunk is available for eligible takeovers, where the
+active claim already exists. See [B1 worktree setup](idd-worktree-setup.md#create-or-attach-the-issue-worktree)
+and [the lock sequence](idd-worktree-setup.md#lock-the-worktree-before-installing-dependencies).
+
 **D2 without helper runtime.** The `instructions-only` profile uses
 `git push -u origin {branch-name}`. Keep that command out of the allow
 list. Without another approval mechanism, Manual mode waits for approval,
@@ -829,9 +837,15 @@ you do not want.
 }
 ```
 
-- `Bash(git rebase *)` also matches `git rebase --exec`, which runs a
-  command for each commit. Leave the rule out when that scope is too broad
-  ([permissions](https://code.claude.com/docs/en/permissions)).
+- `Bash(git commit *)` matches `git commit --no-verify` and
+  `git commit --no-gpg-sign`. The first bypasses the `pre-commit` and
+  `commit-msg` hooks, and the second overrides configured signing. Leave
+  the rule out if either protection must not be bypassed
+  ([git commit](https://git-scm.com/docs/git-commit)).
+- `Bash(git rebase *)` permits rebases that rewrite branch history and
+  matches `git rebase --exec`, which runs a command for each commit.
+  Leave the rule out when either behavior is too broad
+  ([git rebase](https://git-scm.com/docs/git-rebase.html)).
 - `additionalDirectories` adds file-access locations under the same
   permission rules as the working directory. It does not grant Bash
   permission to run Git commands in another repository
