@@ -4285,6 +4285,7 @@ test('a dry run adds no b1Leftovers when a pre-check fails', () => {
     const run = runApply(fixture, { b1: {}, assigned: true }, DRY_ARGS);
     assert.equal(exitOf(run.result), 1);
     assert.equal((run.report as ClaimIssueReport).b1Leftovers, undefined);
+    assert.equal('nextPhase' in (run.report as object), false);
   });
 });
 
