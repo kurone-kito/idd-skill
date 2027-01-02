@@ -322,6 +322,100 @@ function summarizeGateComments(comments: NoticeComment[], headSha: string) {
   );
 }
 
+function summarizeStrictGateComments(
+  comments: NoticeComment[],
+  headSha: string,
+  viewerLogin = 'kurone-kito',
+) {
+  return summarizeDispositionEvidenceForGate(
+    {
+      comments: comments.map((comment) => ({
+        id: String(comment.id),
+        author: { login: comment.login },
+        body: comment.body,
+        createdAt: comment.createdAt,
+        updatedAt: comment.updatedAt ?? comment.createdAt,
+        lastEditedAt: comment.lastEditedAt,
+      })),
+      // Force completed CodeRabbit summaries through the same one-to-one
+      // regular-comment pairing used while a review thread remains open.
+      threads: [
+        {
+          isResolved: false,
+          comments: { nodes: [{ author: { login: CODERABBIT } }] },
+        },
+      ],
+    },
+    {
+      iddAgentLogins: [viewerLogin],
+      trustedMarkerLogins: ['kurone-kito'],
+      advisoryBotLogins: [CODERABBIT, CODEX],
+      prHeadSha: headSha,
+      markerPrefix: 'idd-skill',
+    },
+  );
+}
+
+function assertSummaryPlanReplay(
+  initialComments: NoticeComment[],
+  expectedPlanIdsByRun: number[][],
+): void {
+  const headSha = 'abc1234';
+  const options = {
+    advisoryBotLogins: [CODERABBIT, CODEX],
+    trustedMarkerLogins: ['kurone-kito'],
+    markerPrefix: 'idd-skill',
+    viewerLogin: 'kurone-kito',
+  };
+  const summaryIds = new Set(
+    initialComments
+      .filter((comment) => isReviewSummaryComment(comment.body))
+      .map((comment) => String(comment.id)),
+  );
+  let comments = [...initialComments];
+  let nextId = Math.max(...initialComments.map((comment) => comment.id)) + 1;
+
+  for (
+    let runIndex = 0;
+    runIndex < expectedPlanIdsByRun.length;
+    runIndex += 1
+  ) {
+    const gate = summarizeStrictGateComments(comments, headSha);
+    const plan = buildDispositionPlan({ headSha, comments }, options);
+    const plannedSummaryIds = plan.planned
+      .filter((item) => summaryIds.has(String(item.noticeId)))
+      .map((item) => item.noticeId);
+    const missingSummaryIds = gate.missingRegularComments
+      .filter((item) => summaryIds.has(item.id))
+      .map((item) => Number(item.id));
+
+    assert.deepEqual(
+      plannedSummaryIds,
+      expectedPlanIdsByRun[runIndex],
+      `planned summary IDs on run ${runIndex + 1}`,
+    );
+    assert.deepEqual(
+      plannedSummaryIds,
+      missingSummaryIds,
+      `planner and strict gate agree on run ${runIndex + 1}`,
+    );
+
+    let lastActivity = Math.max(
+      ...comments.map((comment) =>
+        Date.parse(comment.updatedAt ?? comment.createdAt),
+      ),
+    );
+    for (const item of plan.planned) {
+      lastActivity += 60_000;
+      const createdAt = new Date(lastActivity).toISOString();
+      comments = [
+        ...comments,
+        notice(nextId++, 'kurone-kito', item.body, createdAt, createdAt),
+      ];
+    }
+  }
+}
+
 function assertEmptyPlanApplyIsNoop(plan: DispositionPlan): void {
   const calls: string[] = [];
   const result = applyDispositionPlan(plan, {
@@ -4104,6 +4198,178 @@ test('buildDispositionPlan greedily consumes one disposition per summary (two su
   );
 });
 
+const SUMMARY_REPLAY_HEAD = 'abc1234';
+const SUMMARY_REPLAY_ACCEPTANCE = buildSummaryDispositionBody(
+  CODERABBIT,
+  SUMMARY_REPLAY_HEAD,
+);
+
+const SUMMARY_REPLAY_CASES: {
+  name: string;
+  comments: NoticeComment[];
+  expectedPlanIdsByRun: number[][];
+}[] = [
+  {
+    name: 'a human comment, its settled reply, and a summary',
+    comments: [
+      notice(
+        1,
+        'reviewer-a',
+        'Please rename foo to bar.',
+        '2026-05-12T00:00:00Z',
+      ),
+      notice(2, 'kurone-kito', 'I updated the name.', '2026-05-12T00:01:00Z'),
+      notice(3, CODERABBIT, CODERABBIT_SUMMARY, '2026-05-12T00:02:00Z'),
+    ],
+    expectedPlanIdsByRun: [[3], [], [], []],
+  },
+  {
+    name: 'a human comment, a summary, and a later reply without the bot name',
+    comments: [
+      notice(
+        1,
+        'reviewer-a',
+        'Please rename foo to bar.',
+        '2026-05-12T00:00:00Z',
+      ),
+      notice(2, CODERABBIT, CODERABBIT_SUMMARY, '2026-05-12T00:01:00Z'),
+      notice(3, 'kurone-kito', 'I updated the name.', '2026-05-12T00:02:00Z'),
+    ],
+    expectedPlanIdsByRun: [[2], [], [], []],
+  },
+  {
+    name: 'the session own comment, a summary, and its existing acceptance',
+    comments: [
+      notice(
+        1,
+        'kurone-kito',
+        'I am checking the report.',
+        '2026-05-12T00:00:00Z',
+      ),
+      notice(2, CODERABBIT, CODERABBIT_SUMMARY, '2026-05-12T00:01:00Z'),
+      notice(
+        3,
+        'kurone-kito',
+        SUMMARY_REPLAY_ACCEPTANCE,
+        '2026-05-12T00:02:00Z',
+      ),
+    ],
+    expectedPlanIdsByRun: [[], [], [], []],
+  },
+  {
+    name: 'an unreplied human comment and a summary',
+    comments: [
+      notice(
+        1,
+        'reviewer-a',
+        'Please rename foo to bar.',
+        '2026-05-12T00:00:00Z',
+      ),
+      notice(2, CODERABBIT, CODERABBIT_SUMMARY, '2026-05-12T00:01:00Z'),
+    ],
+    expectedPlanIdsByRun: [[2], [2], [], []],
+  },
+  {
+    name: 'two unreplied human comments, a summary, and one acceptance',
+    comments: [
+      notice(
+        1,
+        'reviewer-a',
+        'Please rename foo to bar.',
+        '2026-05-12T00:00:00Z',
+      ),
+      notice(
+        2,
+        'reviewer-b',
+        'Please keep the existing behavior.',
+        '2026-05-12T00:01:00Z',
+      ),
+      notice(3, CODERABBIT, CODERABBIT_SUMMARY, '2026-05-12T00:02:00Z'),
+      notice(
+        4,
+        'kurone-kito',
+        SUMMARY_REPLAY_ACCEPTANCE,
+        '2026-05-12T00:03:00Z',
+      ),
+    ],
+    expectedPlanIdsByRun: [[3], [3], [], []],
+  },
+  {
+    name: 'a summary edited after its acceptance',
+    comments: [
+      notice(
+        1,
+        'kurone-kito',
+        SUMMARY_REPLAY_ACCEPTANCE,
+        '2026-05-12T00:01:00Z',
+      ),
+      notice(
+        2,
+        CODERABBIT,
+        CODERABBIT_SUMMARY,
+        '2026-05-12T00:00:00Z',
+        '2026-05-12T00:02:00Z',
+      ),
+    ],
+    expectedPlanIdsByRun: [[2], [], [], []],
+  },
+  {
+    name: 'two summaries and one acceptance',
+    comments: [
+      notice(1, CODERABBIT, CODERABBIT_SUMMARY, '2026-05-12T00:00:00Z'),
+      notice(2, CODERABBIT, CODERABBIT_SUMMARY, '2026-05-12T00:01:00Z'),
+      notice(
+        3,
+        'kurone-kito',
+        SUMMARY_REPLAY_ACCEPTANCE,
+        '2026-05-12T00:02:00Z',
+      ),
+    ],
+    expectedPlanIdsByRun: [[2], [], [], []],
+  },
+  {
+    name: 'a new human comment after the summary acceptance',
+    comments: [
+      notice(1, CODERABBIT, CODERABBIT_SUMMARY, '2026-05-12T00:00:00Z'),
+      notice(
+        2,
+        'kurone-kito',
+        SUMMARY_REPLAY_ACCEPTANCE,
+        '2026-05-12T00:01:00Z',
+      ),
+      notice(
+        3,
+        'reviewer-a',
+        'One more thing to check.',
+        '2026-05-12T00:02:00Z',
+      ),
+    ],
+    expectedPlanIdsByRun: [[], [], [], []],
+  },
+  {
+    name: 'a summary with an acceptance from an untrusted author',
+    comments: [
+      notice(1, CODERABBIT, CODERABBIT_SUMMARY, '2026-05-12T00:00:00Z'),
+      notice(
+        2,
+        'outside-user',
+        SUMMARY_REPLAY_ACCEPTANCE,
+        '2026-05-12T00:01:00Z',
+      ),
+    ],
+    expectedPlanIdsByRun: [[1], [], [], []],
+  },
+];
+
+for (const replayCase of SUMMARY_REPLAY_CASES) {
+  test(`buildDispositionPlan summary replay: ${replayCase.name}`, () => {
+    assertSummaryPlanReplay(
+      replayCase.comments,
+      replayCase.expectedPlanIdsByRun,
+    );
+  });
+}
+
 test('buildDispositionPlan rejects (does not also accept) a summary that is itself a rate-limit notice', () => {
   // A comment that carries the summary marker AND a rate-limit heading is a
   // non-review notice: the notice path rejects it, and the summary path must not
@@ -4129,8 +4395,8 @@ test('buildDispositionPlan rejects (does not also accept) a summary that is itse
 test('buildDispositionPlan re-plans a summary whose acceptance an older non-agent comment could steal', () => {
   // #1122 (Copilot finding): under the gate's GLOBAL greedy pairing, a summary's
   // **Accepted** can be consumed by an OLDER undispositioned non-agent comment,
-  // leaving the summary still flagged. The helper only models summary↔summary
-  // pairing, so it must err toward posting when such an older comment exists.
+  // leaving the summary still flagged. The gate-backed planner must post again
+  // while the strict summary check still reports the summary as missing.
   const plan = buildDispositionPlan(
     {
       headSha: 'abc1234',

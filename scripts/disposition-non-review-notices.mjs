@@ -67,9 +67,9 @@ import { appendReviewReplyStamp } from './marker-helpers.mjs';
 import {
   advisoryBotIdentityToken,
   classifyCommentEditState,
-  classifyIddPrComment,
   compareIsoTimestamps,
   DEFAULT_ADVISORY_BOT_LOGINS,
+  deriveIddAgentLogins,
   dispositionNamesAdvisoryBot,
   effectiveRegularCommentActivityAt,
   isAdvisoryNonReviewNotice,
@@ -88,6 +88,7 @@ import {
   readClaimStaleAgeMs,
   resolveActiveClaimForWriteGate,
   resolveAdvisoryBotLogins,
+  summarizeDispositionEvidenceForGate,
 } from './protocol-helpers.mjs';
 import { fetchLastEditedAtByNodeId } from './provider-adapter-github.mjs';
 
@@ -433,6 +434,7 @@ export function buildDispositionPlan(input, options = {}) {
     )
     .map((comment) => ({
       id: comment.id,
+      login: comment.login,
       body: comment.body,
       activityAt: effectiveRegularCommentActivityAt(comment),
       consumed: false,
@@ -444,81 +446,38 @@ export function buildDispositionPlan(input, options = {}) {
         compareIsoTimestamps(left.activityAt, right.activityAt) ||
         left.id - right.id,
     );
-  const isCoveredCodexNoFindSource = (source) => {
-    const sourceIdentity = advisoryBotIdentityToken(source.login);
-    if (
-      sourceIdentity !== 'chatgpt-codex-connector' ||
-      !isHandledBot(source.login)
-    ) {
-      return false;
-    }
-    return comments.some((disposition) => {
-      const parsed = parseCodexNoFindDisposition(disposition.body);
-      return Boolean(
-        trustedMarkerLogins.has(disposition.login) &&
-          classifyCommentEditState(disposition) === 'unedited' &&
-          parsed?.sourceCommentId === String(source.id) &&
-          parsed.headSha &&
-          isCodexNoFindResultForHeadSha(source.body, parsed.headSha) &&
-          compareIsoTimestamps(
-            effectiveRegularCommentActivityAt(disposition),
-            effectiveRegularCommentActivityAt(source),
-          ) > 0 &&
-          dispositionNamesAdvisoryBot(disposition.body, source.login),
-      );
-    });
-  };
-  const historicalCodexNoFindSourceIds = new Set(
-    comments
-      .filter((comment) => isCoveredCodexNoFindSource(comment))
-      .map((comment) => String(comment.id)),
-  );
-  const isCanonicalCurrentCodexNoFindSource = (comment) => {
-    const identity = advisoryBotIdentityToken(comment.login);
-    return (
-      identity === 'chatgpt-codex-connector' &&
-      isHandledBot(comment.login) &&
-      isCodexNoFindResultForHeadSha(comment.body, headSha)
-    );
-  };
-  // The gate pairs greedily across the GLOBAL outstanding set, so a summary's
-  // `**Accepted**` marker can be consumed by an OLDER undispositioned non-agent
-  // comment (a human reviewer or a non-notice bot), leaving the summary still
-  // flagged. The helper only models summary↔summary-disposition pairing, so when
-  // such an older comment exists it must NOT treat the summary as covered — it
-  // errs toward posting (#1122). Notices are excluded because the gate carves
-  // them and their dispositions out of the general pool; agent-authored comments
-  // (operational markers, digests, the dispositions themselves) are excluded via
-  // the shared `classifyIddPrComment` (kurone-kito/idd-skill#3267) rather than a
-  // blanket `!trustedMarkerLogins.has(other.login)` check -- the prior blanket
-  // check skipped EVERY comment by a trusted marker login regardless of its
-  // body, so a genuine review-shaped comment from a trusted human collaborator
-  // (`idd-overview-core.instructions.md`'s collaborator-trust carve-out) could
-  // never "steal" the pairing slot either, silently under-covering the older
-  // comment's own claim on the disposition marker. Only a comment the
-  // classifier calls `review` -- genuine feedback, not IDD's own operational
-  // or disposition traffic -- can steal; other summaries are handled by the
-  // greedy pass above.
-  const markerCouldBeStolen = (dispositionActivityAt) =>
-    comments.some(
-      (other) =>
-        classifyIddPrComment(
-          { body: other.body, author: { login: other.login } },
-          { trustedMarkerLogins: [...trustedMarkerLogins] },
-        ) === 'review' &&
-        !isAdvisoryNonReviewNotice(other.body) &&
-        !isReviewSummaryComment(other.body) &&
-        !(
-          isCanonicalCurrentCodexNoFindSource(other) ||
-          (advisoryBotIdentityToken(other.login) ===
-            'chatgpt-codex-connector' &&
-            historicalCodexNoFindSourceIds.has(String(other.id)))
-        ) &&
-        compareIsoTimestamps(
-          effectiveRegularCommentActivityAt(other),
-          dispositionActivityAt,
-        ) < 0,
-    );
+  // Use the same global one-to-one pairing as the merge gate (#1122). The
+  // synthetic unresolved CodeRabbit thread keeps a completed summary in the
+  // regular-comment pool so an older human comment can still consume its reply.
+  const gateComments = comments.map(({ login, ...comment }) => ({
+    ...comment,
+    author: { login },
+  }));
+  const derivedAgentLogins = deriveIddAgentLogins({
+    viewerLogin: options.viewerLogin,
+    trustedMarkerLogins: [...trustedMarkerLogins],
+    operationalComments: gateComments,
+  });
+  const markerCouldBeStolen = (summaryId, coverLogin) =>
+    summarizeDispositionEvidenceForGate(
+      {
+        comments: gateComments,
+        threads: [
+          {
+            isResolved: false,
+            comments: { nodes: [{ author: { login: 'coderabbitai[bot]' } }] },
+          },
+        ],
+      },
+      {
+        iddAgentLogins: [coverLogin, ...derivedAgentLogins],
+        advisoryBotLogins:
+          options.advisoryBotLogins ?? DEFAULT_ADVISORY_BOT_LOGINS,
+        trustedMarkerLogins: [...trustedMarkerLogins],
+        prHeadSha: headSha,
+        markerPrefix: options.markerPrefix,
+      },
+    ).missingRegularComments.some((entry) => entry.id === String(summaryId));
   for (const comment of commentsInGateOrder) {
     const identity = advisoryBotIdentityToken(comment.login);
     if (
@@ -607,9 +566,9 @@ export function buildDispositionPlan(input, options = {}) {
         dispositionNamesAdvisoryBot(disposition.body, comment.login) &&
         compareIsoTimestamps(disposition.activityAt, summaryActivityAt) > 0,
     );
-    // Skip only when the marker is both newer than the summary AND cannot be
-    // stolen by an older non-agent comment under the gate's global pairing.
-    if (cover && !markerCouldBeStolen(cover.activityAt)) {
+    // Skip only when the marker is newer than the summary and the gate reports
+    // that this summary is no longer missing after global one-to-one pairing.
+    if (cover && !markerCouldBeStolen(comment.id, cover.login)) {
       cover.consumed = true;
       skipped.push({
         noticeId: comment.id,
@@ -1513,7 +1472,7 @@ function main() {
     const markerPrefix = resolveConfiguredMarkerPrefix();
     return buildDispositionPlan(
       { headSha, comments },
-      { advisoryBotLogins, trustedMarkerLogins, markerPrefix },
+      { advisoryBotLogins, trustedMarkerLogins, markerPrefix, viewerLogin },
     );
   };
   // #4437: --comment-id narrows the plan to the listed notices. A listed ID that
