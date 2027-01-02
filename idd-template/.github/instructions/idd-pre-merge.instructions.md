@@ -111,6 +111,13 @@ not-ready-yet (kurone-kito/idd-skill#2707) turns a real failure into a silent
 stall. A `deferred-followup-unreconciled` blocker never clears by polling:
 follow its `detail`.
 
+**Review baseline** (observed 2027-01-01 on pull request kurone-kito/idd-skill#6100):
+a `review-baseline` blocker means no trusted, unedited baseline with this
+claim id names this head as its whole body (the token and its one note)
+(usually E2 did not run). Run E2 on the head, post
+its baseline, then rerun; a watermark alone does not clear it. On a manual
+path, find that comment yourself under the same rule.
+
 **Watermark before hold** (observed on pull request kurone-kito/idd-skill#4077,
 issue kurone-kito/idd-skill#4071): a readiness result computed before any
 review watermark exists can block on resolved threads that a watermark would
@@ -118,12 +125,6 @@ clear. The order is fixed: record a fresh review watermark for the current
 head (E1 Steps 1 and 2), re-run readiness, and post a hold only if the
 blocker still stands. A `disposition-evidence` or `review-currency` blocker
 with a `hint` names this step; the hint never changes the verdict.
-
-**Review baseline** (observed 2027-01-01 on pull request kurone-kito/idd-skill#6100):
-a `review-baseline` blocker means no trusted, unedited baseline with this
-claim id names this head (usually E2 did not run). Run E2 on the head, post
-its baseline, then rerun; a watermark alone does not clear it. On a manual
-path, find that comment yourself under the same rule.
 
 - **Review currency** (live re-fetch required, freshness gate): read the
   most recent `<!-- review-watermark: {agent-id} {claim-id} … -->`
