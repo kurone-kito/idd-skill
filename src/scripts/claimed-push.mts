@@ -261,7 +261,10 @@ export type CommandRequest =
       stdin?: string;
     }
   | {
-      /** Only the issue read and the default-branch read; see `isAllowedGhRead`. */
+      /**
+       * Only the issue read, the default-branch read, and the plan step's
+       * paged issue-comments read; see `isAllowedGhRead`.
+       */
       kind: 'gh';
       args: readonly string[];
       cwd: string;
