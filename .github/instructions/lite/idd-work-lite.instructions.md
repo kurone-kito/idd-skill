@@ -126,7 +126,7 @@ defaultBranchRef --jq .defaultBranchRef.name`. Stop unless the name matches
     and report for manual cleanup.
 12. Create the sibling worktree at `../<repo-name>.<normalized-branch>`.
 13. `normalized-branch` is the branch name with each `/` replaced by `-`.
-14. Use WorkTrunk if available. Do not use `--create` in B1.
+14. Use WorkTrunk only for existing takeover branches. Never use `--create` in B1.
 15. In automation, use `wt switch <branch-name> -x true`.
 16. On Windows, use `git-wt switch <branch-name> -x true`, or the same
     `wt switch <branch-name> -x true` form if `git-wt` is unavailable.
@@ -150,8 +150,8 @@ defaultBranchRef --jq .defaultBranchRef.name`. Stop unless the name matches
 23. Without WorkTrunk, remote-only branch: `git fetch origin <branch-name>`.
 24. Then, without WorkTrunk: `git worktree add <path> -b <branch-name>
     origin/<branch-name>`.
-25. Without WorkTrunk and with no branch (rare): fresh claim per step 21,
-    keeping the inherited name.
+25. If neither branch exists, use step 21's Git command even with WorkTrunk;
+    keep the inherited name.
 26. Manual `git worktree add`, or WorkTrunk without a hook: acquire the
     worktree lock with the profile-selected `claim-lock` helper, then, as a
     separate call, run `--record-tokens --worktree <this-worktree-path>

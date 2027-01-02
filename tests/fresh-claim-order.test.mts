@@ -165,6 +165,17 @@ test('only standard Worktree creation Step 2 uses the development branch', () =>
       assert.ok(creation.includes(command), `${relativePath}: ${command}`);
     }
     assert.match(creation, /B1 does not use the `--create` option\./);
+    assert.match(
+      creation,
+      /If WorkTrunk is unavailable, or neither a local nor `origin` branch exists, choose the correct Git case:/,
+    );
+    assert.match(
+      creation,
+      /Takeover — neither local nor remote \(rare\) \| treat as fresh claim; preserve the inherited branch name/,
+    );
+    assert.match(creation, /On a fresh claim, do not use WorkTrunk\./);
+    assert.match(creation, /wt config approvals add --yes/);
+    assert.match(creation, /Avoid the global `-y`\/`--yes` flag/);
     const otherSteps = b1
       .replace(creationStep[0], '')
       .replace(/Never use\s+`developmentBranch`\./, '');
@@ -278,7 +289,13 @@ test('each lite fresh-worktree creation step uses the resolved branch', () => {
   };
   assert.match(stepBody(15), /wt switch <branch-name> -x true/);
   assert.match(stepBody(16), /git-wt switch <branch-name> -x true/);
-  assert.match(stepBody(16), /wt switch <branch-name> -x true/);
+  assert.match(
+    stepBody(16),
+    /or the same\s+`wt switch <branch-name> -x true` form if `git-wt` is unavailable/,
+  );
+  assert.match(stepBody(14), /WorkTrunk only for existing takeover branches/);
+  assert.match(stepBody(17), /wt config approvals add --yes/);
+  assert.match(stepBody(17), /Never use the global `-y`\/`--yes`/);
   assert.doesNotMatch(stepBody(15), /\{development-branch\}|--create/);
   assert.doesNotMatch(stepBody(16), /\{development-branch\}|--create/);
   assert.match(stepBody(21), /origin\/\{development-branch\}/);
@@ -288,7 +305,10 @@ test('each lite fresh-worktree creation step uses the resolved branch', () => {
     stepBody(24),
     /git worktree add <path> -b\s*<branch-name>\s*origin\/<branch-name>/,
   );
-  assert.match(stepBody(25), /fresh claim per step 21/);
+  assert.match(
+    stepBody(25),
+    /If neither branch exists, use step 21's Git command even with WorkTrunk;\s+keep the inherited name/,
+  );
 });
 
 test('the lite work root copy matches its template body', () => {

@@ -159,7 +159,8 @@ switch, run `wt config approvals add --yes` once from the primary worktree.
 The approval is project-scoped, so sibling worktrees share it. Avoid the
 global `-y`/`--yes` flag; it skips all approvals.
 
-If WorkTrunk is unavailable, choose the correct case:
+If WorkTrunk is unavailable, or neither a local nor `origin` branch exists,
+choose the correct Git case:
 
 <!-- biome-ignore format: compact -->
 | Case | Command |
@@ -169,9 +170,9 @@ If WorkTrunk is unavailable, choose the correct case:
 | Takeover — remote branch only | `git fetch origin && git worktree add <path> -b <branch-name> origin/<branch-name>` |
 | Takeover — neither local nor remote (rare) | treat as fresh claim; preserve the inherited branch name |
 
-On a fresh claim, use the fresh-claim row above. WorkTrunk's pre-start hook
-installs before the claim POST and before any lock. Then follow the
-fresh-claim order in `idd-claim.instructions.md`.
+On a fresh claim, do not use WorkTrunk. Use the fresh-claim row above;
+WorkTrunk's pre-start hook would run before the claim POST and any lock.
+Then follow the fresh-claim order in `idd-claim.instructions.md`.
 
 **Step 3 — Install deps**: after worktree creation:
 
