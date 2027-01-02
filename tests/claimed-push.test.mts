@@ -29,6 +29,7 @@ import type {
 import {
   gateSpawn,
   makeBaseTextReader,
+  PLAN_COMMENTS_FILTER,
   parseArgs,
   readEffectiveGateCommand,
   readPrimaryPolicy,
@@ -67,6 +68,8 @@ const NEXT = {
   pushRejected: `read git's message, fetch and inspect origin/${BRANCH}, never force`,
   pushUnknown: 'read the remote branch before any new push, no retry',
   readGitError: 'read the git error in the worktree and fix it, then rerun',
+  planRepair:
+    'if your B2 plan comment already exists on the issue, rerun with --plan-comment set to its URL; otherwise go back to B2 (Create and refine plan) in idd-work.instructions.md (Lite: idd-work-lite.instructions.md), post the plan as an issue comment, then rerun with its URL; if B3 had already started, disclose the late plan on the issue, name the skipped checkpoint, post the plan with a note that it is late, and run C1 on the completed diff before rerunning',
 } as const;
 
 // The admission next actions state issue 4525's exit-75/exit-2 rows, issue
@@ -112,6 +115,7 @@ const STEP_IDS: ClaimedPushStepId[] = [
   'assert',
   'location',
   'scope',
+  'plan',
   'gate',
   'reassert',
   'push',
@@ -128,6 +132,8 @@ const K = {
   issueView: `gh issue view ${ISSUE} --json title,body`,
   repoView: 'gh repo view --json defaultBranchRef --jq .defaultBranchRef.name',
   lsRemote: `git ls-remote --heads origin ${BASE}`,
+  branchLsRemote: `git ls-remote --heads origin ${BRANCH}`,
+  planComments: `gh api --paginate --jq ${PLAN_COMMENTS_FILTER} repos/{owner}/{repo}/issues/${ISSUE}/comments?per_page=100`,
   tracking: `git rev-parse --verify --quiet refs/remotes/origin/${BASE}`,
   mergeBase: `git merge-base refs/remotes/origin/${BASE} HEAD`,
   diff: `git diff --no-renames --name-only -z ${BRANCH_POINT}`,
@@ -173,8 +179,15 @@ function result(
 const KILLED = result(null, '', '', { signal: 'SIGKILL' });
 const CANNOT_START = result(null, '', '', { error: 'spawn ENOENT' });
 
-function claimJson(branch = BRANCH): string {
-  return JSON.stringify({ active_claim: { branch } });
+/** The claim assert's output; a `logins` of null leaves the trusted list out. */
+function claimJson(
+  branch = BRANCH,
+  logins: string[] | null = ['kurone-kito'],
+): string {
+  return JSON.stringify({
+    active_claim: { branch },
+    ...(logins === null ? {} : { policy: { trusted_marker_logins: logins } }),
+  });
 }
 
 function worktreeList(primary = PRIMARY, worktree = WORKTREE): string {
@@ -283,6 +296,7 @@ function defaultWorld(): Record<string, Responses> {
     [K.issueView]: result(0, issueJson()),
     [K.repoView]: result(0, `${BASE}\n`),
     [K.lsRemote]: result(0, `${BASE_SHA}\trefs/heads/${BASE}\n`),
+    [K.branchLsRemote]: result(0, `${HEAD}\trefs/heads/${BRANCH}\n`),
     [K.tracking]: result(0, `${BASE_SHA}\n`),
     [K.mergeBase]: result(0, `${BRANCH_POINT}\n`),
     [K.diff]: result(
@@ -460,7 +474,7 @@ function assertRefused(
     'pushed' in options ? options.pushed : false,
   );
   assert.equal(run_.report.pushedSha, undefined);
-  if (id === 'assert' || id === 'location' || id === 'scope') {
+  if (id === 'assert' || id === 'location' || id === 'scope' || id === 'plan') {
     assert.equal(run_.count(K.gate), 0, 'the gate must not run');
   }
   if (id !== 'push') {
@@ -629,8 +643,8 @@ test('a dirty working tree refuses before the gate runs', () => {
     world: { [K.status]: result(0, ' M src/file.mts\n?? new.txt\n') },
   });
   assertRefused(r, 'gate', NEXT.commitThenRerun, { exitStatus: 0 });
-  assert.match(r.report.steps[3]?.reason ?? '', / M src\/file\.mts/u);
-  assert.match(r.report.steps[3]?.reason ?? '', /\?\? new\.txt/u);
+  assert.match(r.report.steps[4]?.reason ?? '', / M src\/file\.mts/u);
+  assert.match(r.report.steps[4]?.reason ?? '', /\?\? new\.txt/u);
   assert.equal(r.count(K.gate), 0);
   noPush(r);
 });
@@ -651,7 +665,7 @@ test('a long dirty-tree listing is capped', () => {
   );
   const r = run({ world: { [K.status]: result(0, `${lines.join('\n')}\n`) } });
   assertRefused(r, 'gate', NEXT.commitThenRerun, { exitStatus: 0 });
-  const reason = r.report.steps[3]?.reason ?? '';
+  const reason = r.report.steps[4]?.reason ?? '';
   assert.match(reason, /file-19\.txt/u);
   assert.doesNotMatch(reason, /file-20\.txt/u);
   assert.match(reason, /and 10 more/u);
@@ -878,7 +892,7 @@ test('on win32 exits 69, 75, 2 and 3 keep the gate-failure next action', () => {
 test('a gate killed by a signal refuses with no exit status', () => {
   const r = run({ world: { [K.gate]: KILLED } });
   assertRefused(r, 'gate', NEXT.fixThenRerun, { exitStatus: null });
-  assert.match(r.report.steps[3]?.reason ?? '', /SIGKILL/u);
+  assert.match(r.report.steps[4]?.reason ?? '', /SIGKILL/u);
   noPush(r);
 });
 
@@ -889,7 +903,7 @@ test('a buffer overflow that kills the gate keeps the error text', () => {
   });
   const r = run({ world: { [K.gate]: overflow } });
   assertRefused(r, 'gate', NEXT.fixThenRerun, { exitStatus: null });
-  assert.match(r.report.steps[3]?.reason ?? '', /SIGTERM.*ENOBUFS/u);
+  assert.match(r.report.steps[4]?.reason ?? '', /SIGTERM.*ENOBUFS/u);
 });
 
 test('an admission child that cannot start refuses with the installation next action', () => {
@@ -900,7 +914,7 @@ test('an admission child that cannot start refuses with the installation next ac
     const r = run({ world: { [K.gate]: outcome } });
     assertRefused(r, 'gate', NEXT.helperInstallation, { exitStatus: null });
     assert.match(
-      r.report.steps[3]?.reason ?? '',
+      r.report.steps[4]?.reason ?? '',
       /through idd-local-admission could not start: /u,
     );
     noPush(r);
@@ -911,7 +925,7 @@ test('on win32 a gate that cannot start keeps the configure next action', () => 
   const r = run({ platform: 'win32', world: { [K.gate]: CANNOT_START } });
   assertRefused(r, 'gate', NEXT.configureGate, { exitStatus: null });
   assert.match(
-    r.report.steps[3]?.reason ?? '',
+    r.report.steps[4]?.reason ?? '',
     /could not start: spawn ENOENT/u,
   );
   noPush(r);
@@ -922,7 +936,7 @@ test('a gate command that is not configured is never run', () => {
     gate: { ok: false, reason: 'commands.pre-push-validate is not configured' },
   });
   assertRefused(r, 'gate', NEXT.configureGate, { exitStatus: undefined });
-  assert.match(r.report.steps[3]?.reason ?? '', /not configured/u);
+  assert.match(r.report.steps[4]?.reason ?? '', /not configured/u);
   assert.equal(r.count(K.gate), 0);
   noPush(r);
 });
@@ -932,7 +946,7 @@ test('a working tree the gate dirtied refuses', () => {
     world: { [K.status]: [result(0, ''), result(0, ' M generated.mjs\n')] },
   });
   assertRefused(r, 'gate', NEXT.commitOrDiscard, { exitStatus: 0 });
-  assert.match(r.report.steps[3]?.reason ?? '', /generated\.mjs/u);
+  assert.match(r.report.steps[4]?.reason ?? '', /generated\.mjs/u);
   assert.equal(r.count(K.gate), 1);
   noPush(r);
 });
@@ -964,7 +978,7 @@ test('a HEAD that moved during the gate refuses the push', () => {
     world: { [K.head]: [result(0, `${HEAD}\n`), result(0, `${OTHER_HEAD}\n`)] },
   });
   assertRefused(r, 'reassert', NEXT.rerunForHead, { exitStatus: 0 });
-  assert.match(r.report.steps[4]?.reason ?? '', new RegExp(OTHER_HEAD, 'u'));
+  assert.match(r.report.steps[5]?.reason ?? '', new RegExp(OTHER_HEAD, 'u'));
   noPush(r);
 });
 
@@ -983,7 +997,7 @@ test('a branch-tip read that fails refuses instead of comparing', () => {
 test('a git read that ends without an exit status reports a null exit status', () => {
   const r = run({ world: { [K.status]: KILLED } });
   assertRefused(r, 'gate', NEXT.readGitError, { exitStatus: null });
-  assert.match(r.report.steps[3]?.reason ?? '', /SIGKILL/u);
+  assert.match(r.report.steps[4]?.reason ?? '', /SIGKILL/u);
   assert.equal(r.count(K.gate), 0);
   const noStart = run({ world: { [K.toplevel]: CANNOT_START } });
   assertRefused(noStart, 'assert', NEXT.runFromWorktree, { exitStatus: null });
@@ -1072,7 +1086,7 @@ test('a branch with no upstream is pushed once with -u and no force flag', () =>
   assert.match(r.report.pushMessage ?? '', /To github\.com/u);
   assert.deepEqual(
     r.report.steps.map((step) => step.status),
-    ['passed', 'passed', 'passed', 'passed', 'passed', 'passed'],
+    ['passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed'],
   );
   const pushes = r.calls.filter(
     (call) => call.kind === 'git' && call.args[0] === 'push',
@@ -1093,6 +1107,7 @@ test('a branch with no upstream is pushed once with -u and no force flag', () =>
     K.origin,
     K.current,
     ...SCOPE_CALLS,
+    K.branchLsRemote,
     K.status,
     K.head,
     K.gate,
@@ -1149,7 +1164,7 @@ test('a rejected push fails once, is not retried, and reports git message', () =
     },
   });
   assertRefused(r, 'push', NEXT.pushRejected, { exitStatus: 1, pushed: false });
-  assert.match(r.report.steps[5]?.reason ?? '', /non-fast-forward/u);
+  assert.match(r.report.steps[6]?.reason ?? '', /non-fast-forward/u);
   assert.equal(r.count(K.pushNew), 1);
   assert.equal(r.count(K.pushKnown), 0);
 });
@@ -1160,7 +1175,7 @@ test('a push killed by a signal leaves the outcome unknown', () => {
     exitStatus: null,
     pushed: null,
   });
-  assert.match(r.report.steps[5]?.reason ?? '', /SIGKILL/u);
+  assert.match(r.report.steps[6]?.reason ?? '', /SIGKILL/u);
   assert.equal(r.count(K.pushNew), 1);
 });
 
@@ -1205,7 +1220,7 @@ test('a dry run checks the claim, the location, and the scope only', () => {
   assert.equal(r.report.pushed, false);
   assert.deepEqual(
     r.report.steps.map((step) => step.status),
-    ['passed', 'passed', 'passed', 'skipped', 'skipped', 'skipped'],
+    ['passed', 'passed', 'passed', 'skipped', 'skipped', 'skipped', 'skipped'],
   );
   for (const step of r.report.steps.slice(3)) {
     assert.match(step.reason, /dry run/u);
@@ -1388,6 +1403,7 @@ test('parseArgs requires --issue, --claim-id, and --agent-id and validates --non
       agentId: AGENT_ID,
       nonce: 'n',
       expectedScopeSha256: null,
+      planComment: null,
       apply: true,
     },
   );
@@ -1400,6 +1416,7 @@ test('parseArgs requires --issue, --claim-id, and --agent-id and validates --non
       agentId: AGENT_ID,
       nonce: null,
       expectedScopeSha256: null,
+      planComment: null,
       apply: false,
     },
   );
@@ -1803,7 +1820,7 @@ test('a real admitted gate runs the configured string intact', {
     env: { PROBE_4525: 'probe value' },
   });
   assert.equal(child.status, 0, child.stderr);
-  assert.equal(child.report.steps[3]?.status, 'passed');
+  assert.equal(child.report.steps[4]?.status, 'passed');
   // The admitted gate sees IDD_LOCAL_ADMISSION=1 only when it holds the lock.
   assert.equal(
     readOut(cwd),
@@ -1827,7 +1844,7 @@ test('with admission disabled the gate still runs and its own status decides', {
     platform: 'linux',
   });
   assert.equal(failing.status, 1);
-  const step = failing.report.steps[3];
+  const step = failing.report.steps[4];
   assert.equal(step?.status, 'failed');
   assert.equal(step?.exitStatus, 3);
   // Admission is decided by platform, not by the config, so an exit 3 still
@@ -1880,7 +1897,7 @@ test('a real admission refusal exits 2 before the gate starts', {
     platform: 'linux',
   });
   assert.equal(child.status, 1);
-  const step = child.report.steps[3];
+  const step = child.report.steps[4];
   assert.equal(step?.status, 'failed');
   assert.equal(step?.exitStatus, 2);
   assert.equal(step?.nextAction, ADMISSION_NEXT.refused);
@@ -1902,7 +1919,7 @@ test('a host without flock prints the notice and the admitted gate still passes'
     env: { PATH: makeScratch() },
   });
   assert.equal(child.status, 0, child.stderr);
-  assert.equal(child.report.steps[3]?.status, 'passed');
+  assert.equal(child.report.steps[4]?.status, 'passed');
   assert.match(
     child.stderr,
     /local-admission: flock is not available on this host/u,
@@ -2170,6 +2187,7 @@ test('a hidden-only effort marker whose canonical paths exceed the limit is unus
   assert.deepEqual(
     report.steps.slice(3).map((step) => [step.id, step.status]),
     [
+      ['plan', 'skipped'],
       ['gate', 'skipped'],
       ['reassert', 'skipped'],
       ['push', 'skipped'],
@@ -2200,7 +2218,7 @@ test('a body and canonical paths both within the limit pass scope in the dry run
   assert.equal(code, 0);
   assert.deepEqual(
     report.steps.map((step) => step.status),
-    ['passed', 'passed', 'passed', 'skipped', 'skipped', 'skipped'],
+    ['passed', 'passed', 'passed', 'skipped', 'skipped', 'skipped', 'skipped'],
   );
   assert.equal(report.steps[2]?.exitStatus, 0);
   assert.match(report.steps[3]?.reason ?? '', /dry run/u);
@@ -4362,9 +4380,323 @@ test('the child-run gate label names the key the fixture read (#5419)', () => {
     platform: 'win32',
     source: 'pre-push-validate-windows',
   });
-  assert.equal(child.report.steps[3]?.status, 'failed');
+  assert.equal(child.report.steps[4]?.status, 'failed');
   assert.equal(
-    child.report.steps[3]?.reason,
+    child.report.steps[4]?.reason,
     'commands.pre-push-validate-windows exited 3',
   );
+});
+
+// ---- The plan step (issue #6112) -------------------------------------------
+
+const PLAN_URL = `https://github.com/kurone-kito/idd-skill/issues/${ISSUE}#issuecomment-900`;
+const CLAIM_AT = '2027-01-02T18:00:00Z';
+const PLAN_AT = '2027-01-02T18:10:00Z';
+const LATER_AT = '2027-01-02T18:30:00Z';
+const OWNER = 'kurone-kito';
+
+/** The claimed-by marker of a claim on `branch`, as the issue records it. */
+function claimBody(branch = BRANCH, claimId = CLAIM_ID): string {
+  return `<!-- claimed-by: ${AGENT_ID} ${claimId} supersedes: none ${CLAIM_AT} branch: ${branch} -->\n\n_${AGENT_ID}: issue claim — IDD automation marker. Do not edit._`;
+}
+
+/** One comment line as the `plan` read prints it (one JSON object per line). */
+function commentLine(
+  id: number,
+  login: string,
+  createdAt: string,
+  body: string,
+): string {
+  return JSON.stringify({
+    id,
+    html_url: `https://github.com/kurone-kito/idd-skill/issues/${ISSUE}#issuecomment-${id}`,
+    login,
+    created_at: createdAt,
+    body,
+  });
+}
+
+/** A plan comment by a trusted login, posted after the first claimed-by. */
+const PLAN_BODY = 'Plan: edit the plan step and its tests.';
+
+/** A run in which the branch is not on origin and the comments are `lines`. */
+function offOriginScenario(
+  lines: string[],
+  planComment: string | null = PLAN_URL,
+): Scenario {
+  return {
+    world: {
+      [K.branchLsRemote]: result(0, ''),
+      [K.planComments]: result(0, lines.join('\n')),
+    },
+    input: { planComment },
+  };
+}
+
+test('a branch not on origin without --plan-comment stops at plan before the gate', () => {
+  const r = run({
+    world: { [K.branchLsRemote]: result(0, '') },
+    input: { planComment: null },
+  });
+  assertRefused(r, 'plan', NEXT.planRepair);
+  assert.match(stepOf(r, 'plan').reason, /no --plan-comment was given/u);
+  assert.match(NEXT.planRepair, /B2/u);
+  assert.match(NEXT.planRepair, /C1/u);
+  assert.equal(
+    r.count(K.planComments),
+    0,
+    'no comment is read without the flag',
+  );
+});
+
+test('a qualifying plan comment lets a branch not on origin reach the gate and the push', () => {
+  const r = run(
+    offOriginScenario([
+      commentLine(800, OWNER, CLAIM_AT, claimBody()),
+      commentLine(900, OWNER, PLAN_AT, PLAN_BODY),
+    ]),
+  );
+  assert.equal(r.report.pushed, true);
+  assert.equal(stepOf(r, 'plan').status, 'passed');
+  assert.equal(stepOf(r, 'gate').status, 'passed');
+  assert.equal(r.count(K.planComments), 1);
+});
+
+test('an inherited plan comment after a predecessor claim passes under the successor claim', () => {
+  const r = run(
+    offOriginScenario([
+      commentLine(800, OWNER, CLAIM_AT, claimBody(BRANCH, 'claim-predecessor')),
+      commentLine(900, OWNER, PLAN_AT, PLAN_BODY),
+      commentLine(901, OWNER, LATER_AT, claimBody()),
+    ]),
+  );
+  assert.equal(stepOf(r, 'plan').status, 'passed');
+  assert.equal(r.report.pushed, true);
+});
+
+test('a free-form note of a trusted login counts as a plan comment', () => {
+  const r = run(
+    offOriginScenario([
+      commentLine(800, OWNER, CLAIM_AT, claimBody()),
+      commentLine(900, OWNER, PLAN_AT, 'Hold: waiting for the base branch.'),
+    ]),
+  );
+  assert.equal(stepOf(r, 'plan').status, 'passed');
+});
+
+test('each plan comment refusal is repairable and never reaches the gate', () => {
+  const claim = commentLine(800, OWNER, CLAIM_AT, claimBody());
+  const cases: Array<[string, Scenario]> = [
+    [
+      'a URL of another issue',
+      offOriginScenario(
+        [claim, commentLine(900, OWNER, PLAN_AT, PLAN_BODY)],
+        `https://github.com/kurone-kito/idd-skill/issues/9999#issuecomment-900`,
+      ),
+    ],
+    [
+      'a pull request comment URL',
+      offOriginScenario(
+        [claim, commentLine(900, OWNER, PLAN_AT, PLAN_BODY)],
+        `https://github.com/kurone-kito/idd-skill/pull/${ISSUE}#issuecomment-900`,
+      ),
+    ],
+    [
+      'a comment id that is not on the issue',
+      offOriginScenario(
+        [claim, commentLine(900, OWNER, PLAN_AT, PLAN_BODY)],
+        `https://github.com/kurone-kito/idd-skill/issues/${ISSUE}#issuecomment-901`,
+      ),
+    ],
+    [
+      'a URL that is not a comment URL',
+      offOriginScenario([claim], 'not-a-url'),
+    ],
+    [
+      'an author outside the trusted set',
+      offOriginScenario([
+        claim,
+        commentLine(900, 'someone-else', PLAN_AT, PLAN_BODY),
+      ]),
+    ],
+    [
+      'a body that is only a marker',
+      offOriginScenario([
+        claim,
+        commentLine(
+          900,
+          OWNER,
+          PLAN_AT,
+          '<!-- unclaimed-by: claim-id-4375 2027-01-02T18:10:00Z -->',
+        ),
+      ]),
+    ],
+    [
+      'a body that is only a live-status digest',
+      offOriginScenario([
+        claim,
+        commentLine(
+          900,
+          OWNER,
+          PLAN_AT,
+          '<!-- idd-live-status: current -->\n\n| Phase | B2 |',
+        ),
+      ]),
+    ],
+    [
+      'a blank body',
+      offOriginScenario([claim, commentLine(900, OWNER, PLAN_AT, '  \n ')]),
+    ],
+    [
+      'a comment not later than the first claimed-by',
+      offOriginScenario([claim, commentLine(900, OWNER, CLAIM_AT, PLAN_BODY)]),
+    ],
+  ];
+  for (const [name, scenario] of cases) {
+    const r = run(scenario);
+    assertRefused(r, 'plan', NEXT.planRepair);
+    assert.equal(stepOf(r, 'plan').exitStatus, undefined, name);
+  }
+});
+
+test('a plan read with no trusted claimed-by for the branch stops and reports', () => {
+  const r = run(
+    offOriginScenario([commentLine(900, OWNER, PLAN_AT, PLAN_BODY)]),
+  );
+  assertRefused(r, 'plan', NEXT.stopAndReport);
+});
+
+test('a failed comments read stops and reports', () => {
+  const r = run({
+    world: {
+      [K.branchLsRemote]: result(0, ''),
+      [K.planComments]: result(1, '', 'HTTP 500'),
+    },
+    input: { planComment: PLAN_URL },
+  });
+  assertRefused(r, 'plan', NEXT.stopAndReport);
+});
+
+test('a read that is not one comment object per line stops and reports', () => {
+  const r = run(offOriginScenario(['not json']));
+  assertRefused(r, 'plan', NEXT.stopAndReport);
+});
+
+test('a claim assert with no trusted logins stops and reports before the comments are read', () => {
+  for (const logins of [null, []]) {
+    const r = run({
+      world: {
+        [K.assert]: result(0, claimJson(BRANCH, logins)),
+        [K.branchLsRemote]: result(0, ''),
+      },
+      input: { planComment: PLAN_URL },
+    });
+    assertRefused(r, 'plan', NEXT.stopAndReport);
+    assert.equal(r.count(K.planComments), 0);
+  }
+});
+
+test('a branch already on origin passes the plan step without the flag or a comment read', () => {
+  for (const planComment of [null, PLAN_URL]) {
+    const r = run({ input: { planComment } });
+    assert.equal(stepOf(r, 'plan').status, 'passed');
+    assert.equal(r.count(K.planComments), 0);
+    assert.equal(
+      r.calls.filter((call) => call.kind === 'gh' && call.args[0] === 'api')
+        .length,
+      0,
+      'no comments read runs for a branch on origin',
+    );
+  }
+});
+
+test('a dry run never runs the plan step or its reads', () => {
+  const r = run({
+    world: { [K.branchLsRemote]: result(0, '') },
+    input: { apply: false, planComment: null },
+  });
+  assert.equal(r.report.mode, 'dry-run');
+  assert.equal(stepOf(r, 'plan').status, 'skipped');
+  assert.match(stepOf(r, 'plan').reason, /dry run/u);
+  assert.equal(r.count(K.branchLsRemote), 0);
+  assert.equal(r.count(K.planComments), 0);
+});
+
+test('parseArgs takes --plan-comment and rejects an empty value', () => {
+  const base = ['--issue', '4375', '--claim-id', 'c', '--agent-id', AGENT_ID];
+  assert.equal(
+    parseArgs([...base, '--plan-comment', PLAN_URL]).planComment,
+    PLAN_URL,
+  );
+  assert.throws(
+    () => parseArgs([...base, '--plan-comment', ' ']),
+    /--plan-comment must not be empty/u,
+  );
+});
+
+test('runCli --help lists the --plan-comment flag', () => {
+  const chunks: string[] = [];
+  const deps: ClaimedPushDeps = {
+    run: () => assert.fail('no command may run for --help'),
+    platform: 'linux',
+    realpath: () => assert.fail('no path may be resolved for --help'),
+    readGateCommand: () => assert.fail('no policy may be read for --help'),
+    readPolicy: () => assert.fail('no policy may be read for --help'),
+    readBaseText: () => assert.fail('no file may be read for --help'),
+    parseCandidates: () => assert.fail('no body may be parsed for --help'),
+  };
+  runCli(['--help'], deps, {
+    stdout: { write: (text: string) => chunks.push(text) },
+  });
+  const help = chunks.join('');
+  assert.match(help, /\[--plan-comment <url>\]/u);
+  assert.match(help, /The seven steps are assert, location, scope, plan,/u);
+});
+
+test('the production gh kind runs the paged comments read and no other api list', () => {
+  const dir = makeScratch();
+  const record = join(dir, 'gh-args.jsonl');
+  const restoreLoadControl = pinLoadControlOff();
+  const restore = stubExecutable(
+    'gh',
+    `const args = process.argv.slice(2);
+require('fs').appendFileSync(${JSON.stringify(record)}, JSON.stringify(args) + '\\n');
+if (args[0] === 'api') {
+  process.stdout.write(JSON.stringify({ id: 900, login: 'kurone-kito' }) + '\\n');
+  process.stdout.write(JSON.stringify({ id: 901, login: 'kurone-kito' }) + '\\n');
+  process.exit(0);
+}
+process.exit(3);
+`,
+  );
+  try {
+    const planArgs = [
+      'api',
+      '--paginate',
+      '--jq',
+      PLAN_COMMENTS_FILTER,
+      `repos/{owner}/{repo}/issues/${ISSUE}/comments?per_page=100`,
+    ];
+    const read = runProductionCommand({ kind: 'gh', args: planArgs, cwd: dir });
+    assert.equal(read.status, 0, read.error ?? read.stderr);
+    assert.equal(read.stdout.split('\n').length, 2);
+    const other = runProductionCommand({
+      kind: 'gh',
+      args: ['api', '--paginate', 'repos/{owner}/{repo}/issues/4375/comments'],
+      cwd: dir,
+    });
+    assert.equal(other.status, null);
+    assert.match(other.error ?? '', /refuses/u);
+    assert.deepEqual(
+      readFileSync(record, 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line)),
+      [planArgs],
+      'only the allowed comments read ran',
+    );
+  } finally {
+    restore();
+    restoreLoadControl();
+  }
 });
