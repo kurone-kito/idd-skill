@@ -153,10 +153,11 @@ resolved thread's claim.
   information the prior thread didn't address.
 
 **Defer (`critiqueLoop.deferAfterRounds` / `critiqueLoop.deferByUrgency`).**
-Two triggers dispose any human or automated reviewer's PATH A item
-**Reject (defer)** instead of normal judgment — never PATH B, a
-scope-fenced item, an Accepted item mid-fix (except E10's cap and
-recurrence defers), or a CODEOWNER/required-reviewer item (E6 AMD).
+`deferAfterRounds` only makes an undispositioned Low item eligible for
+`Reject (defer)` instead of normal judgment; `deferByUrgency` acts under
+its configured conditions — never PATH B, a scope-fenced item, an
+Accepted item mid-fix (except E10's cap and recurrence defers), or a
+CODEOWNER/required-reviewer item (E6 AMD).
 Reply
 `**Rejected** — deferred to follow-up issue #<n> ({clause}): {reason}`.
 
