@@ -12631,13 +12631,13 @@ node scripts/claimed-push.mjs --issue <n> --claim-id <id> --agent-id <id> \
    an IDD marker or a live-status digest, and it was posted after the
    branch's first `claimed-by` comment. It reads the comment's presence,
    author, and position, never its content, and it is not an approval. A
-   refusal for a missing or unmatched comment, an untrusted author, a marker
-   or blank body, or a comment that is too early has the next action to
-   rerun with the URL of the B2 plan comment, or, when none exists, to go
-   back to B2 in `idd-work.instructions.md` and post the plan first; after
-   B3 has started, the next action also says to disclose the late plan and
-   run C1 on the completed diff. No parseable trusted `claimed-by` for the
-   branch, a failed comments read, or no trusted marker logins in the claim
+   refusal for a missing or unmatched comment, an untrusted author, a marker, a
+   live-status digest, or a blank body, or a comment that is too early has the
+   next action to rerun with the URL of the B2 plan comment, or, when none
+   exists, to go back to B2 in `idd-work.instructions.md` and post the plan
+   first; after B3 has started, the next action also says to disclose the late
+   plan and run C1 on the completed diff. No parseable trusted `claimed-by` for
+   the branch, a failed comments read, or no trusted marker logins in the claim
    assert stops and reports, because a new plan comment cannot repair them.
 5. `gate`: requires a clean tree by `git status --porcelain
    --untracked-files=all --ignore-submodules=none`, so a user-level
@@ -12885,7 +12885,7 @@ neither F2/F3 nor D2 rechecks against an owner act.
 | Exact head | The pull request head SHA from the provider; a scope record and an owner decision each name one 40-character SHA | Verified evidence | Why the bytes changed. A new head needs its own record and decision; the evidence of an earlier head returns `current-head-mismatch` or `decision-head-mismatch` |
 | Numerical audit | The `effort-candidate-file-limit` finding of `audit-authored-issue`, run on the body and on the body led by the canonical paths | Verified evidence | Intent, complexity, safety, or the ability to finish. It measures breadth only, and anyone can rerun the arithmetic |
 | Canonical change set | The pull request's changed files plus rename sources, minus sync targets and generated mirrors read at the merge base, in UTF-8 byte order | Verified evidence | That the paths serve the accepted intent. A different deliverable can reuse the same names and the same count |
-| B2 plan comment | A free-form comment the worker posts on the issue | Worker assertion | Anything the audit reads: F2/F3 never read it. The `plan` step of `claimed-push` (issue `#6112`) reads only that it exists, its author, and that it follows the first `claimed-by` comment, never its content or approval. The trusted-login filter cannot tell a worker's comment from an owner's when both post as one login |
+| B2 plan comment | A free-form comment the worker posts on the issue | Worker assertion | Anything the audit reads: F2/F3 never read it. The `plan` step of `claimed-push` (issue `#6112`) reads only that it exists, its author, that it follows the first `claimed-by` comment, and whether its body is only a marker or digest, never its content or approval. The trusted-login filter cannot tell a worker's comment from an owner's when both post as one login |
 
 A checksum, a self-authored plan, and matching file names do not by themselves
 show the same intent. Anyone can recompute a checksum from the public inputs,

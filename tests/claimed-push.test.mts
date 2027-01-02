@@ -69,7 +69,7 @@ const NEXT = {
   pushUnknown: 'read the remote branch before any new push, no retry',
   readGitError: 'read the git error in the worktree and fix it, then rerun',
   planRepair:
-    'if your B2 plan comment already exists on the issue, rerun with --plan-comment set to its URL; otherwise go back to B2 (Create and refine plan) in idd-work.instructions.md (Lite: idd-work-lite.instructions.md), post the plan as an issue comment, then rerun with its URL; if B3 had already started, disclose the late plan on the issue, name the skipped checkpoint, post the plan with a note that it is late, and run C1 on the completed diff before rerunning',
+    'if your B2 plan comment already exists on the issue, rerun with --plan-comment set to its URL; otherwise go back to B2 (Create and refine plan) in idd-work.instructions.md (Lite: lite/idd-work-lite.instructions.md), post the plan as an issue comment, then rerun with its URL; if B3 had already started, disclose the late plan on the issue, name the skipped checkpoint, post the plan with a note that it is late, and run C1 on the completed diff before rerunning',
 } as const;
 
 // The admission next actions state issue 4525's exit-75/exit-2 rows, issue
@@ -4544,6 +4544,25 @@ test('each plan comment refusal is repairable and never reaches the gate', () =>
       ]),
     ],
     [
+      'a body that is only a historical live-status digest',
+      offOriginScenario([
+        claim,
+        commentLine(
+          900,
+          OWNER,
+          PLAN_AT,
+          '<!-- idd-live-status: historical -->',
+        ),
+      ]),
+    ],
+    [
+      'a body that is only a live-status repair marker',
+      offOriginScenario([
+        claim,
+        commentLine(900, OWNER, PLAN_AT, '<!-- idd-live-status-repair: v1 -->'),
+      ]),
+    ],
+    [
       'a blank body',
       offOriginScenario([claim, commentLine(900, OWNER, PLAN_AT, '  \n ')]),
     ],
@@ -4562,6 +4581,26 @@ test('each plan comment refusal is repairable and never reaches the gate', () =>
 test('a plan read with no trusted claimed-by for the branch stops and reports', () => {
   const r = run(
     offOriginScenario([commentLine(900, OWNER, PLAN_AT, PLAN_BODY)]),
+  );
+  assertRefused(r, 'plan', NEXT.stopAndReport);
+});
+
+test('a claimed-by from an untrusted login does not make the first claim', () => {
+  const r = run(
+    offOriginScenario([
+      commentLine(800, 'someone-else', CLAIM_AT, claimBody()),
+      commentLine(900, OWNER, PLAN_AT, PLAN_BODY),
+    ]),
+  );
+  assertRefused(r, 'plan', NEXT.stopAndReport);
+});
+
+test('a claimed-by for another branch does not make the first claim', () => {
+  const r = run(
+    offOriginScenario([
+      commentLine(800, OWNER, CLAIM_AT, claimBody('issue/9999-other-branch')),
+      commentLine(900, OWNER, PLAN_AT, PLAN_BODY),
+    ]),
   );
   assertRefused(r, 'plan', NEXT.stopAndReport);
 });

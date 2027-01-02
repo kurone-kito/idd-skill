@@ -67,7 +67,11 @@ import {
   inspectDevelopmentBranch,
   resolveEffectiveDevelopmentBranch,
 } from './policy-helpers.mts';
-import { LIVE_STATUS_DIGEST_MARKER } from './protocol-helpers.mts';
+import {
+  LIVE_STATUS_DIGEST_HISTORICAL_MARKER,
+  LIVE_STATUS_DIGEST_MARKER,
+  LIVE_STATUS_DIGEST_REPAIR_MARKER,
+} from './protocol-helpers.mts';
 
 const CLAIMED_PUSH_FLAG_SPEC = {
   '--issue': { type: 'string' },
@@ -207,7 +211,7 @@ const NEXT_ACTION = {
   commitOrDiscard: 'commit or discard what the gate changed, then rerun',
   rerunForHead: 'rerun the helper so the gate sees the new HEAD',
   planRepair:
-    'if your B2 plan comment already exists on the issue, rerun with --plan-comment set to its URL; otherwise go back to B2 (Create and refine plan) in idd-work.instructions.md (Lite: idd-work-lite.instructions.md), post the plan as an issue comment, then rerun with its URL; if B3 had already started, disclose the late plan on the issue, name the skipped checkpoint, post the plan with a note that it is late, and run C1 on the completed diff before rerunning',
+    'if your B2 plan comment already exists on the issue, rerun with --plan-comment set to its URL; otherwise go back to B2 (Create and refine plan) in idd-work.instructions.md (Lite: lite/idd-work-lite.instructions.md), post the plan as an issue comment, then rerun with its URL; if B3 had already started, disclose the late plan on the issue, name the skipped checkpoint, post the plan with a note that it is late, and run C1 on the completed diff before rerunning',
   readGitError: 'read the git error in the worktree and fix it, then rerun',
   pushRejected: (branch: string): string =>
     `read git's message, fetch and inspect ${REMOTE_NAME}/${branch}, never force`,
@@ -2362,7 +2366,12 @@ function planVerdictOf(input: {
   if (operationalMarkerPrefixByStart(target.body) !== null) {
     return repair('the plan comment is only an IDD marker');
   }
-  if (target.body.trim().startsWith(LIVE_STATUS_DIGEST_MARKER)) {
+  const digestMarkers = [
+    LIVE_STATUS_DIGEST_MARKER,
+    LIVE_STATUS_DIGEST_HISTORICAL_MARKER,
+    LIVE_STATUS_DIGEST_REPAIR_MARKER,
+  ];
+  if (digestMarkers.some((marker) => target.body.trim().startsWith(marker))) {
     return repair('the plan comment is a live-status digest');
   }
   const at = Date.parse(target.createdAt);
