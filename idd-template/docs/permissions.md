@@ -717,8 +717,11 @@ them again when your version differs.
 **The mode decides what happens to an action that needs approval**
 ([permission modes](https://code.claude.com/docs/en/permission-modes),
 [headless runs](https://code.claude.com/docs/en/headless#auto-approve-tools)).
-Read-only commands inside the working directories run without a prompt
-in Manual and `dontAsk` modes.
+In Manual and `dontAsk` modes, Claude Code's built-in read-only Bash
+commands can run without a prompt when used inside the working directories.
+Some forms of those commands can still prompt, and matching `ask` or `deny`
+rules take precedence over `allow` rules. An applicable `allow` rule can also
+pre-approve other calls ([permissions](https://code.claude.com/docs/en/permissions)).
 
 | Mode                | Effect on an action that needs approval                                                                                                                                                                                                                                                                        |
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -735,12 +738,16 @@ in Manual and `dontAsk` modes.
   `permissions.defaultMode` in user or managed settings
   ([permission modes](https://code.claude.com/docs/en/permission-modes)).
 - **`auto` and merging.** The classifier blocks merging a pull request
-  without human approval by default. Matching allow rules run before the
-  classifier, so an allow rule for `gh pr merge` can approve that action.
-  This matters for a repository with `fully_autonomous_merge`. Auto mode
-  drops broad allow rules such as `Bash(*)` and wildcarded package-manager
-  run commands. Narrow rules such as a rule for one exact command stay
-  ([permission modes](https://code.claude.com/docs/en/permission-modes)).
+  without human approval by default. By default, a matching allow rule runs
+  before the classifier, so an allow rule for `gh pr merge` can approve that
+  action. This matters for a repository with `fully_autonomous_merge`. Auto
+  mode drops broad allow rules such as `Bash(*)` and wildcarded
+  package-manager run commands. Narrow rules, such as one exact command, stay
+  in effect by default. The user setting `autoMode.classifyAllShell` can
+  suspend Bash and PowerShell allow rules while auto mode is active, and while
+  plan mode uses the classifier. In that case, `gh pr merge` goes through the
+  classifier instead of the allow rule ([permission modes](https://code.claude.com/docs/en/permission-modes),
+  [auto mode configuration](https://code.claude.com/docs/en/auto-mode-config)).
 - **`bypassPermissions`.** Claude Code documents this mode for isolated
   containers and virtual machines. On Linux and macOS, the documented
   setup runs as a non-root user
@@ -761,21 +768,24 @@ commands, such as `git worktree remove`, `git branch -d`, or
 `git -c ... commit` or `git -c ... rebase` invocation can still require
 approval ([permissions](https://code.claude.com/docs/en/permissions)).
 
-| Command family                                                                 | Phase                           | Personal rule                                                                                                                                       |
-| ------------------------------------------------------------------------------ | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Update of the primary checkout: `git -c merge.autoStash=false merge --ff-only` | B1                              | `Bash(git -c merge.autoStash=false merge --ff-only origin/main)`, with your default branch                                                          |
-| `git worktree add`, which creates or attaches a worktree to the branch         | B1                              | `Bash(git worktree add *)`; B1 does not use `git branch <name>` or `git switch -c`                                                                  |
-| `git add`, `git commit`                                                        | B3, C5, D1                      | `Bash(git add *)`, `Bash(git commit *)`                                                                                                             |
-| `git merge-base`, `git rebase`                                                 | D1                              | `Bash(git merge-base *)`, `Bash(git rebase *)`                                                                                                      |
-| Project commands that call `pnpm`, `npx`, or another runner directly           | B1 (`install-deps`), B3, C5, D2 | Add the exact command, for example `Bash(pnpm install --frozen-lockfile)`. A broad `Bash(pnpm *)` or `Bash(npx *)` rule permits other commands too. |
-| The same commands through `node scripts/idd-local-admission.mjs`               | B3, C5, D2                      | The baseline's `Bash(node scripts/*)` rule already matches                                                                                          |
-| Helpers installed as `idd-*` bins or run through `npx`                         | B1 to D3                        | Add a rule for each helper in the form your profile writes, for example `Bash(idd-claimed-push *)`                                                  |
-| Push                                                                           | D2                              | With helper runtime, `claimed-push` (`node scripts/claimed-push.mjs` or the installed bin) pushes the branch                                        |
-| Direct `gh api` calls                                                          | B1 to D3                        | Keep these calls out of the allow list, as described in [the `gh api` trap section](#the-gh-api-delete-verb-and-flag-position-trap)                 |
+| Command family                                                                                                                                              | Phase                           | Personal rule                                                                                                                                       |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Update of the primary checkout: `git -c merge.autoStash=false merge --ff-only`                                                                              | B1                              | `Bash(git -c merge.autoStash=false merge --ff-only origin/main)`, with your default branch                                                          |
+| `git worktree add`, which creates or attaches a worktree to the branch                                                                                      | B1                              | `Bash(git worktree add *)`; B1 does not use `git branch <name>` or `git switch -c`                                                                  |
+| B1 WorkTrunk path for eligible takeovers: `wt switch --create`; on Windows use `git-wt switch --create`, or `wt switch --create` if `git-wt` is unavailable | B1                              | `Bash(wt switch --create *)`, `Bash(git-wt switch --create *)`                                                                                      |
+| WorkTrunk pre-start hook approval: `wt config approvals add --yes` (once from the primary worktree)                                                         | B1                              | `Bash(wt config approvals add --yes)`                                                                                                               |
+| `git add`, `git commit`                                                                                                                                     | B3, C5, D1                      | `Bash(git add *)`, `Bash(git commit *)`                                                                                                             |
+| `git merge-base`, `git rebase`                                                                                                                              | D1                              | `Bash(git merge-base *)`, `Bash(git rebase *)`                                                                                                      |
+| Project commands that call `pnpm`, `npx`, or another runner directly                                                                                        | B1 (`install-deps`), B3, C5, D2 | Add the exact command, for example `Bash(pnpm install --frozen-lockfile)`. A broad `Bash(pnpm *)` or `Bash(npx *)` rule permits other commands too. |
+| The same commands through `node scripts/idd-local-admission.mjs`                                                                                            | B3, C5, D2                      | The baseline's `Bash(node scripts/*)` rule already matches                                                                                          |
+| Helpers installed as `idd-*` bins or run through `npx`                                                                                                      | B1 to D3                        | Add a rule for each helper in the form your profile writes, for example `Bash(idd-claimed-push *)`                                                  |
+| Push                                                                                                                                                        | D2                              | With helper runtime, `claimed-push` (`node scripts/claimed-push.mjs` or the installed bin) pushes the branch                                        |
+| Direct `gh api` calls                                                                                                                                       | B1 to D3                        | Keep these calls out of the allow list, as described in [the `gh api` trap section](#the-gh-api-delete-verb-and-flag-position-trap)                 |
 
 **Example for personal `.claude/settings.local.json`.** Replace the
-directory and the `pnpm` command with your own values, and remove any
-rule you do not want.
+directory and the `pnpm` command with your own values. Replace `main` in
+`origin/main` with your repository's default branch, and remove each rule
+you do not want.
 
 ```json
 {
